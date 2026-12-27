@@ -14,6 +14,7 @@ await pool.query('CREATE TABLE IF NOT EXISTS accounts (id uuid PRIMARY KEY, user
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
 await pool.query('CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (expires_at)');
 await pool.query("CREATE TABLE IF NOT EXISTS private_test_messages (id BIGSERIAL PRIMARY KEY, sender UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, recipient UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('text','call')), body TEXT NOT NULL CHECK (char_length(body) <= 2000), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), CHECK (sender <> recipient))");
+await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ");
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_pair ON private_test_messages(sender,recipient,id DESC)");
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_recipient ON private_test_messages(recipient,id DESC)");
 await pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'");
@@ -54,16 +55,22 @@ export async function sendPrivate(caller,target,kind,body){
 export async function messages(caller,b){
  if(b.action==='find')return {contact:await findContact(b.username,caller)};
  if(b.action==='list'){
-  const r=await pool.query(`SELECT a.username, max(m.created_at) AS latest FROM private_test_messages m
+  const r=await pool.query(`SELECT a.username, max(m.created_at) AS latest, count(*) FILTER (WHERE m.recipient=$1 AND m.read_at IS NULL)::int AS unread FROM private_test_messages m
   JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
   WHERE (m.sender=$1 OR m.recipient=$1) AND m.created_at>=now()-interval '7 days'
   GROUP BY a.username ORDER BY latest DESC LIMIT 50`,[caller.id]);return {contacts:r.rows};
  }
  if(b.action==='history'){
   const contact=await findContact(b.username,caller);
-  const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at FROM private_test_messages
+  const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at FROM private_test_messages
   WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND created_at>=now()-interval '7 days' ORDER BY id DESC LIMIT 100`,[caller.id,contact.id]);
   return {messages:r.rows.reverse()};
+ }
+ if(b.action==='seen'){
+  const contact=await findContact(b.username,caller);
+  if(!Array.isArray(b.ids)||b.ids.length<1||b.ids.length>100||b.ids.some(id=>typeof id!=='string'||!/^([1-9][0-9]{0,18})$/.test(id)||BigInt(id)>9223372036854775807n))throw dmError('Invalid receipt IDs.');
+  const r=await pool.query(`UPDATE private_test_messages SET read_at=now() WHERE sender=$1 AND recipient=$2 AND read_at IS NULL AND id=ANY($3::bigint[]) AND created_at>=now()-interval '7 days' RETURNING id`,[contact.id,caller.id,b.ids]);
+  return {updated:r.rows.map(x=>x.id)};
  }
  if(b.action==='send'){
   const contact=await findContact(b.username,caller);
