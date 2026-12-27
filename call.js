@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const inviteRoom=location.hash.slice(1);
+const inviteRoom=location.hash.slice(1),callTarget=new URLSearchParams(location.search).get('to');
 let stream,pc,session,active=false,timer,ice=[],generation=0;
 const say=s=>$('status').textContent=s;
 const security=document.createElement('details');
@@ -42,9 +42,10 @@ if(e.kind==='answer'&&session.role===0)await remoteDescription(e.payload);
 if(e.kind==='ice'){if(pc.remoteDescription)await pc.addIceCandidate(e.payload);else ice.push(e.payload);}}
 if(result.closed){await stop(false,'Call ended');return;}timer=setTimeout(()=>tick(id),350);}
 catch(e){if(id===generation)await stop(false,e.message);}}
-async function start(){enable(true);say('Requesting camera and microphone…');const id=++generation;try{stream=await navigator.mediaDevices.getUserMedia({video:true,audio:true});if(id!==generation){stream.getTracks().forEach(t=>t.stop());return;}$('local').srcObject=stream;const {iceServers,...newSession}=await api(inviteRoom?'join':'create',inviteRoom?{room:inviteRoom}:{});if(id!==generation){fetch('/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'leave',...newSession})}).catch(()=>{});return;}session=newSession;active=true;setup(iceServers);if(session.role===0){$('link').value=location.origin+'/#'+session.room;$('invite').hidden=false;say('Waiting for your guest');}else say('Connecting…');tick(id);}catch(e){if(id===generation)await stop(true,e.message||'Camera or microphone unavailable');}}
+async function start(){enable(true);say('Requesting camera and microphone…');const id=++generation;try{stream=await navigator.mediaDevices.getUserMedia({video:true,audio:true});if(id!==generation){stream.getTracks().forEach(t=>t.stop());return;}$('local').srcObject=stream;const {iceServers,...newSession}=await api(inviteRoom?'join':'create',inviteRoom?{room:inviteRoom}:callTarget?{to:callTarget}:{});if(id!==generation){fetch('/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'leave',...newSession})}).catch(()=>{});return;}session=newSession;active=true;setup(iceServers);if(session.role===0){$('link').value=location.origin+'/#'+session.room;$('invite').hidden=false;say(callTarget?'Invitation sent. Waiting for '+callTarget:'Waiting for your guest');}else say('Connecting…');tick(id);}catch(e){if(id===generation)await stop(true,e.message||'Camera or microphone unavailable');}}
 async function stop(tell=true,message='Call ended'){++generation;clearTimeout(timer);active=false;clearSecurity();if(tell&&session)api('leave').catch(()=>{});if(pc){pc.close();pc=null;}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}$('local').srcObject=null;$('remote').srcObject=null;$('invite').hidden=true;session=null;ice=[];enable(false);say(message);}
 $('start').onclick=start;$('end').onclick=()=>stop();$('mic').onclick=()=>{const t=stream?.getAudioTracks()[0];if(t){t.enabled=!t.enabled;$('mic').textContent=t.enabled?'Mute mic':'Unmute mic';}};$('cam').onclick=()=>{const t=stream?.getVideoTracks()[0];if(t){t.enabled=!t.enabled;$('cam').textContent=t.enabled?'Turn camera off':'Turn camera on';}};$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('link').value);$('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy link',1800);}catch{$('link').select();say('Select and copy the invitation link');}};
+if(callTarget&&!inviteRoom){$('start').textContent='Call '+callTarget;}
 if(inviteRoom){$('start').textContent='Join video call';say('You have a private video call invitation');}
 
 async function accountApi(action,extra={}){const r=await fetch('/api/account',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});const j=await r.json();if(!r.ok)throw Error(j.error);return j;}
