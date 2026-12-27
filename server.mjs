@@ -44,7 +44,7 @@ if(!available)return json(res,503,{error:'Account service unavailable'});let cal
 const now=Date.now();prune();
 if(path==='/api/messages'){
  const max=b.action==='send'?20:b.action==='find'?15:100;
- if(!takeLimit('dm:'+caller.id+':'+(['send','find','list','history'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
+ if(!takeLimit('dm:'+caller.id+':'+(['send','find','list','history','seen'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
  try{return json(res,200,await messages(caller,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Messaging unavailable'});}
 }
 if(b.action==='create'||b.action==='join'){
