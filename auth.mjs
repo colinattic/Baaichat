@@ -1,5 +1,5 @@
 import pg from 'pg';
-import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
+import {randomBytes,createHash,scrypt,timingSafeEqual,createPublicKey} from 'node:crypto';
 import {promisify} from 'node:util';
 const derive=promisify(scrypt);
 const hash=x=>createHash('sha256').update(x).digest('hex');
@@ -11,10 +11,12 @@ const selectCookie=req=>(req.headers.cookie||'').split(';').map(x=>x.trim()).fin
 const cookie=(res,value,age)=>res.setHeader('Set-Cookie',cookieName+'='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':''));
 export async function initialize(){if(!pool)return;
 await pool.query('CREATE TABLE IF NOT EXISTS accounts (id uuid PRIMARY KEY, username varchar(32) UNIQUE NOT NULL, password_hash varchar(128) NOT NULL, salt varchar(64) NOT NULL, created_at timestamptz NOT NULL DEFAULT now())');
+await pool.query('ALTER TABLE accounts ADD COLUMN IF NOT EXISTS message_key TEXT');
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
 await pool.query('CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (expires_at)');
 await pool.query("CREATE TABLE IF NOT EXISTS private_test_messages (id BIGSERIAL PRIMARY KEY, sender UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, recipient UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('text','call')), body TEXT NOT NULL CHECK (char_length(body) <= 2000), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), CHECK (sender <> recipient))");
 await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ");
+await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS encrypted_payload TEXT");
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_pair ON private_test_messages(sender,recipient,id DESC)");
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_recipient ON private_test_messages(recipient,id DESC)");
 await pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'");
@@ -42,7 +44,7 @@ const dmError=(message,status=400)=>Object.assign(Error(message),{status});
 export async function findContact(name,caller){
  const cleaned=typeof name==='string'?name.trim().toLowerCase():'';
  if(!/^[a-z0-9_]{3,32}$/.test(cleaned))throw dmError('Enter an exact username.');
- const r=await pool.query('SELECT id, username FROM accounts WHERE username=$1 AND id<>$2',[cleaned,caller.id]);
+ const r=await pool.query('SELECT id, username, message_key FROM accounts WHERE username=$1 AND id<>$2',[cleaned,caller.id]);
  if(!r.rowCount)throw dmError('No matching user.',404);
  return r.rows[0];
 }
@@ -52,7 +54,27 @@ export async function sendPrivate(caller,target,kind,body){
  const r=await pool.query('INSERT INTO private_test_messages(sender,recipient,kind,body) VALUES($1,$2,$3,$4) RETURNING id,kind,body,created_at',[caller.id,target.id,kind,body]);
  return r.rows[0];
 }
+function validMessageKey(key){
+ if(typeof key!=='string'||key.length>200||!/^[A-Za-z0-9+/]+={0,2}$/.test(key))return false;
+ try{const der=Buffer.from(key,'base64');if(der.toString('base64')!==key)return false;const pub=createPublicKey({key:der,format:'der',type:'spki'});return pub.asymmetricKeyType==='ec'&&pub.asymmetricKeyDetails?.namedCurve==='prime256v1'&&pub.export({type:'spki',format:'der'}).equals(der);}catch{return false;}
+}
+function validEncrypted(payload){
+ if(typeof payload!=='string'||payload.length>700000)return false;
+ try{const e=JSON.parse(payload);return e.v===1&&typeof e.s==='string'&&/^[A-Za-z0-9+/]{43}=$/.test(e.s)&&typeof e.i==='string'&&/^[A-Za-z0-9+/]{16}$/.test(e.i)&&typeof e.c==='string'&&e.c.length>=24&&e.c.length%4===0&&/^[A-Za-z0-9+/]+={0,2}$/.test(e.c)&&Object.keys(e).sort().join(',')==='c,i,s,v';}catch{return false;}
+}
 export async function messages(caller,b){
+ if(b.action==='key_register'){
+  if(!validMessageKey(b.key))throw dmError('Invalid encryption key.');
+  const r=await pool.query('UPDATE accounts SET message_key=COALESCE(message_key,$2) WHERE id=$1 RETURNING message_key',[caller.id,b.key]);
+  if(r.rows[0]?.message_key!==b.key)throw dmError('This account already has an encryption key in another browser. Use that browser.',409);
+  return {ok:true};
+ }
+ if(b.action==='payload'){
+  if(typeof b.id!=='string'||!/^([1-9][0-9]{0,18})$/.test(b.id)||BigInt(b.id)>9223372036854775807n)throw dmError('Invalid message.');
+  const r=await pool.query("SELECT encrypted_payload FROM private_test_messages WHERE id=$1 AND (sender=$2 OR recipient=$2) AND created_at>=now()-interval '7 days'",[b.id,caller.id]);
+  if(!r.rows[0]?.encrypted_payload)throw dmError('Message unavailable.',404);
+  return {payload:r.rows[0].encrypted_payload};
+ }
  if(b.action==='find')return {contact:await findContact(b.username,caller)};
  if(b.action==='list'){
   const r=await pool.query(`SELECT a.username, max(m.created_at) AS latest, count(*) FILTER (WHERE m.recipient=$1 AND m.read_at IS NULL)::int AS unread FROM private_test_messages m
@@ -62,9 +84,9 @@ export async function messages(caller,b){
  }
  if(b.action==='history'){
   const contact=await findContact(b.username,caller);
-  const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at FROM private_test_messages
+  const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at, encrypted_payload IS NOT NULL AS encrypted FROM private_test_messages
   WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND created_at>=now()-interval '7 days' ORDER BY id DESC LIMIT 100`,[caller.id,contact.id]);
-  return {messages:r.rows.reverse()};
+  return {messages:r.rows.reverse(),contact:{id:contact.id,username:contact.username,key:contact.message_key}};
  }
  if(b.action==='seen'){
   const contact=await findContact(b.username,caller);
@@ -74,7 +96,16 @@ export async function messages(caller,b){
  }
  if(b.action==='send'){
   const contact=await findContact(b.username,caller);
-  return {message:await sendPrivate(caller,contact,'text',b.body)};
+  if(!validEncrypted(b.encrypted))throw dmError('Refresh both browsers to enable encrypted messaging.');
+  const own=await pool.query('SELECT message_key FROM accounts WHERE id=$1',[caller.id]);
+  if(!own.rows[0]?.message_key||!contact.message_key)throw dmError('Both participants must enable encryption first.',409);
+  if(b.senderId!==caller.id||b.recipientId!==contact.id||b.senderKey!==own.rows[0].message_key||b.recipientKey!==contact.message_key)throw dmError('Encryption session changed. Refresh and try again.',409);
+  if(b.encrypted.length>16000){
+   const quota=await pool.query("SELECT COALESCE(sum(octet_length(encrypted_payload)),0) AS bytes FROM private_test_messages WHERE sender=$1 AND created_at>=now()-interval '7 days'",[caller.id]);
+   if(Number(quota.rows[0].bytes)+b.encrypted.length>6000000)throw dmError('Voice storage limit reached. Try again when old messages expire.',429);
+  }
+  const r=await pool.query("INSERT INTO private_test_messages(sender,recipient,kind,body,encrypted_payload) VALUES($1,$2,'text','[Encrypted message]',$3) RETURNING id,created_at",[caller.id,contact.id,b.encrypted]);
+  return {message:r.rows[0]};
  }
  throw dmError('Invalid messaging action.');
 }
