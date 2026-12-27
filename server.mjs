@@ -5,6 +5,22 @@ import {account,user,available,initialize} from './auth.mjs';
 await initialize();
 const assets = new Map(await Promise.all([['/','call.html','text/html'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map();
+const turnKey=process.env.TURN_KEY_ID?.trim(), turnSecret=process.env.TURN_KEY_API_TOKEN?.trim();
+function takeLimit(key,max,now){let l=limits.get(key);if(!l||l.until<now){if(limits.size>=10000)return false;l={count:0,until:now+60000};limits.set(key,l);}return ++l.count<=max;}
+async function iceServers(req,res,caller,now){
+  if(!turnKey||!turnSecret){json(res,503,{error:'Video relay is not configured'});return null;}
+  if(!takeLimit('turn:'+caller.id,5,now)||!takeLimit('turn:global',30,now)){json(res,429,{error:'Too many call attempts. Try in a minute.'});return null;}
+  try{
+    const response=await fetch('https://rtc.live.cloudflare.com/v1/turn/keys/'+encodeURIComponent(turnKey)+'/credentials/generate-ice-servers',{
+      method:'POST',redirect:'error',headers:{Authorization:'Bearer '+turnSecret,'Content-Type':'application/json'},body:JSON.stringify({ttl:3900}),signal:AbortSignal.timeout(7000)
+    });
+    if(!response.ok){console.warn('TURN credential request failed:',response.status);throw Error('relay');}
+    const data=await response.json();
+    const servers=data.iceServers;
+    if(!Array.isArray(servers)||!servers.some(s=>Array.isArray(s.urls)&&s.urls.some(u=>/^turns?:/.test(u))&&typeof s.username==='string'&&typeof s.credential==='string'))throw Error('relay response');
+    return servers.map(s=>({...s,urls:(Array.isArray(s.urls)?s.urls:[s.urls]).filter(u=>u!=='stun:stun.cloudflare.com:443')})).filter(s=>s.urls.length);
+  }catch{json(res,503,{error:'Video relay unavailable. Please try again shortly.'});return null;}
+}
 const token=()=>randomBytes(24).toString('base64url');
 const valid=x=>typeof x==='string' && /^[A-Za-z0-9_-]{32}$/.test(x);
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
@@ -24,13 +40,13 @@ if(!req.headers['content-type']?.startsWith('application/json'))return json(res,
 let b;try{b=await body(req);}catch{return json(res,400,{error:'Invalid request'});}
 if(!b||typeof b!=='object')return json(res,400,{error:'Invalid request'});
 if(path==='/api/account'){try{return json(res,200,await account(req,res,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Account service unavailable'});}}
-let caller=null;if(available){try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:'Sign in to make a call'});}
+if(!available)return json(res,503,{error:'Account service unavailable'});let caller=null;try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:'Sign in to make a call'});
 const now=Date.now();prune();
 if(b.action==='create'||b.action==='join'){
 const ip=req.socket.remoteAddress||'unknown';let l=limits.get(ip);if(!l||l.until<now){l={count:0,until:now+60000};limits.set(ip,l);}if(++l.count>80)return json(res,429,{error:'Try later'});
-if(b.action==='create'){if(rooms.size>=500)return json(res,503,{error:'Call service busy'});const room=token(),key=token();rooms.set(room,{keys:[key,null],users:[caller?.id||null,null],queues:[[],[]],last:now,expires:now+3600000,closed:false});return json(res,201,{room,key,role:0});}
+if(b.action==='create'){if(rooms.size>=500)return json(res,503,{error:'Call service busy'});const servers=await iceServers(req,res,caller,now);if(!servers)return;if(rooms.size>=500)return json(res,503,{error:'Call service busy'});const room=token(),key=token();rooms.set(room,{keys:[key,null],users:[caller?.id||null,null],queues:[[],[]],last:now,expires:now+3600000,closed:false});return json(res,201,{room,key,role:0,iceServers:servers});}
 if(!valid(b.room))return json(res,400,{error:'Invalid invite'});
-const r=rooms.get(b.room);if(!r||r.closed)return json(res,404,{error:'Invite expired'});if(r.keys[1])return json(res,409,{error:'Call is full'});if(caller&&r.users[0]===caller.id)return json(res,409,{error:'Use a different account to join this call'});r.users[1]=caller?.id||null;const key=token();r.keys[1]=key;r.queues[0].push({kind:'ready'});r.last=now;return json(res,200,{room:b.room,key,role:1});}
+const r=rooms.get(b.room);if(!r||r.closed)return json(res,404,{error:'Invite expired'});if(r.keys[1])return json(res,409,{error:'Call is full'});if(caller&&r.users[0]===caller.id)return json(res,409,{error:'Use a different account to join this call'});const servers=await iceServers(req,res,caller,now);if(!servers)return;if(rooms.get(b.room)!==r||r.closed||r.expires<Date.now())return json(res,404,{error:'Invite expired'});if(r.keys[1])return json(res,409,{error:'Call is full'});r.users[1]=caller.id;const key=token();r.keys[1]=key;r.queues[0].push({kind:'ready'});r.last=now;return json(res,200,{room:b.room,key,role:1,iceServers:servers});}
 if(!valid(b.room)||!valid(b.key))return json(res,403,{error:'Invalid session'});
 const r=rooms.get(b.room),role=r?.keys.indexOf(b.key)??-1;if(role<0||(caller&&r.users[role]!==caller.id))return json(res,403,{error:'Session expired'});
 r.last=now;
