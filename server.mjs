@@ -3,7 +3,7 @@ import {initAccounts,account} from './accounts.mjs';
 await initAccounts();
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-const assets = new Map(await Promise.all([['/','call.html','text/html'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
+const assets = new Map(await Promise.all([['/','call.html','text/html'],['/account.js','account.js','text/javascript'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map();
 const token=()=>randomBytes(24).toString('base64url');
 const valid=x=>typeof x==='string' && /^[A-Za-z0-9_-]{32}$/.test(x);
