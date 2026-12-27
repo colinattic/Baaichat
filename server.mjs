@@ -4,7 +4,8 @@ import {readFile} from 'node:fs/promises';
 import {account,user,available,initialize,messages,findContact,sendPrivate} from './auth.mjs';
 await initialize();
 const assets = new Map(await Promise.all([['/','call.html','text/html'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
-const rooms=new Map(), limits=new Map();
+const rooms=new Map(), limits=new Map(), typing=new Map();
+const typingKey=(sender,recipient)=>sender+':'+recipient;
 const turnKey=process.env.TURN_KEY_ID?.trim(), turnSecret=process.env.TURN_KEY_API_TOKEN?.trim();
 function takeLimit(key,max,now){let l=limits.get(key);if(!l||l.until<now){if(limits.size>=10000)return false;l={count:0,until:now+60000};limits.set(key,l);}return ++l.count<=max;}
 async function iceServers(req,res,caller,now){
@@ -24,7 +25,7 @@ async function iceServers(req,res,caller,now){
 const token=()=>randomBytes(24).toString('base64url');
 const valid=x=>typeof x==='string' && /^[A-Za-z0-9_-]{32}$/.test(x);
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
-function prune(){const now=Date.now(); for(const [id,r] of rooms)if(r.expires<now||now-r.last>10*60e3)rooms.delete(id);for(const [id,l] of limits)if(l.until<now)limits.delete(id);}
+function prune(){const now=Date.now(); for(const [id,r] of rooms)if(r.expires<now||now-r.last>10*60e3)rooms.delete(id);for(const [id,l] of limits)if(l.until<now)limits.delete(id);for(const [id,expires] of typing)if(expires<=now)typing.delete(id);}
 setInterval(prune,60000).unref();
 async function body(req){let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>65536)throw Error('large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
 const server=http.createServer(async(req,res)=>{
@@ -40,12 +41,25 @@ if(!req.headers['content-type']?.startsWith('application/json'))return json(res,
 let b;try{b=await body(req);}catch{return json(res,400,{error:'Invalid request'});}
 if(!b||typeof b!=='object')return json(res,400,{error:'Invalid request'});
 if(path==='/api/account'){try{return json(res,200,await account(req,res,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Account service unavailable'});}}
-if(!available)return json(res,503,{error:'Account service unavailable'});let caller=null;try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:'Sign in to make a call'});
+if(!available)return json(res,503,{error:'Account service unavailable'});let caller=null;try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:path==='/api/messages'?'Sign in to view messages':'Sign in to make a call'});
 const now=Date.now();prune();
 if(path==='/api/messages'){
- const max=b.action==='send'?20:b.action==='find'?15:100;
- if(!takeLimit('dm:'+caller.id+':'+(['send','find','list','history','seen'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
- try{return json(res,200,await messages(caller,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Messaging unavailable'});}
+ const max=b.action==='send'?20:b.action==='find'?15:b.action==='typing'?60:100;
+ if(!takeLimit('dm:'+caller.id+':'+(['send','find','list','history','seen','typing'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
+ try{
+   if(b.action==='typing'){
+     if(typeof b.active!=='boolean')return json(res,400,{error:'Invalid typing status'});
+     const contact=await findContact(b.username,caller);
+     const key=typingKey(caller.username,contact.username);
+     if(!b.active)typing.delete(key);
+     else{if(typing.size>=10000&&!typing.has(key))return json(res,429,{error:'Typing service busy'});typing.set(key,Date.now()+6500);}
+     return json(res,200,{ok:true});
+   }
+   const result=await messages(caller,b);
+   if(b.action==='history')result.typing=(typing.get(typingKey(b.username.trim().toLowerCase(),caller.username))||0)>Date.now();
+   if(b.action==='send')typing.delete(typingKey(caller.username,b.username.trim().toLowerCase()));
+   return json(res,200,result);
+ }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Messaging unavailable'});}
 }
 if(b.action==='create'||b.action==='join'){
 const ip=req.socket.remoteAddress||'unknown';let l=limits.get(ip);if(!l||l.until<now){l={count:0,until:now+60000};limits.set(ip,l);}if(++l.count>80)return json(res,429,{error:'Try later'});
