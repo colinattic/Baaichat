@@ -3,7 +3,7 @@ import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {account,user,available,initialize,messages,findContact,sendPrivate} from './auth.mjs';
 await initialize();
-const assets = new Map(await Promise.all([['/','call.html','text/html'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
+const assets = new Map(await Promise.all([['/','call.html','text/html'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
 const typingKey=(sender,recipient)=>sender+':'+recipient;
 const turnKey=process.env.TURN_KEY_ID?.trim(), turnSecret=process.env.TURN_KEY_API_TOKEN?.trim();
@@ -27,7 +27,7 @@ const valid=x=>typeof x==='string' && /^[A-Za-z0-9_-]{32}$/.test(x);
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
 function prune(){const now=Date.now(); for(const [id,r] of rooms)if(r.expires<now||now-r.last>10*60e3)rooms.delete(id);for(const [id,l] of limits)if(l.until<now)limits.delete(id);for(const [id,expires] of typing)if(expires<=now)typing.delete(id);}
 setInterval(prune,60000).unref();
-async function body(req){let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>65536)throw Error('large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
+async function body(req,max=65536){let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>max)throw Error('large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
 const server=http.createServer(async(req,res)=>{
 res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Cache-Control','no-store');res.setHeader('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 const path=req.url.split('?')[0];
@@ -38,15 +38,16 @@ res.writeHead(200,{'Content-Type':a[1]+'; charset=utf-8'});return res.end(req.me
 if(req.method!=='POST'||!['/api/call','/api/account','/api/messages'].includes(path))return json(res,404,{error:'Not found'});
 if(req.headers['sec-fetch-site'] && req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
 if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
-let b;try{b=await body(req);}catch{return json(res,400,{error:'Invalid request'});}
+let b;try{b=await body(req,path==='/api/messages'?750000:65536);}catch{return json(res,400,{error:'Invalid request'});}
 if(!b||typeof b!=='object')return json(res,400,{error:'Invalid request'});
 if(path==='/api/account'){try{return json(res,200,await account(req,res,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Account service unavailable'});}}
 if(!available)return json(res,503,{error:'Account service unavailable'});let caller=null;try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:path==='/api/messages'?'Sign in to view messages':'Sign in to make a call'});
 const now=Date.now();prune();
 if(path==='/api/messages'){
- const max=b.action==='send'?20:b.action==='find'?15:b.action==='typing'?60:100;
- if(!takeLimit('dm:'+caller.id+':'+(['send','find','list','history','seen','typing'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
+ const max=b.action==='send'?20:b.action==='find'?15:b.action==='typing'?60:b.action==='payload'?180:b.action==='key_register'?8:100;
+ if(!takeLimit('dm:'+caller.id+':'+(['send','find','list','history','seen','typing','payload','key_register'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
  try{
+   if(b.action==='send'&&typeof b.encrypted==='string'&&b.encrypted.length>16000&&!takeLimit('dm:large:'+caller.id,5,now))return json(res,429,{error:'Too many large messages. Try again in a minute.'});
    if(b.action==='typing'){
      if(typeof b.active!=='boolean')return json(res,400,{error:'Invalid typing status'});
      const contact=await findContact(b.username,caller);
