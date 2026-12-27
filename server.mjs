@@ -1,22 +1,41 @@
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
-
-const html = await readFile(new URL('./index.html', import.meta.url));
-const port = Number(process.env.PORT || 3000);
-const server = http.createServer((req, res) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
-  res.setHeader('Cache-Control', 'no-store');
-  const path = req.url?.split('?')[0];
-  if (!['GET','HEAD'].includes(req.method)) {res.writeHead(405, {Allow:'GET, HEAD'});return res.end();}
-  if (path === '/healthz') {res.writeHead(200, {'Content-Type':'application/json'});return res.end(req.method === 'HEAD' ? undefined : JSON.stringify({status:'ok'}));}
-  if (path !== '/') {res.writeHead(404, {'Content-Type':'text/plain; charset=utf-8'});return res.end('Not found');}
-  res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'});
-  res.end(req.method === 'HEAD' ? undefined : html);
+import {randomBytes} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+const assets = new Map(await Promise.all([['/','call.html','text/html'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
+const rooms=new Map(), limits=new Map();
+const token=()=>randomBytes(24).toString('base64url');
+const valid=x=>typeof x==='string' && /^[A-Za-z0-9_-]{32}$/.test(x);
+const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
+function prune(){const now=Date.now(); for(const [id,r] of rooms)if(r.expires<now||now-r.last>10*60e3)rooms.delete(id);for(const [id,l] of limits)if(l.until<now)limits.delete(id);}
+setInterval(prune,60000).unref();
+async function body(req){let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>65536)throw Error('large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
+const server=http.createServer(async(req,res)=>{
+res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Cache-Control','no-store');res.setHeader('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+const path=req.url.split('?')[0];
+if(req.method==='GET'||req.method==='HEAD'){
+if(path==='/healthz')return json(res,200,{status:'ok'});
+const a=assets.get(path);if(!a)return json(res,404,{error:'Not found'});
+res.writeHead(200,{'Content-Type':a[1]+'; charset=utf-8'});return res.end(req.method==='HEAD'?undefined:a[0]);}
+if(req.method!=='POST'||path!=='/api/call')return json(res,404,{error:'Not found'});
+if(req.headers['sec-fetch-site'] && req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
+if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
+let b;try{b=await body(req);}catch{return json(res,400,{error:'Invalid request'});}
+if(!b||typeof b!=='object')return json(res,400,{error:'Invalid request'});
+const now=Date.now();prune();
+if(b.action==='create'||b.action==='join'){
+const ip=req.socket.remoteAddress||'unknown';let l=limits.get(ip);if(!l||l.until<now){l={count:0,until:now+60000};limits.set(ip,l);}if(++l.count>80)return json(res,429,{error:'Try later'});
+if(b.action==='create'){if(rooms.size>=500)return json(res,503,{error:'Call service busy'});const room=token(),key=token();rooms.set(room,{keys:[key,null],queues:[[],[]],last:now,expires:now+3600000,closed:false});return json(res,201,{room,key,role:0});}
+if(!valid(b.room))return json(res,400,{error:'Invalid invite'});
+const r=rooms.get(b.room);if(!r||r.closed)return json(res,404,{error:'Invite expired'});if(r.keys[1])return json(res,409,{error:'Call is full'});const key=token();r.keys[1]=key;r.queues[0].push({kind:'ready'});r.last=now;return json(res,200,{room:b.room,key,role:1});}
+if(!valid(b.room)||!valid(b.key))return json(res,403,{error:'Invalid session'});
+const r=rooms.get(b.room),role=r?.keys.indexOf(b.key)??-1;if(role<0)return json(res,403,{error:'Session expired'});
+r.last=now;
+if(b.action==='poll'){return json(res,200,{events:r.queues[role].splice(0),closed:r.closed});}
+if(b.action==='leave'){r.closed=true;r.queues[1-role].push({kind:'bye'});return json(res,200,{ok:true});}
+if(r.closed)return json(res,410,{error:'Call ended'});
+if(b.action==='signal'&&r.keys[1-role]&&['offer','answer','ice'].includes(b.kind)&&b.payload&&typeof b.payload==='object'){
+const q=r.queues[1-role];if(q.length>=80)return json(res,429,{error:'Signal queue full'});q.push({kind:b.kind,payload:b.payload});return json(res,200,{ok:true});}
+return json(res,400,{error:'Invalid signal'});
 });
-server.requestTimeout = 15000;
-server.headersTimeout = 10000;
-server.listen(port,'0.0.0.0');
-process.on('SIGTERM', () => server.close(() => process.exit(0)));
+server.requestTimeout=15000;server.headersTimeout=10000;server.listen(Number(process.env.PORT||3000),'0.0.0.0');
+process.on('SIGTERM',()=>server.close(()=>process.exit(0)));
