@@ -1,4 +1,5 @@
 import pg from 'pg';
+import {initializeSocial,social} from './social.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual,createPublicKey} from 'node:crypto';
 import {promisify} from 'node:util';
 const derive=promisify(scrypt);
@@ -12,6 +13,7 @@ const cookie=(res,value,age)=>res.setHeader('Set-Cookie',cookieName+'='+value+';
 export async function initialize(){if(!pool)return;
 await pool.query('CREATE TABLE IF NOT EXISTS accounts (id uuid PRIMARY KEY, username varchar(32) UNIQUE NOT NULL, password_hash varchar(128) NOT NULL, salt varchar(64) NOT NULL, created_at timestamptz NOT NULL DEFAULT now())');
 await pool.query('ALTER TABLE accounts ADD COLUMN IF NOT EXISTS message_key TEXT');
+await initializeSocial(pool);
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
 await pool.query('CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (expires_at)');
 await pool.query("CREATE TABLE IF NOT EXISTS private_test_messages (id BIGSERIAL PRIMARY KEY, sender UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, recipient UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('text','call')), body TEXT NOT NULL CHECK (char_length(body) <= 2000), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), CHECK (sender <> recipient))");
@@ -109,3 +111,6 @@ export async function messages(caller,b){
  }
  throw dmError('Invalid messaging action.');
 }
+
+
+export const socialAction=(caller,body)=>social(pool,caller,body);
