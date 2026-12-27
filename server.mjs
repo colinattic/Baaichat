@@ -1,4 +1,6 @@
 import http from 'node:http';
+import {initAccounts,account} from './accounts.mjs';
+await initAccounts();
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 const assets = new Map(await Promise.all([['/','call.html','text/html'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
@@ -12,6 +14,7 @@ async function body(req){let size=0;const chunks=[];for await(const c of req){si
 const server=http.createServer(async(req,res)=>{
 res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Cache-Control','no-store');res.setHeader('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 const path=req.url.split('?')[0];
+if(path.startsWith('/api/account/')){try{return await account(req,res,path,body,json)}catch(e){console.error('Account request failed',e.code||e.name);return json(res,503,{error:'Account service unavailable'});}}
 if(req.method==='GET'||req.method==='HEAD'){
 if(path==='/healthz')return json(res,200,{status:'ok'});
 const a=assets.get(path);if(!a)return json(res,404,{error:'Not found'});
