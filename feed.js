@@ -9,7 +9,7 @@ let profile=null;
 const el=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=value;return n;};
 const btn=(label,cls='action')=>{const b=el('button',cls,label);b.type='button';return b;};
 const initial=name=>name.slice(0,2).toUpperCase();
-const avatar=name=>el('div','avatar',initial(name));
+const avatar=name=>{const a=el('div','avatar',initial(name));a.classList.add('tone'+(Array.from(name).reduce((n,c)=>n+c.charCodeAt(0),0)%5));return a;};
 const profileLink=(name,label,cls='nameLink')=>{const a=el('a',cls,label??name);a.href=profileHref(name);return a;};
 const setStatus=t=>{$('status').textContent=t;};
 const displayTime=t=>new Date(t).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
@@ -17,13 +17,17 @@ const privateLink=(name,label='Message')=>{const a=el('a','action messageLink',l
 async function request(path,action,extra={}){const r=await fetch(path,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});const j=await r.json();if(!r.ok)throw Error(j.error||'Request failed.');return j;}
 const api=(action,extra)=>request('/api/social',action,extra);
 function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden=!me;$('topUser').hidden=!me;if(!me)return;$('identity').textContent='@'+me.username;$('myName').textContent=me.username;$('myHandle').textContent='@'+me.username;$('myAvatar').textContent=$('composeAvatar').textContent=initial(me.username);
- $('myProfile').href=$('myProfileButton').href=profileHref(me.username);
+ $('myProfile').href=$('myProfileButton').href=$('mobileProfile').href=profileHref(me.username);
+ for(const link of document.querySelectorAll('[data-nav],[data-mobile]'))if((link.dataset.nav||link.dataset.mobile)===mode)link.setAttribute('aria-current','page');
+ if(mode==='profile'&&profileUser===me.username){$('myProfileButton').setAttribute('aria-current','page');$('mobileProfile').setAttribute('aria-current','page');}
  $('feedTabs').hidden=mode==='profile';
  for(const link of $('feedTabs').querySelectorAll('a'))if(link.dataset.view===mode)link.setAttribute('aria-current','page');
  $('composerCard').hidden=mode==='saved'||mode==='profile'&&profileUser!==me.username;
  if(mode==='profile'){$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
- void loadFeed();}
+ void loadFeed();if(location.hash==='#compose')focusComposer();}
 $('auth').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(!button)return;button.disabled=true;$('authStatus').textContent='';try{const r=await request('/api/account',button.value,{username:$('username').value,password:$('password').value});$('password').value='';signedIn(r.user);}catch(e){$('authStatus').textContent=e.message;}finally{button.disabled=false;}};
+function focusComposer(){if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
+$('newPost').onclick=$('mobilePost').onclick=focusComposer;
 $('logout').onclick=async()=>{try{await request('/api/account','logout');location.reload();}catch(e){setStatus(e.message);}};
 $('postBody').oninput=()=>{$('counter').textContent=$('postBody').value.length+'/1000';};
 $('postForm').onsubmit=async e=>{e.preventDefault();const b=$('publish');if(b.disabled)return;b.disabled=true;setStatus('');try{await api('post',{body:$('postBody').value});$('postBody').value='';$('counter').textContent='0/1000';await loadFeed();if(mode==='profile')void loadProfile();}catch(e){setStatus(e.message);}finally{b.disabled=false;}};
@@ -36,16 +40,16 @@ function renderPost(p){
  meta.append(profileLink(p.username,p.display_name||p.username),el('small','','@'+p.username+' · '+displayTime(p.created_at)));head.append(avatar(p.username),meta);
  if(p.mine){const remove=btn('Delete','quiet');remove.onclick=async()=>{if(!confirm('Delete this post and its replies?'))return;remove.disabled=true;try{await api('delete',{postId:p.id});posts=posts.filter(x=>x.id!==p.id);article.remove();if(!posts.length)render();if(mode==='profile')void loadProfile();}catch(e){setStatus(e.message);}finally{remove.disabled=false;}};head.append(remove);}
  const actions=el('div','postActions'),like=btn(''),heart=el('span','heart'),count=el('span'),comment=btn(''),panel=el('section','comments');panel.hidden=true;let likes=p.likes,liked=p.liked,commentCount=p.comments;
- const updateLike=()=>{heart.textContent=liked?'♥':'♡';count.textContent=likes+' '+(likes===1?'like':'likes');like.classList.toggle('liked',liked);like.setAttribute('aria-pressed',String(liked));};like.append(heart,count);updateLike();
+ const updateLike=()=>{heart.textContent=liked?'♥':'♡';count.textContent=String(likes);like.setAttribute('aria-label',(liked?'Unlike':'Like')+' post, '+likes+' likes');like.classList.toggle('liked',liked);like.setAttribute('aria-pressed',String(liked));};like.append(heart,count);updateLike();
  like.onclick=async()=>{if(like.disabled)return;like.disabled=true;try{const r=await api('like',{postId:p.id,active:!liked});liked=p.liked=r.liked;likes=p.likes=r.likes;updateLike();}catch(e){setStatus(e.message);}finally{like.disabled=false;}};
- const updateComments=()=>{comment.textContent='Comments · '+commentCount;};updateComments();comment.setAttribute('aria-expanded','false');
+ const commentIcon=el('i','toolIcon commentIcon');commentIcon.setAttribute('aria-hidden','true');const commentNumber=el('span');comment.append(commentIcon,commentNumber);const updateComments=()=>{commentNumber.textContent=String(commentCount);comment.setAttribute('aria-label','Comments, '+commentCount);};updateComments();comment.setAttribute('aria-expanded','false');
  const list=el('div'),form=el('form','commentForm'),input=el('input');input.placeholder='Write a comment…';input.setAttribute('aria-label','Write a comment');input.maxLength=500;input.required=true;const send=el('button','','Send');send.type='submit';form.append(input,send);panel.append(list,form);
  async function loadComments(){list.textContent='Loading…';try{const r=await api('comments',{postId:p.id});list.replaceChildren();if(!r.comments.length)list.append(el('p','empty-message','No comments yet.'));for(const c of r.comments){const row=el('div','comment'),main=el('div','commentMain');main.append(profileLink(c.username),el('p','',c.body));row.append(avatar(c.username),main);if(c.mine){const del=btn('Delete','quiet');del.onclick=async()=>{if(!confirm('Delete your comment?'))return;del.disabled=true;try{await api('delete_comment',{postId:p.id,commentId:c.id});commentCount=p.comments=Math.max(0,commentCount-1);updateComments();await loadComments();}catch(e){setStatus(e.message);}finally{del.disabled=false;}};row.append(del);}else row.append(privateLink(c.username));list.append(row);}}catch(e){list.textContent=e.message;}}
  comment.onclick=()=>{panel.hidden=!panel.hidden;comment.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)void loadComments();};
  form.onsubmit=async e=>{e.preventDefault();if(send.disabled)return;send.disabled=true;try{await api('comment',{postId:p.id,body:input.value});input.value='';commentCount=p.comments=commentCount+1;updateComments();await loadComments();}catch(e){setStatus(e.message);}finally{send.disabled=false;}};
- const save=btn('');const updateSave=()=>{save.textContent=p.saved?'Saved':'Save';save.classList.toggle('saved',!!p.saved);save.setAttribute('aria-pressed',String(!!p.saved));};updateSave();
+ const save=btn('');const saveIcon=el('i','toolIcon saveIcon');saveIcon.setAttribute('aria-hidden','true');save.append(saveIcon);const updateSave=()=>{save.setAttribute('aria-label',p.saved?'Remove from saved posts':'Save post');save.title=p.saved?'Remove from saved posts':'Save post';save.classList.toggle('saved',!!p.saved);save.setAttribute('aria-pressed',String(!!p.saved));};updateSave();
  save.onclick=async()=>{if(save.disabled)return;save.disabled=true;try{const r=await api('save',{postId:p.id,active:!p.saved});p.saved=r.saved;updateSave();if(mode==='saved'&&!p.saved){posts=posts.filter(x=>x.id!==p.id);article.remove();if(!posts.length)render();}}catch(e){setStatus(e.message);}finally{save.disabled=false;}};
- actions.append(like,comment,save);if(!p.mine)actions.append(privateLink(p.username));article.append(head,el('p','postText',p.body),actions,panel);return article;
+ actions.append(comment,like,save);if(!p.mine)actions.append(privateLink(p.username));article.append(head,el('p','postText',p.body),actions,panel);return article;
 }
 async function loadProfile(){
  try{
@@ -65,4 +69,5 @@ async function loadProfile(){
 $('cancelEdit').onclick=()=>{$('profileEdit').hidden=true;};
 $('profileEdit').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(button?.disabled)return;if(button)button.disabled=true;try{await api('edit_profile',{displayName:$('displayName').value,bio:$('bio').value});$('profileEdit').hidden=true;await loadProfile();await loadFeed();}catch(e){setStatus(e.message);}finally{if(button)button.disabled=false;}};
 (async()=>{try{const r=await request('/api/account','me');signedIn(r.user);}catch(e){$('signedOut').hidden=false;$('authStatus').textContent=e.message;}})();
+
 
