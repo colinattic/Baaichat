@@ -1,5 +1,5 @@
 import pg from 'pg';
-import {initializeSocial,social} from './social.mjs';
+import {initializeSocial,social,readAvatar} from './social.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual,createPublicKey} from 'node:crypto';
 import {promisify} from 'node:util';
 const derive=promisify(scrypt);
@@ -114,3 +114,6 @@ export async function messages(caller,b){
 
 
 export const socialAction=(caller,body)=>social(pool,caller,body);
+
+
+export const avatarImage=(name,version)=>readAvatar(pool,name,version);

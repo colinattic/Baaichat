@@ -1,13 +1,48 @@
+import {randomUUID} from 'node:crypto';
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const validId=id=>typeof id==='string'&&/^[1-9]\d{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n;
 const username=v=>{const n=typeof v==='string'?v.trim().toLowerCase():'';if(!/^[a-z0-9_]{3,32}$/.test(n))throw fail('Enter an exact username.');return n;};
 const optional=(v,max)=>{if(typeof v!=='string'||v.trim().length>max)throw fail('Maximum '+max+' characters.');return v.trim();};
 const clean=(v,max)=>{if(typeof v!=='string'||!v.trim()||v.trim().length>max)throw fail('Enter 1–'+max+' characters.');return v.trim();};
+export function validatedAvatar(data){
+ if(typeof data!=='string'||data.length>160000||data.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(data))throw fail('Invalid image. Please choose another picture.');
+ const bytes=Buffer.from(data,'base64');
+ if(bytes.toString('base64')!==data||bytes.length<100||bytes.length>120000||bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)throw fail('Invalid JPEG image.');
+ // Inspect JPEG segment boundaries, permitting only the expected square resolution.
+ let pos=2,dimensions=false,scan=false;
+ while(pos<bytes.length-2){
+  if(bytes[pos++]!==255)throw fail('Invalid JPEG image.');
+  while(bytes[pos]===255)pos++;
+  const marker=bytes[pos++];
+  if(marker===0xda){
+   if(!dimensions||pos+2>bytes.length)throw fail('Invalid JPEG image.');
+   const len=bytes.readUInt16BE(pos);
+   if(len<6||pos+len>=bytes.length-2)throw fail('Invalid JPEG image.');
+   scan=true;break;
+  }
+  if(pos+2>bytes.length)throw fail('Invalid JPEG image.');
+  const len=bytes.readUInt16BE(pos);if(len<2||pos+len>bytes.length-2)throw fail('Invalid JPEG image.');
+  if((marker>=0xc0&&marker<=0xcf)&&![0xc4,0xc8,0xcc].includes(marker)){
+   if(![0xc0,0xc2].includes(marker)||len<8||dimensions||bytes[pos+2]!==8||bytes.readUInt16BE(pos+3)!==320||bytes.readUInt16BE(pos+5)!==320||![1,3].includes(bytes[pos+7]))throw fail('Profile image must be 320 × 320.');
+   dimensions=true;
+  }
+  pos+=len;
+ }
+ if(!scan||!dimensions)throw fail('Invalid JPEG image.');
+ return bytes;
+}
+export async function readAvatar(pool,name,version){
+ if(typeof version!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(version))throw fail('Image not found.',404);
+ const result=await pool.query('SELECT p.avatar_jpeg FROM social_profiles p JOIN accounts a ON a.id=p.account_id WHERE a.username=$1 AND p.avatar_version=$2',[username(name),version]);
+ return result.rows[0]?.avatar_jpeg||null;
+}
 export async function initializeSocial(pool){
  await pool.query(`CREATE TABLE IF NOT EXISTS social_posts (id BIGSERIAL PRIMARY KEY, author UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, body TEXT NOT NULL CHECK(char_length(body) BETWEEN 1 AND 1000), created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
  await pool.query(`CREATE TABLE IF NOT EXISTS social_likes (post_id BIGINT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE, account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, PRIMARY KEY(post_id,account_id))`);
  await pool.query(`CREATE TABLE IF NOT EXISTS social_comments (id BIGSERIAL PRIMARY KEY, post_id BIGINT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE, author UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, body TEXT NOT NULL CHECK(char_length(body) BETWEEN 1 AND 500), created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
  await pool.query(`CREATE TABLE IF NOT EXISTS social_profiles (account_id UUID PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, display_name TEXT NOT NULL CHECK(char_length(display_name)<=60), bio TEXT NOT NULL CHECK(char_length(bio)<=180))`);
+ await pool.query('ALTER TABLE social_profiles ADD COLUMN IF NOT EXISTS avatar_jpeg BYTEA CHECK(octet_length(avatar_jpeg)<=120000)');
+ await pool.query('ALTER TABLE social_profiles ADD COLUMN IF NOT EXISTS avatar_version UUID');
  await pool.query(`CREATE TABLE IF NOT EXISTS social_follows (follower UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, followed UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, PRIMARY KEY(follower,followed), CHECK(follower<>followed))`);
  await pool.query('CREATE INDEX IF NOT EXISTS social_followed ON social_follows(followed)');
  await pool.query(`CREATE TABLE IF NOT EXISTS social_saved (account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, post_id BIGINT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE, PRIMARY KEY(account_id,post_id))`);
@@ -21,7 +56,7 @@ export async function social(pool,caller,b){
   const before=b.before??null;if(before!==null&&!validId(before))throw fail('Invalid page.');
   const mode=b.mode??'all';if(!['all','following','saved','profile'].includes(mode))throw fail('Invalid feed.');
   const name=mode==='profile'?username(b.username):null;
-  const result=await pool.query(`SELECT p.id,p.body,p.created_at,a.username,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,
+  const result=await pool.query(`SELECT p.id,p.body,p.created_at,a.username,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
    EXISTS(SELECT 1 FROM social_saved sv WHERE sv.post_id=p.id AND sv.account_id=$1) AS saved,
    (SELECT count(*)::int FROM social_likes l WHERE l.post_id=p.id) AS likes,
    EXISTS(SELECT 1 FROM social_likes l WHERE l.post_id=p.id AND l.account_id=$1) AS liked,
@@ -40,7 +75,7 @@ export async function social(pool,caller,b){
  }
  if(b.action==='profile'){
   const name=username(b.username);
-  const r=await pool.query(`SELECT a.username,a.id=$1 AS mine,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name,COALESCE(p.bio,'') AS bio,
+  const r=await pool.query(`SELECT a.username,a.id=$1 AS mine,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name,COALESCE(p.bio,'') AS bio,p.avatar_version,
     (SELECT count(*)::int FROM social_posts WHERE author=a.id) AS posts,
     (SELECT count(*)::int FROM social_follows WHERE followed=a.id) AS followers,
     (SELECT count(*)::int FROM social_follows WHERE follower=a.id) AS following,
@@ -50,6 +85,13 @@ export async function social(pool,caller,b){
  }
  if(b.action==='edit_profile'){
   const display=optional(b.displayName,60),bio=optional(b.bio,180);
+  if(Object.hasOwn(b,'avatar')){
+   const bytes=b.avatar===null?null:validatedAvatar(b.avatar);
+   const v=bytes?randomUUID():null;
+   await pool.query(`INSERT INTO social_profiles(account_id,display_name,bio,avatar_jpeg,avatar_version) VALUES($1,$2,$3,$4,$5)
+    ON CONFLICT(account_id) DO UPDATE SET display_name=EXCLUDED.display_name,bio=EXCLUDED.bio,avatar_jpeg=EXCLUDED.avatar_jpeg,avatar_version=EXCLUDED.avatar_version`,[id,display,bio,bytes,v]);
+   return {ok:true,avatar_version:v};
+  }
   await pool.query(`INSERT INTO social_profiles(account_id,display_name,bio) VALUES($1,$2,$3)
    ON CONFLICT(account_id) DO UPDATE SET display_name=EXCLUDED.display_name,bio=EXCLUDED.bio`,[id,display,bio]);return {ok:true};
  }
@@ -65,7 +107,7 @@ export async function social(pool,caller,b){
  if(b.action==='people'){
   const name=typeof b.username==='string'?b.username.trim().toLowerCase():'';
   if(!/^[a-z0-9_]{3,32}$/.test(name))throw fail('Enter an exact username.');
-  const r=await pool.query('SELECT username,id=$2 AS mine FROM accounts WHERE username=$1',[name,id]);
+  const r=await pool.query('SELECT a.username,a.id=$2 AS mine,p.avatar_version FROM accounts a LEFT JOIN social_profiles p ON a.id=p.account_id WHERE a.username=$1',[name,id]);
   return {people:r.rows};
  }
  if(!validId(b.postId))throw fail('Invalid post.');
@@ -88,7 +130,7 @@ export async function social(pool,caller,b){
   return {likes:r.rows[0].likes,liked:!!r.rows[0].liked};
  }
  if(b.action==='comments'){
-  const r=await pool.query('SELECT c.id,c.body,c.created_at,a.username,c.author=$2 AS mine FROM social_comments c JOIN accounts a ON a.id=c.author WHERE c.post_id=$1 ORDER BY c.id DESC LIMIT 50',[b.postId,id]);return {comments:r.rows.reverse()};
+  const r=await pool.query('SELECT c.id,c.body,c.created_at,a.username,c.author=$2 AS mine,p.avatar_version FROM social_comments c JOIN accounts a ON a.id=c.author LEFT JOIN social_profiles p ON a.id=p.account_id WHERE c.post_id=$1 ORDER BY c.id DESC LIMIT 50',[b.postId,id]);return {comments:r.rows.reverse()};
  }
  if(b.action==='comment'){
   const body=clean(b.body,500);
@@ -100,4 +142,5 @@ export async function social(pool,caller,b){
  }
  throw fail('Unknown action.');
 }
+
 

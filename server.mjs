@@ -1,7 +1,7 @@
 import http from 'node:http';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {account,user,available,initialize,messages,findContact,sendPrivate,socialAction} from './auth.mjs';
+import {account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage} from './auth.mjs';
 await initialize();
 const assets = new Map(await Promise.all([['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
@@ -29,16 +29,28 @@ function prune(){const now=Date.now(); for(const [id,r] of rooms)if(r.expires<no
 setInterval(prune,60000).unref();
 async function body(req,max=65536){let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>max)throw Error('large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
 const server=http.createServer(async(req,res)=>{
-res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Cache-Control','no-store');res.setHeader('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Cache-Control','no-store');res.setHeader('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 const path=req.url.split('?')[0];
 if(req.method==='GET'||req.method==='HEAD'){
+if(path==='/avatar'){
+ if(req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'Cross-origin request denied'});
+ res.setHeader('Cross-Origin-Resource-Policy','same-origin');
+ try{
+  const actor=available?await user(req):null;if(!actor)return json(res,401,{error:'Sign in required'});
+  const now=Date.now();if(!takeLimit('avatar:'+actor.id,240,now))return json(res,429,{error:'Too many image requests'});
+  const q=new URL(req.url,'http://localhost').searchParams;
+  const bytes=await avatarImage(q.get('u'),q.get('v'));
+  if(!bytes)return json(res,404,{error:'Image not found'});
+  res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length});return res.end(req.method==='HEAD'?undefined:bytes);
+ }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Image unavailable'});}
+}
 if(path==='/healthz')return json(res,200,{status:'ok'});
 const a=assets.get(path);if(!a)return json(res,404,{error:'Not found'});
 res.writeHead(200,{'Content-Type':a[1]+'; charset=utf-8'});return res.end(req.method==='HEAD'?undefined:a[0]);}
 if(req.method!=='POST'||!['/api/call','/api/account','/api/messages','/api/social'].includes(path))return json(res,404,{error:'Not found'});
 if(req.headers['sec-fetch-site'] && req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
 if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
-let b;try{b=await body(req,path==='/api/messages'?750000:65536);}catch{return json(res,400,{error:'Invalid request'});}
+let b;try{b=await body(req,path==='/api/messages'?750000:path==='/api/social'?170000:65536);}catch{return json(res,400,{error:'Invalid request'});}
 if(!b||typeof b!=='object')return json(res,400,{error:'Invalid request'});
 if(path==='/api/account'){try{return json(res,200,await account(req,res,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Account service unavailable'});}}
 if(!available)return json(res,503,{error:'Account service unavailable'});let caller=null;try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:path==='/api/messages'?'Sign in to view messages':path==='/api/social'?'Sign in to view the feed':'Sign in to make a call'});
@@ -46,7 +58,7 @@ const now=Date.now();prune();
 if(path==='/api/social'){
  const actions=['feed','post','people','delete','like','comments','comment','delete_comment','profile','edit_profile','follow','save'];
  if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
- const max=b.action==='post'?8:b.action==='comment'?15:b.action==='people'?15:60;
+ const max=b.action==='post'?8:b.action==='comment'?15:b.action==='people'?15:b.action==='edit_profile'?8:60;
  if(!takeLimit('social:'+caller.id+':'+b.action,max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
  try{return json(res,200,await socialAction(caller,b));}catch(e){if(!e.status)console.warn('Social action failed:',e.code||'unknown');return json(res,e.status||503,{error:e.status?e.message:'Social feed temporarily unavailable'});}
 }
@@ -86,5 +98,6 @@ return json(res,400,{error:'Invalid signal'});
 });
 server.requestTimeout=15000;server.headersTimeout=10000;server.listen(Number(process.env.PORT||3000),'0.0.0.0');
 process.on('SIGTERM',()=>server.close(()=>process.exit(0)));
+
 
 

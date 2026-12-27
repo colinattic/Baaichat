@@ -9,7 +9,36 @@ let profile=null;
 const el=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=value;return n;};
 const btn=(label,cls='action')=>{const b=el('button',cls,label);b.type='button';return b;};
 const initial=name=>name.slice(0,2).toUpperCase();
-const avatar=name=>{const a=el('div','avatar',initial(name));a.classList.add('tone'+(Array.from(name).reduce((n,c)=>n+c.charCodeAt(0),0)%5));return a;};
+function renderAvatar(box,name,version,source){
+ box.replaceChildren(el('span','avatarInitial',initial(name)));
+ if(version||source){const photo=el('img','avatarPhoto');photo.alt='';photo.decoding='async';photo.src=source||'/avatar?u='+encodeURIComponent(name)+'&v='+encodeURIComponent(version);photo.onerror=()=>photo.remove();box.append(photo);}
+}
+const avatar=(name,version)=>{const a=el('div','avatar');a.classList.add('tone'+(Array.from(name).reduce((n,c)=>n+c.charCodeAt(0),0)%5));renderAvatar(a,name,version);return a;};
+async function loadMyAvatar(){if(!me)return;try{const {profile:p}=await api('profile',{username:me.username});renderAvatar($('myAvatar'),me.username,p.avatar_version);renderAvatar($('composeAvatar'),me.username,p.avatar_version);$('myName').textContent=p.display_name;}catch{}}
+let avatarDraft=undefined,avatarPreviewUrl='',imageTask=0,imageBusy=false;
+function resetPicture(){
+ imageTask++;imageBusy=false;avatarDraft=undefined;if(avatarPreviewUrl)URL.revokeObjectURL(avatarPreviewUrl);avatarPreviewUrl='';$('picture').value='';$('pictureStatus').textContent='';$('saveProfile').disabled=false;
+ if(profile){renderAvatar($('picturePreview'),profile.username,profile.avatar_version);$('removePicture').disabled=!profile.avatar_version;}
+}
+async function squarePhoto(file){
+ if(!file||!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024)throw Error('Choose a JPG, PNG or WebP image up to 10 MB.');
+ const original=URL.createObjectURL(file);
+ try{
+  const image=new Image();image.src=original;await image.decode();
+  const w=image.naturalWidth,h=image.naturalHeight;if(!w||!h||w*h>40000000)throw Error('Image dimensions are too large.');
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=320;const ctx=canvas.getContext('2d');if(!ctx)throw Error('Image processing unavailable.');
+  ctx.fillStyle='#ffffff';ctx.fillRect(0,0,320,320);const edge=Math.min(w,h);ctx.drawImage(image,(w-edge)/2,(h-edge)/2,edge,edge,0,0,320,320);
+  let blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.84));if(!blob||blob.type!=='image/jpeg'||blob.size>120000)blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.65));
+  if(!blob||blob.type!=='image/jpeg'||blob.size>120000)throw Error('Image could not be compressed. Choose another picture.');
+  const data=new Uint8Array(await blob.arrayBuffer());let binary='';for(const byte of data)binary+=String.fromCharCode(byte);
+  return {blob,encoded:btoa(binary)};
+ }finally{URL.revokeObjectURL(original);}
+}
+$('picture').onchange=async()=>{const file=$('picture').files[0];if(!file)return;const task=++imageTask;imageBusy=true;$('saveProfile').disabled=true;$('pictureStatus').textContent='Preparing picture…';
+ try{const result=await squarePhoto(file);if(task!==imageTask)return;if(avatarPreviewUrl)URL.revokeObjectURL(avatarPreviewUrl);avatarPreviewUrl=URL.createObjectURL(result.blob);avatarDraft=result.encoded;renderAvatar($('picturePreview'),profile.username,null,avatarPreviewUrl);$('removePicture').disabled=false;$('pictureStatus').textContent='Picture ready. Save changes to upload.';
+ }catch(e){if(task===imageTask)$('pictureStatus').textContent=e.message||'Unable to open image.';}finally{if(task===imageTask){imageBusy=false;$('saveProfile').disabled=false;}}};
+$('removePicture').onclick=()=>{imageTask++;imageBusy=false;if(avatarPreviewUrl)URL.revokeObjectURL(avatarPreviewUrl);avatarPreviewUrl='';avatarDraft=null;$('picture').value='';renderAvatar($('picturePreview'),profile.username,null);$('removePicture').disabled=true;$('saveProfile').disabled=false;$('pictureStatus').textContent='Picture will be removed when you save.';};
+
 const profileLink=(name,label,cls='nameLink')=>{const a=el('a',cls,label??name);a.href=profileHref(name);return a;};
 const setStatus=t=>{$('status').textContent=t;};
 const displayTime=t=>new Date(t).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
@@ -24,27 +53,27 @@ function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden
  for(const link of $('feedTabs').querySelectorAll('a'))if(link.dataset.view===mode)link.setAttribute('aria-current','page');
  $('composerCard').hidden=mode==='saved'||mode==='profile'&&profileUser!==me.username;
  if(mode==='profile'){$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
- void loadFeed();if(location.hash==='#compose')focusComposer();}
+ void loadFeed();void loadMyAvatar();if(location.hash==='#compose')focusComposer();}
 $('auth').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(!button)return;button.disabled=true;$('authStatus').textContent='';try{const r=await request('/api/account',button.value,{username:$('username').value,password:$('password').value});$('password').value='';signedIn(r.user);}catch(e){$('authStatus').textContent=e.message;}finally{button.disabled=false;}};
 function focusComposer(){if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
 $('newPost').onclick=$('mobilePost').onclick=focusComposer;
 $('logout').onclick=async()=>{try{await request('/api/account','logout');location.reload();}catch(e){setStatus(e.message);}};
 $('postBody').oninput=()=>{$('counter').textContent=$('postBody').value.length+'/1000';};
 $('postForm').onsubmit=async e=>{e.preventDefault();const b=$('publish');if(b.disabled)return;b.disabled=true;setStatus('');try{await api('post',{body:$('postBody').value});$('postBody').value='';$('counter').textContent='0/1000';await loadFeed();if(mode==='profile')void loadProfile();}catch(e){setStatus(e.message);}finally{b.disabled=false;}};
-$('peopleForm').onsubmit=async e=>{e.preventDefault();const box=$('peopleResult');box.textContent='Searching…';try{const {people}=await api('people',{username:$('findName').value.trim().replace(/^@/,'')});box.replaceChildren();if(!people.length){box.textContent='No matching user.';return;}for(const p of people){const row=el('div','person');row.append(avatar(p.username),profileLink(p.username));if(!p.mine)row.append(privateLink(p.username));box.append(row);}}catch(e){box.textContent=e.message;}};
+$('peopleForm').onsubmit=async e=>{e.preventDefault();const box=$('peopleResult');box.textContent='Searching…';try{const {people}=await api('people',{username:$('findName').value.trim().replace(/^@/,'')});box.replaceChildren();if(!people.length){box.textContent='No matching user.';return;}for(const p of people){const row=el('div','person');row.append(avatar(p.username,p.avatar_version),profileLink(p.username));if(!p.mine)row.append(privateLink(p.username));box.append(row);}}catch(e){box.textContent=e.message;}};
 async function loadFeed(append=false){if(busy)return;busy=true;$('refresh').disabled=$('more').disabled=true;setStatus('');try{const r=await api('feed',{mode,...(mode==='profile'?{username:profileUser}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;}catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
 $('refresh').onclick=()=>loadFeed();$('more').onclick=()=>loadFeed(true);
 function render(){const box=$('posts');box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
 function renderPost(p){
  const article=el('article','card post'),head=el('div','postTop'),meta=el('div','meta');
- meta.append(profileLink(p.username,p.display_name||p.username),el('small','','@'+p.username+' · '+displayTime(p.created_at)));head.append(avatar(p.username),meta);
+ meta.append(profileLink(p.username,p.display_name||p.username),el('small','','@'+p.username+' · '+displayTime(p.created_at)));head.append(avatar(p.username,p.avatar_version),meta);
  if(p.mine){const remove=btn('Delete','quiet');remove.onclick=async()=>{if(!confirm('Delete this post and its replies?'))return;remove.disabled=true;try{await api('delete',{postId:p.id});posts=posts.filter(x=>x.id!==p.id);article.remove();if(!posts.length)render();if(mode==='profile')void loadProfile();}catch(e){setStatus(e.message);}finally{remove.disabled=false;}};head.append(remove);}
  const actions=el('div','postActions'),like=btn(''),heart=el('span','heart'),count=el('span'),comment=btn(''),panel=el('section','comments');panel.hidden=true;let likes=p.likes,liked=p.liked,commentCount=p.comments;
  const updateLike=()=>{heart.textContent=liked?'♥':'♡';count.textContent=String(likes);like.setAttribute('aria-label',(liked?'Unlike':'Like')+' post, '+likes+' likes');like.classList.toggle('liked',liked);like.setAttribute('aria-pressed',String(liked));};like.append(heart,count);updateLike();
  like.onclick=async()=>{if(like.disabled)return;like.disabled=true;try{const r=await api('like',{postId:p.id,active:!liked});liked=p.liked=r.liked;likes=p.likes=r.likes;updateLike();}catch(e){setStatus(e.message);}finally{like.disabled=false;}};
  const commentIcon=el('i','toolIcon commentIcon');commentIcon.setAttribute('aria-hidden','true');const commentNumber=el('span');comment.append(commentIcon,commentNumber);const updateComments=()=>{commentNumber.textContent=String(commentCount);comment.setAttribute('aria-label','Comments, '+commentCount);};updateComments();comment.setAttribute('aria-expanded','false');
  const list=el('div'),form=el('form','commentForm'),input=el('input');input.placeholder='Write a comment…';input.setAttribute('aria-label','Write a comment');input.maxLength=500;input.required=true;const send=el('button','','Send');send.type='submit';form.append(input,send);panel.append(list,form);
- async function loadComments(){list.textContent='Loading…';try{const r=await api('comments',{postId:p.id});list.replaceChildren();if(!r.comments.length)list.append(el('p','empty-message','No comments yet.'));for(const c of r.comments){const row=el('div','comment'),main=el('div','commentMain');main.append(profileLink(c.username),el('p','',c.body));row.append(avatar(c.username),main);if(c.mine){const del=btn('Delete','quiet');del.onclick=async()=>{if(!confirm('Delete your comment?'))return;del.disabled=true;try{await api('delete_comment',{postId:p.id,commentId:c.id});commentCount=p.comments=Math.max(0,commentCount-1);updateComments();await loadComments();}catch(e){setStatus(e.message);}finally{del.disabled=false;}};row.append(del);}else row.append(privateLink(c.username));list.append(row);}}catch(e){list.textContent=e.message;}}
+ async function loadComments(){list.textContent='Loading…';try{const r=await api('comments',{postId:p.id});list.replaceChildren();if(!r.comments.length)list.append(el('p','empty-message','No comments yet.'));for(const c of r.comments){const row=el('div','comment'),main=el('div','commentMain');main.append(profileLink(c.username),el('p','',c.body));row.append(avatar(c.username,c.avatar_version),main);if(c.mine){const del=btn('Delete','quiet');del.onclick=async()=>{if(!confirm('Delete your comment?'))return;del.disabled=true;try{await api('delete_comment',{postId:p.id,commentId:c.id});commentCount=p.comments=Math.max(0,commentCount-1);updateComments();await loadComments();}catch(e){setStatus(e.message);}finally{del.disabled=false;}};row.append(del);}else row.append(privateLink(c.username));list.append(row);}}catch(e){list.textContent=e.message;}}
  comment.onclick=()=>{panel.hidden=!panel.hidden;comment.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)void loadComments();};
  form.onsubmit=async e=>{e.preventDefault();if(send.disabled)return;send.disabled=true;try{await api('comment',{postId:p.id,body:input.value});input.value='';commentCount=p.comments=commentCount+1;updateComments();await loadComments();}catch(e){setStatus(e.message);}finally{send.disabled=false;}};
  const save=btn('');const saveIcon=el('i','toolIcon saveIcon');saveIcon.setAttribute('aria-hidden','true');save.append(saveIcon);const updateSave=()=>{save.setAttribute('aria-label',p.saved?'Remove from saved posts':'Save post');save.title=p.saved?'Remove from saved posts':'Save post';save.classList.toggle('saved',!!p.saved);save.setAttribute('aria-pressed',String(!!p.saved));};updateSave();
@@ -54,20 +83,21 @@ function renderPost(p){
 async function loadProfile(){
  try{
   const result=await api('profile',{username:profileUser});profile=result.profile;
-  $('profileCard').hidden=false;$('profileAvatar').textContent=initial(profile.display_name||profile.username);
+  $('profileCard').hidden=false;renderAvatar($('profileAvatar'),profile.username,profile.avatar_version);
   $('profileName').textContent=profile.display_name;$('profileHandle').textContent='@'+profile.username;
   $('profileBio').textContent=profile.bio;
   const stats=$('profileStats');stats.replaceChildren();for(const [count,label] of [[profile.posts,'Posts'],[profile.followers,'Followers'],[profile.following,'Following']]){const n=el('span');n.append(el('strong','',count),document.createTextNode(label));stats.append(n);}
   const actions=$('profileActions');actions.replaceChildren();
-  if(profile.mine){const edit=btn('Edit profile','secondary');edit.onclick=()=>{$('profileEdit').hidden=false;$('displayName').value=profile.display_name;$('bio').value=profile.bio;$('displayName').focus();};actions.append(edit);}else{
+  if(profile.mine){const edit=btn('Edit profile','secondary');edit.onclick=()=>{$('profileEdit').hidden=false;$('displayName').value=profile.display_name;$('bio').value=profile.bio;resetPicture();$('displayName').focus();};actions.append(edit);}else{
     const follow=btn(profile.followed?'Following':'Follow',profile.followed?'secondary':'');follow.setAttribute('aria-pressed',String(profile.followed));
     follow.onclick=async()=>{follow.disabled=true;try{await api('follow',{username:profile.username,active:!profile.followed});await loadProfile();}catch(e){setStatus(e.message);}finally{follow.disabled=false;}};
     actions.append(follow,privateLink(profile.username));
   }
  }catch(e){setStatus(e.message);}
 }
-$('cancelEdit').onclick=()=>{$('profileEdit').hidden=true;};
-$('profileEdit').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(button?.disabled)return;if(button)button.disabled=true;try{await api('edit_profile',{displayName:$('displayName').value,bio:$('bio').value});$('profileEdit').hidden=true;await loadProfile();await loadFeed();}catch(e){setStatus(e.message);}finally{if(button)button.disabled=false;}};
+$('cancelEdit').onclick=()=>{resetPicture();$('profileEdit').hidden=true;};
+$('profileEdit').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(button?.disabled||imageBusy)return;if(button)button.disabled=true;$('picture').disabled=$('removePicture').disabled=$('cancelEdit').disabled=true;try{await api('edit_profile',{displayName:$('displayName').value,bio:$('bio').value,...(avatarDraft!==undefined?{avatar:avatarDraft}:{})});$('profileEdit').hidden=true;await loadProfile();resetPicture();await loadMyAvatar();await loadFeed();}catch(e){setStatus(e.message);}finally{if(button)button.disabled=false;$('picture').disabled=$('cancelEdit').disabled=false;$('removePicture').disabled=avatarDraft===null||avatarDraft===undefined&&!profile?.avatar_version;}};
 (async()=>{try{const r=await request('/api/account','me');signedIn(r.user);}catch(e){$('signedOut').hidden=false;$('authStatus').textContent=e.message;}})();
+
 
 
