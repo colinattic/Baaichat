@@ -1,6 +1,8 @@
 import http from 'node:http';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
+import {account,user,available,initialize} from './auth.mjs';
+await initialize();
 const assets = new Map(await Promise.all([['/','call.html','text/html'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map();
 const token=()=>randomBytes(24).toString('base64url');
@@ -16,19 +18,21 @@ if(req.method==='GET'||req.method==='HEAD'){
 if(path==='/healthz')return json(res,200,{status:'ok'});
 const a=assets.get(path);if(!a)return json(res,404,{error:'Not found'});
 res.writeHead(200,{'Content-Type':a[1]+'; charset=utf-8'});return res.end(req.method==='HEAD'?undefined:a[0]);}
-if(req.method!=='POST'||path!=='/api/call')return json(res,404,{error:'Not found'});
+if(req.method!=='POST'||!['/api/call','/api/account'].includes(path))return json(res,404,{error:'Not found'});
 if(req.headers['sec-fetch-site'] && req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
 if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
 let b;try{b=await body(req);}catch{return json(res,400,{error:'Invalid request'});}
 if(!b||typeof b!=='object')return json(res,400,{error:'Invalid request'});
+if(path==='/api/account'){try{return json(res,200,await account(req,res,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Account service unavailable'});}}
+let caller=null;if(available){try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:'Sign in to make a call'});}
 const now=Date.now();prune();
 if(b.action==='create'||b.action==='join'){
 const ip=req.socket.remoteAddress||'unknown';let l=limits.get(ip);if(!l||l.until<now){l={count:0,until:now+60000};limits.set(ip,l);}if(++l.count>80)return json(res,429,{error:'Try later'});
-if(b.action==='create'){if(rooms.size>=500)return json(res,503,{error:'Call service busy'});const room=token(),key=token();rooms.set(room,{keys:[key,null],queues:[[],[]],last:now,expires:now+3600000,closed:false});return json(res,201,{room,key,role:0});}
+if(b.action==='create'){if(rooms.size>=500)return json(res,503,{error:'Call service busy'});const room=token(),key=token();rooms.set(room,{keys:[key,null],users:[caller?.id||null,null],queues:[[],[]],last:now,expires:now+3600000,closed:false});return json(res,201,{room,key,role:0});}
 if(!valid(b.room))return json(res,400,{error:'Invalid invite'});
-const r=rooms.get(b.room);if(!r||r.closed)return json(res,404,{error:'Invite expired'});if(r.keys[1])return json(res,409,{error:'Call is full'});const key=token();r.keys[1]=key;r.queues[0].push({kind:'ready'});r.last=now;return json(res,200,{room:b.room,key,role:1});}
+const r=rooms.get(b.room);if(!r||r.closed)return json(res,404,{error:'Invite expired'});if(r.keys[1])return json(res,409,{error:'Call is full'});if(caller&&r.users[0]===caller.id)return json(res,409,{error:'Use a different account to join this call'});r.users[1]=caller?.id||null;const key=token();r.keys[1]=key;r.queues[0].push({kind:'ready'});r.last=now;return json(res,200,{room:b.room,key,role:1});}
 if(!valid(b.room)||!valid(b.key))return json(res,403,{error:'Invalid session'});
-const r=rooms.get(b.room),role=r?.keys.indexOf(b.key)??-1;if(role<0)return json(res,403,{error:'Session expired'});
+const r=rooms.get(b.room),role=r?.keys.indexOf(b.key)??-1;if(role<0||(caller&&r.users[role]!==caller.id))return json(res,403,{error:'Session expired'});
 r.last=now;
 if(b.action==='poll'){return json(res,200,{events:r.queues[role].splice(0),closed:r.closed});}
 if(b.action==='leave'){r.closed=true;r.queues[1-role].push({kind:'bye'});return json(res,200,{ok:true});}
