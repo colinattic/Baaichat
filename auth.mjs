@@ -13,6 +13,10 @@ const cookie=(res,value,age)=>res.setHeader('Set-Cookie',cookieName+'='+value+';
 export async function initialize(){if(!pool)return;
 await pool.query('CREATE TABLE IF NOT EXISTS accounts (id uuid PRIMARY KEY, username varchar(32) UNIQUE NOT NULL, password_hash varchar(128) NOT NULL, salt varchar(64) NOT NULL, created_at timestamptz NOT NULL DEFAULT now())');
 await pool.query('ALTER TABLE accounts ADD COLUMN IF NOT EXISTS message_key TEXT');
+await pool.query("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS red_verified BOOLEAN NOT NULL DEFAULT false CHECK (NOT red_verified OR username='colinattic')");
+const redGrant=await pool.query("UPDATE accounts SET red_verified=true WHERE username='colinattic' RETURNING id");
+console.info('Reserved red verification account present:',redGrant.rowCount===1);
+
 await initializeSocial(pool);
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
 await pool.query('CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (expires_at)');
@@ -23,7 +27,7 @@ await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_pair ON priva
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_recipient ON private_test_messages(recipient,id DESC)");
 await pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'");
 setInterval(()=>{pool.query('DELETE FROM sessions WHERE expires_at < now()').catch(()=>{});pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'").catch(()=>{});},3600000).unref();}
-export async function user(req){if(!pool)return null;const t=selectCookie(req);if(!t||!/^[a-f0-9]{64}$/.test(t))return null;const r=await pool.query('SELECT a.id,a.username FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=$1 AND s.expires_at>now()',[hash(t)]);return r.rows[0]||null;}
+export async function user(req){if(!pool)return null;const t=selectCookie(req);if(!t||!/^[a-f0-9]{64}$/.test(t))return null;const r=await pool.query('SELECT a.id,a.username,a.red_verified FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=$1 AND s.expires_at>now()',[hash(t)]);return r.rows[0]||null;}
 let concurrent=0;
 async function passwordHash(password,salt){if(concurrent>=4)throw Object.assign(Error('Try again shortly'),{status:429});concurrent++;try{return await derive(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});}finally{concurrent--;}}
 const limits=new Map();
@@ -37,16 +41,17 @@ const username=typeof b.username==='string'?b.username.trim().toLowerCase():'',p
 if(!/^[a-z0-9_]{3,32}$/.test(username)||typeof password!=='string'||password.length<12||password.length>128)throw Object.assign(Error('Use a username of 3–32 letters, numbers or underscores and a password of 12–128 characters.'),{status:400});
 limit(req,username);let a;
 if(b.action==='register'){
+if(username==='colinattic')throw Object.assign(Error('Username unavailable'),{status:409});
 const salt=randomBytes(16).toString('hex'),passwordHashHex=(await passwordHash(password,salt)).toString('hex');const r=await pool.query('INSERT INTO accounts(id,username,password_hash,salt) VALUES(gen_random_uuid(),$1,$2,$3) ON CONFLICT(username) DO NOTHING RETURNING id,username',[username,passwordHashHex,salt]);if(!r.rowCount)throw Object.assign(Error('Username unavailable'),{status:409});a=r.rows[0];
-}else{const r=await pool.query('SELECT id,username,password_hash,salt FROM accounts WHERE username=$1',[username]);a=r.rows[0];const candidate=await passwordHash(password,a?.salt||'dummy-fixed-salt');if(!a||!timingSafeEqual(candidate,Buffer.from(a.password_hash,'hex')))throw Object.assign(Error('Invalid username or password'),{status:401});}
-const t=randomBytes(32).toString('hex');await pool.query('INSERT INTO sessions(token_hash,account_id,expires_at) VALUES($1,$2,now()+interval \'7 days\')',[hash(t),a.id]);cookie(res,t,604800);return {user:{id:a.id,username:a.username}};
+}else{const r=await pool.query('SELECT id,username,password_hash,salt,red_verified FROM accounts WHERE username=$1',[username]);a=r.rows[0];const candidate=await passwordHash(password,a?.salt||'dummy-fixed-salt');if(!a||!timingSafeEqual(candidate,Buffer.from(a.password_hash,'hex')))throw Object.assign(Error('Invalid username or password'),{status:401});}
+const t=randomBytes(32).toString('hex');await pool.query('INSERT INTO sessions(token_hash,account_id,expires_at) VALUES($1,$2,now()+interval \'7 days\')',[hash(t),a.id]);cookie(res,t,604800);return {user:{id:a.id,username:a.username,red_verified:a.red_verified===true}};
 }
 
 const dmError=(message,status=400)=>Object.assign(Error(message),{status});
 export async function findContact(name,caller){
  const cleaned=typeof name==='string'?name.trim().toLowerCase():'';
  if(!/^[a-z0-9_]{3,32}$/.test(cleaned))throw dmError('Enter an exact username.');
- const r=await pool.query('SELECT id, username, message_key FROM accounts WHERE username=$1 AND id<>$2',[cleaned,caller.id]);
+ const r=await pool.query('SELECT id, username, message_key, red_verified FROM accounts WHERE username=$1 AND id<>$2',[cleaned,caller.id]);
  if(!r.rowCount)throw dmError('No matching user.',404);
  return r.rows[0];
 }
@@ -79,16 +84,16 @@ export async function messages(caller,b){
  }
  if(b.action==='find')return {contact:await findContact(b.username,caller)};
  if(b.action==='list'){
-  const r=await pool.query(`SELECT a.username, max(m.created_at) AS latest, count(*) FILTER (WHERE m.recipient=$1 AND m.read_at IS NULL)::int AS unread FROM private_test_messages m
+  const r=await pool.query(`SELECT a.username,a.red_verified, max(m.created_at) AS latest, count(*) FILTER (WHERE m.recipient=$1 AND m.read_at IS NULL)::int AS unread FROM private_test_messages m
   JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
   WHERE (m.sender=$1 OR m.recipient=$1) AND m.created_at>=now()-interval '7 days'
-  GROUP BY a.username ORDER BY latest DESC LIMIT 50`,[caller.id]);return {contacts:r.rows};
+  GROUP BY a.username,a.red_verified ORDER BY latest DESC LIMIT 50`,[caller.id]);return {contacts:r.rows};
  }
  if(b.action==='history'){
   const contact=await findContact(b.username,caller);
   const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at, encrypted_payload IS NOT NULL AS encrypted FROM private_test_messages
   WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND created_at>=now()-interval '7 days' ORDER BY id DESC LIMIT 100`,[caller.id,contact.id]);
-  return {messages:r.rows.reverse(),contact:{id:contact.id,username:contact.username,key:contact.message_key}};
+  return {messages:r.rows.reverse(),contact:{id:contact.id,username:contact.username,key:contact.message_key,red_verified:contact.red_verified}};
  }
  if(b.action==='seen'){
   const contact=await findContact(b.username,caller);
@@ -117,3 +122,4 @@ export const socialAction=(caller,body)=>social(pool,caller,body);
 
 
 export const avatarImage=(name,version)=>readAvatar(pool,name,version);
+

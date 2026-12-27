@@ -56,7 +56,7 @@ export async function social(pool,caller,b){
   const before=b.before??null;if(before!==null&&!validId(before))throw fail('Invalid page.');
   const mode=b.mode??'all';if(!['all','following','saved','profile'].includes(mode))throw fail('Invalid feed.');
   const name=mode==='profile'?username(b.username):null;
-  const result=await pool.query(`SELECT p.id,p.body,p.created_at,a.username,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
+  const result=await pool.query(`SELECT p.id,p.body,p.created_at,a.username,a.red_verified,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
    EXISTS(SELECT 1 FROM social_saved sv WHERE sv.post_id=p.id AND sv.account_id=$1) AS saved,
    (SELECT count(*)::int FROM social_likes l WHERE l.post_id=p.id) AS likes,
    EXISTS(SELECT 1 FROM social_likes l WHERE l.post_id=p.id AND l.account_id=$1) AS liked,
@@ -75,7 +75,7 @@ export async function social(pool,caller,b){
  }
  if(b.action==='profile'){
   const name=username(b.username);
-  const r=await pool.query(`SELECT a.username,a.id=$1 AS mine,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name,COALESCE(p.bio,'') AS bio,p.avatar_version,
+  const r=await pool.query(`SELECT a.username,a.red_verified,a.id=$1 AS mine,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name,COALESCE(p.bio,'') AS bio,p.avatar_version,
     (SELECT count(*)::int FROM social_posts WHERE author=a.id) AS posts,
     (SELECT count(*)::int FROM social_follows WHERE followed=a.id) AS followers,
     (SELECT count(*)::int FROM social_follows WHERE follower=a.id) AS following,
@@ -107,7 +107,7 @@ export async function social(pool,caller,b){
  if(b.action==='people'){
   const name=typeof b.username==='string'?b.username.trim().toLowerCase():'';
   if(!/^[a-z0-9_]{3,32}$/.test(name))throw fail('Enter an exact username.');
-  const r=await pool.query('SELECT a.username,a.id=$2 AS mine,p.avatar_version FROM accounts a LEFT JOIN social_profiles p ON a.id=p.account_id WHERE a.username=$1',[name,id]);
+  const r=await pool.query('SELECT a.username,a.red_verified,a.id=$2 AS mine,p.avatar_version FROM accounts a LEFT JOIN social_profiles p ON a.id=p.account_id WHERE a.username=$1',[name,id]);
   return {people:r.rows};
  }
  if(!validId(b.postId))throw fail('Invalid post.');
@@ -130,7 +130,7 @@ export async function social(pool,caller,b){
   return {likes:r.rows[0].likes,liked:!!r.rows[0].liked};
  }
  if(b.action==='comments'){
-  const r=await pool.query('SELECT c.id,c.body,c.created_at,a.username,c.author=$2 AS mine,p.avatar_version FROM social_comments c JOIN accounts a ON a.id=c.author LEFT JOIN social_profiles p ON a.id=p.account_id WHERE c.post_id=$1 ORDER BY c.id DESC LIMIT 50',[b.postId,id]);return {comments:r.rows.reverse()};
+  const r=await pool.query('SELECT c.id,c.body,c.created_at,a.username,a.red_verified,c.author=$2 AS mine,p.avatar_version FROM social_comments c JOIN accounts a ON a.id=c.author LEFT JOIN social_profiles p ON a.id=p.account_id WHERE c.post_id=$1 ORDER BY c.id DESC LIMIT 50',[b.postId,id]);return {comments:r.rows.reverse()};
  }
  if(b.action==='comment'){
   const body=clean(b.body,500);
@@ -142,5 +142,6 @@ export async function social(pool,caller,b){
  }
  throw fail('Unknown action.');
 }
+
 
 
