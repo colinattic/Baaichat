@@ -5,7 +5,7 @@ import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {callFace,missedHistory,missedCall,account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,commentMedia,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook} from './auth.mjs';
 await initialize();
-const assets = new Map(await Promise.all([['/phone.svg','phone.svg','image/svg+xml'],['/ring.css','ring.css','text/css'],['/ring.js','ring.js','text/javascript'],['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
+const assets = new Map(await Promise.all([['/call-alerts.js','call-alerts.js','text/javascript'],['/phone.svg','phone.svg','image/svg+xml'],['/ring.css','ring.css','text/css'],['/ring.js','ring.js','text/javascript'],['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
 const typingKey=(sender,recipient)=>sender+':'+recipient;
 const turnKey=process.env.TURN_KEY_ID?.trim(), turnSecret=process.env.TURN_KEY_API_TOKEN?.trim();
@@ -27,9 +27,32 @@ async function iceServers(req,res,caller,now){
 const token=()=>randomBytes(24).toString('base64url');
 const valid=x=>typeof x==='string' && /^[A-Za-z0-9_-]{32}$/.test(x);
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
+// The stream only wakes a tab. Session and contact permissions are checked again by incoming.
+const alertStreams=new Map();
+function wakeTabs(id){
+ for(const stream of alertStreams.get(id)||[])if(!stream.destroyed)stream.write('data: check\n\n');
+}
+async function watchCalls(req,res){
+ if(req.headers['sec-fetch-site']!=='same-origin')return res.writeHead(403).end();
+ const actor=await user(req);
+ if(!actor)return res.writeHead(204).end();
+ const streams=alertStreams.get(actor.id)||new Set();
+ if(streams.size>=4||!takeLimit('watch:'+actor.id,24,Date.now()))return res.writeHead(204).end();
+ if(res.destroyed)return;
+ res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no','Cache-Control':'no-store, no-transform'});
+ streams.add(res);alertStreams.set(actor.id,streams);
+ res.write('retry: 3000\ndata: check\n\n');
+ const keep=setInterval(()=>res.write(': alive\n\n'),20000);
+ const renew=setTimeout(()=>res.end(),240000);
+ res.once('close',()=>{
+  clearInterval(keep);clearTimeout(renew);streams.delete(res);
+  if(!streams.size)alertStreams.delete(actor.id);
+ });
+}
 function closeRoom(r,reason){
  if(r.closed)return;
  r.closed=true;
+ if(r.target&&!r.keys[1])wakeTabs(r.target);
  if(reason)r.queues[0].push({kind:reason});
  if(r.target&&!r.keys[1]&&reason!=='declined')void missedCall(r.users[0],r.target,r.audio).catch(()=>console.warn('Missed call alert unavailable'));
 }
@@ -40,6 +63,9 @@ let clipUploadBusy=0,clipReadBusy=0;
 const server=http.createServer(async(req,res)=>{
 res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Cache-Control','no-store');res.setHeader('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 const path=req.url.split('?')[0];
+if(req.method==='GET'&&path==='/api/call-watch'){
+ try{return await watchCalls(req,res);}catch{return res.writeHead(503).end();}
+}
 if(req.method==='GET'||req.method==='HEAD'){
 if(path==='/clip-video'||path==='/story-media'){
  if(req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'Cross-origin request denied'});
@@ -185,9 +211,10 @@ if(b.action==='create'){let target=null;if(b.to!==undefined){try{target=await fi
 }
 const room=token(),key=token(),audio=!!target&&b.audio===true;
 rooms.set(room,{keys:[key,null],target:target?.id||null,name:caller.username,audio,until:Date.now()+45000,users:[caller.id,null],queues:[[],[]],last:now,expires:now+3600000,closed:false});
+if(target)wakeTabs(target.id);
 return json(res,201,{room,key,role:0,iceServers:servers});}
 if(!valid(b.room))return json(res,400,{error:'Invalid invite'});
-const r=rooms.get(b.room);if(!r||r.closed||r.target&&r.target!==caller.id)return json(res,404,{error:'Invite expired or unavailable'});if(r.audio!==(b.audio===true))return json(res,409,{error:'Call type changed. Please try again.'});if(r.keys[1])return json(res,409,{error:'Call is full'});if(caller&&r.users[0]===caller.id)return json(res,409,{error:'Use a different account to join this call'});try{if(!await canContact(r.users[0],caller.id,'call')||(!r.target&&!await canContact(caller.id,r.users[0],'call')))return json(res,403,{error:'Call unavailable due to privacy settings.'});}catch{return json(res,503,{error:'Call privacy check unavailable'});}const servers=await iceServers(req,res,caller,now);if(!servers)return;if(rooms.get(b.room)!==r||r.closed||r.expires<Date.now()||r.target&&r.until<=Date.now())return json(res,404,{error:'Invite expired'});if(r.keys[1])return json(res,409,{error:'Call is full'});r.users[1]=caller.id;const key=token();r.keys[1]=key;r.queues[0].push({kind:'ready'});r.last=now;return json(res,200,{room:b.room,key,role:1,iceServers:servers});}
+const r=rooms.get(b.room);if(!r||r.closed||r.target&&r.target!==caller.id)return json(res,404,{error:'Invite expired or unavailable'});if(r.audio!==(b.audio===true))return json(res,409,{error:'Call type changed. Please try again.'});if(r.keys[1])return json(res,409,{error:'Call is full'});if(caller&&r.users[0]===caller.id)return json(res,409,{error:'Use a different account to join this call'});try{if(!await canContact(r.users[0],caller.id,'call')||(!r.target&&!await canContact(caller.id,r.users[0],'call')))return json(res,403,{error:'Call unavailable due to privacy settings.'});}catch{return json(res,503,{error:'Call privacy check unavailable'});}const servers=await iceServers(req,res,caller,now);if(!servers)return;if(rooms.get(b.room)!==r||r.closed||r.expires<Date.now()||r.target&&r.until<=Date.now())return json(res,404,{error:'Invite expired'});if(r.keys[1])return json(res,409,{error:'Call is full'});r.users[1]=caller.id;const key=token();r.keys[1]=key;if(r.target)wakeTabs(r.target);r.queues[0].push({kind:'ready'});r.last=now;return json(res,200,{room:b.room,key,role:1,iceServers:servers});}
 if(!valid(b.room)||!valid(b.key))return json(res,403,{error:'Invalid session'});
 const r=rooms.get(b.room),role=r?.keys.indexOf(b.key)??-1;if(role<0||(caller&&r.users[role]!==caller.id))return json(res,403,{error:'Session expired'});
 r.last=now;

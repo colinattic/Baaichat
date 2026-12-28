@@ -26,3 +26,8 @@
 #missedList small{display:block;margin-top:5px}
 #missedList button{white-space:nowrap;color:#5742c4;background:#f0ecff}
 #signedIn:has(.inCall) #missedPanel{display:none}
+.alertPref{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:15px 16px;border:1px solid var(--line);border-radius:18px;margin:16px 0;background:#faf9ff;font-size:15px}
+.alertPref p{margin:4px 0 0;font-size:13px;color:#68647b;line-height:1.45}
+.alertPref button{white-space:nowrap;font-size:14px}
+.alertPref button[aria-pressed=true]{background:#e8e4fc;color:#4935af}
+#signedIn:has(.inCall) .alertPref{display:none}

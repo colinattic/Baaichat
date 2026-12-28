@@ -5,6 +5,72 @@
  dialog.innerHTML='<div class="callerPic"></div><h2 id="ringName"></h2><p id="ringKind"></p><div class="ringActions"><button type="button" id="declineCall"><i class="phoneGlyph"></i>Decline</button><button type="button" id="acceptCall"><i class="phoneGlyph"></i>Accept</button></div>';
  document.body.append(dialog);
  let pending=null,busy=false,repeat,expiry,audio;
+ const toggle=by('alertToggle'),help=by('alertHelp'),key='bc-alerts-v1',tag='baaichat-incoming';
+ const supported=window.isSecureContext&&'Notification' in window&&'serviceWorker' in navigator&&'EventSource' in window;
+ let stream=null,registration,notified=null,queued=false;
+ function enabled(){
+  try{return supported&&Notification.permission==='granted'&&localStorage.getItem(key)==='yes';}catch{return false;}
+ }
+ async function worker(){
+  if(!registration){
+   registration=await navigator.serviceWorker.register('/call-alerts.js',{scope:'/call-alerts/'});
+  }
+  if(!registration.active){
+   const sw=registration.installing||registration.waiting;
+   if(sw)await new Promise((resolve,reject)=>{
+    const limit=setTimeout(reject,8000);
+    sw.onstatechange=()=>{if(sw.state==='activated'){clearTimeout(limit);resolve();}};
+   });
+  }
+  return registration;
+ }
+ function clearAlert(){
+  if(!notified)return;
+  notified=null;
+  registration?.getNotifications({tag}).then(rows=>rows.forEach(n=>n.close())).catch(()=>{});
+ }
+ async function notify(call){
+  if(notified===call.room||!enabled()||!document.hidden)return;
+  notified=call.room;
+  try{
+   const reg=await worker();
+   if(pending?.room!==call.room||!document.hidden||!enabled())return;
+   await reg.showNotification('Incoming BaaiChat call',{body:'Open BaaiChat to answer or decline.',tag});
+   if(!pending||!document.hidden||!enabled())(await reg.getNotifications({tag})).forEach(n=>n.close());
+  }catch{notified=null;}
+ }
+ function sync(){
+  const on=enabled();
+  if(toggle){
+   const denied=supported&&Notification.permission==='denied';
+   toggle.disabled=!supported||denied;
+   toggle.textContent=on?'Turn off':'Enable';
+   toggle.setAttribute('aria-pressed',String(on));
+   help.textContent=!supported?'This browser does not support background alerts.':denied?'Allow notifications in your browser’s site settings first.':on?'On in this browser. Keep a BaaiChat tab open.':'Get notified when you switch tabs. Keep BaaiChat open.';
+  }
+  if(!on||!document.hidden||by('topUser').hidden){
+   stream?.close();stream=null;clearAlert();
+   if(by('topUser').hidden)dismiss();
+   else if(!document.hidden){void check();if(pending)ring();}
+   return;
+  }
+  if(!stream){
+   stream=new EventSource('/api/call-watch');
+   stream.onmessage=()=>{if(busy)queued=true;else void check();};
+  }
+  if(pending)void notify(pending);
+ }
+ if(toggle)toggle.onclick=async()=>{
+  toggle.disabled=true;
+  try{
+   if(enabled())localStorage.removeItem(key);
+   else if(await Notification.requestPermission()==='granted'){
+    await worker();localStorage.setItem(key,'yes');
+   }
+   sync();
+  }catch{toggle.disabled=false;help.textContent='Couldn’t save alerts. Check browser permissions and try again.';}
+ };
+
  function unlock(){
   try{audio??=new AudioContext();if(audio.state==='suspended')audio.resume().catch(()=>{});}catch{}
  }
@@ -21,34 +87,36 @@
  }
  function dismiss(){
   if(!pending)return;
-  pending=null;clearInterval(repeat);clearTimeout(expiry);dialog.close();
+  clearAlert();pending=null;clearInterval(repeat);clearTimeout(expiry);dialog.close();
   try{navigator.vibrate?.(0);}catch{}
  }
  async function request(action,extra={}){
   const res=await fetch('/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});
+  if(res.status===401){dismiss();stream?.close();stream=null;}
   if(!res.ok)throw Error('Call unavailable');
   return res.json();
  }
  async function check(){
-  if(busy||document.hidden||by('topUser')?.hidden||document.querySelector('.stage.inCall'))return;
+  if(busy||document.hidden&&!enabled()||by('topUser')?.hidden||document.querySelector('.stage.inCall'))return;
   busy=true;
   try{
    const {call}=await request('incoming');
    if(document.querySelector('.stage.inCall'))return;
+   if(by('topUser').hidden)return;
    if(!call){if(pending){dismiss();window.refreshMissed?.();}return;}
-   if(pending?.room===call.room)return;
+   if(pending?.room===call.room){if(document.hidden)void notify(call);return;}
    dismiss();pending=call;
    by('ringName').textContent='@'+call.username;
    by('ringKind').textContent=call.audio?'Incoming audio call':'Incoming video call';
    const face=dialog.querySelector('.callerPic'),img=new Image();
    face.textContent=call.username[0].toUpperCase();img.alt='';img.onerror=()=>img.remove();if(call.avatar){img.src='/avatar?u='+encodeURIComponent(call.username)+'&v='+encodeURIComponent(call.avatar);face.append(img);}
-   dialog.showModal();by('declineCall').focus();ring();repeat=setInterval(ring,2600);expiry=setTimeout(()=>{dismiss();window.refreshMissed?.();},Math.max(1,call.remaining));
-  }catch{}finally{busy=false;}
+   dialog.showModal();by('declineCall').focus();if(document.hidden)void notify(call);ring();repeat=setInterval(ring,2600);expiry=setTimeout(()=>{dismiss();window.refreshMissed?.();},Math.max(1,call.remaining));
+  }catch{}finally{busy=false;if(queued){queued=false;void check();}}
  }
  by('declineCall').onclick=async()=>{
   if(!pending)return;
   const room=pending.room;dismiss();busy=true;
-  try{await request('decline',{room});}catch{}finally{busy=false;}
+  try{await request('decline',{room});}catch{}finally{busy=false;if(queued){queued=false;void check();}}
  };
  dialog.oncancel=e=>{e.preventDefault();by('declineCall').click();};
  function go(url){
@@ -82,7 +150,12 @@
   new MutationObserver(()=>{if(!by('signedIn').hidden)window.refreshMissed();else by('missedList').replaceChildren();}).observe(by('signedIn'),{attributes:true,attributeFilter:['hidden']});
   if(!by('signedIn').hidden)window.refreshMissed();
  }
- window.addEventListener('pagehide',dismiss);
- document.addEventListener('visibilitychange',check);
- setInterval(check,2500);check();
+ window.addEventListener('pagehide',()=>{dismiss();stream?.close();stream=null;});
+ window.addEventListener('pageshow',sync);
+ window.addEventListener('storage',sync);
+ navigator.serviceWorker?.addEventListener('message',e=>{if(e.data==='check-incoming')void check();});
+ document.addEventListener('visibilitychange',sync);
+ new MutationObserver(sync).observe(by('topUser'),{attributes:true,attributeFilter:['hidden']});
+ setInterval(()=>{if(!document.hidden||!stream||stream.readyState!==EventSource.OPEN)void check();},2500);
+ sync();
 })();
