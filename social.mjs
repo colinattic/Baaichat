@@ -86,14 +86,30 @@ export async function social(pool,caller,b){
  const id=caller.id;
  if(b.action==='report'||b.action.startsWith('mod_'))return moderation(pool,caller,b);
  if(b.action==='notifications'){
+  // Keep the bell and the list in sync. A withdrawn or replaced reaction no longer
+  // appears. Keep the event key for the normal retention window to avoid duplicate alerts.
+  const visibleNotices=`
+    FROM social_notifications n JOIN accounts a ON a.id=n.actor
+    LEFT JOIN social_comments c ON c.id=n.comment_id AND c.post_id=n.post_id
+    LEFT JOIN social_profiles pr ON pr.account_id=n.actor
+    WHERE n.recipient=$1 AND n.created_at>=now()-interval '30 days'
+      AND a.suspended_at IS NULL AND NOT bc_blocked($1,n.actor)
+      AND (n.post_id IS NULL OR EXISTS(
+        SELECT 1 FROM social_posts sp WHERE sp.id=n.post_id AND sp.removed_at IS NULL AND bc_can_view($1,sp.author)))
+      AND (n.event_key NOT LIKE 'commentlike:%' OR c.creator_liked)
+      AND (n.event_key NOT LIKE 'commentpin:%' OR EXISTS(
+        SELECT 1 FROM social_comment_pins pin WHERE pin.post_id=n.post_id AND pin.comment_id=n.comment_id))`;
   const counts=await pool.query(`SELECT
-   (SELECT count(*)::int FROM social_notifications WHERE recipient=$1 AND NOT bc_blocked(recipient,actor) AND (post_id IS NULL OR EXISTS(SELECT 1 FROM social_posts p WHERE p.id=post_id AND bc_can_view($1,p.author) AND p.removed_at IS NULL)) AND read_at IS NULL AND created_at>=now()-interval '30 days') AS unread,
+   (SELECT count(*)::int ${visibleNotices} AND n.read_at IS NULL) AS unread,
    (SELECT count(*)::int FROM private_test_messages WHERE recipient=$1 AND NOT bc_blocked(sender,recipient) AND read_at IS NULL AND created_at>=now()-interval '7 days') AS messages`,[id]);
   let items=[];
   if(b.list===true){
-   const r=await pool.query(`SELECT n.id,n.kind,n.event_key LIKE 'reply:%' AS is_reply,n.post_id,n.created_at,n.read_at,a.username,a.red_verified,bc_badge(a.id) AS verification,p.avatar_version,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name
-    FROM social_notifications n JOIN accounts a ON a.id=n.actor LEFT JOIN social_profiles p ON p.account_id=n.actor
-    WHERE n.recipient=$1 AND a.suspended_at IS NULL AND NOT bc_blocked($1,n.actor) AND (n.post_id IS NULL OR EXISTS(SELECT 1 FROM social_posts sp WHERE sp.id=n.post_id AND bc_can_view($1,sp.author) AND sp.removed_at IS NULL)) AND n.created_at>=now()-interval '30 days' ORDER BY n.id DESC LIMIT 50`,[id]);items=r.rows;
+   const r=await pool.query(`SELECT n.id,n.kind,n.event_key LIKE 'reply:%' AS is_reply,
+     split_part(n.event_key,':',1) AS event,n.post_id,n.comment_id,left(c.body,100) AS excerpt,
+     n.created_at,n.read_at,a.username,a.red_verified,bc_badge(a.id) AS verification,
+     pr.avatar_version,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name
+     ${visibleNotices} ORDER BY n.id DESC LIMIT 50`,[id]);
+   items=r.rows;
   }
   return {...counts.rows[0],items};
  }
@@ -198,6 +214,10 @@ export async function social(pool,caller,b){
  if(b.action==='comments'){
   const before=b.before??null;
   if(before!==null&&!validId(before))throw fail('Invalid comment page.');
+  const focus=b.focusId??null;
+  if(focus!==null&&!validId(focus))throw fail('Invalid comment.');
+  // Bring a linked comment into the first page without bypassing visibility or
+  // scanning page after page from the client. Keep it out of later pages.
   // Resolve reply context only for a visible parent on the same post.
   const r=await pool.query(`
     SELECT c.id,c.body,c.created_at,c.creator_liked,a.username,a.red_verified,bc_badge(a.id) AS verification,
@@ -214,8 +234,8 @@ export async function social(pool,caller,b){
     LEFT JOIN accounts target ON target.id=parent.author AND target.suspended_at IS NULL AND NOT bc_blocked($2,target.id)
     WHERE c.post_id=$1 AND a.suspended_at IS NULL AND NOT bc_blocked($2,c.author)
       AND post.removed_at IS NULL AND bc_can_view($2,post.author)
-      AND ($3::bigint IS NULL OR (c.id<$3 AND pin.comment_id IS NULL))
-    ORDER BY pinned DESC,c.id DESC LIMIT 51`,[b.postId,id,before]);
+      AND ($3::bigint IS NULL OR (c.id<$3 AND pin.comment_id IS NULL AND c.id IS DISTINCT FROM $4::bigint))
+    ORDER BY pinned DESC,(c.id=$4::bigint) DESC,c.id DESC LIMIT 51`,[b.postId,id,before,focus]);
   const rows=r.rows.slice(0,50);
   return {comments:rows, nextBefore:r.rows.length>50?rows.at(-1).id:null};
  }
@@ -247,25 +267,31 @@ export async function social(pool,caller,b){
  if(b.action==='like_comment'||b.action==='pin_comment'){
   if(!validId(b.commentId)||typeof b.active!=='boolean')throw fail('Invalid comment action.');
   // Never rely on the client-supplied profile, author, badge, or a cached ownership flag.
-  const target=`SELECT c.id,c.post_id FROM social_comments c
+  const target=`SELECT c.id,c.post_id,c.author FROM social_comments c
     JOIN social_posts p ON p.id=c.post_id JOIN accounts a ON a.id=c.author
     WHERE p.id=$1 AND p.author=$2 AND p.removed_at IS NULL AND c.id=$3
       AND a.suspended_at IS NULL AND NOT bc_blocked($2,a.id)`;
-  const args=[b.postId,id,b.commentId];
-  let result;
-  if(b.action==='like_comment'){
-    result=await pool.query(`WITH target AS (${target})
-      UPDATE social_comments c SET creator_liked=$4 FROM target WHERE c.id=target.id RETURNING c.id`,
-      [...args,b.active]);
+  const like=b.action==='like_comment';
+  let mutation;
+  if(like){
+    mutation=`UPDATE social_comments c SET creator_liked=$4 FROM target WHERE c.id=target.id RETURNING c.id`;
   }else if(b.active){
-    result=await pool.query(`WITH target AS (${target})
-      INSERT INTO social_comment_pins (post_id,comment_id) SELECT post_id,id FROM target
-      ON CONFLICT (post_id) DO UPDATE SET comment_id=excluded.comment_id RETURNING post_id`,args);
+    mutation=`INSERT INTO social_comment_pins (post_id,comment_id) SELECT post_id,id FROM target
+      ON CONFLICT (post_id) DO UPDATE SET comment_id=excluded.comment_id RETURNING comment_id AS id`;
   }else{
-    result=await pool.query(`WITH target AS (${target})
-      DELETE FROM social_comment_pins pin USING target WHERE pin.post_id=target.post_id
-      AND pin.comment_id=target.id RETURNING pin.post_id`,args);
+    mutation=`DELETE FROM social_comment_pins pin USING target WHERE pin.post_id=target.post_id
+      AND pin.comment_id=target.id RETURNING pin.comment_id AS id`;
   }
+  // The alert and the authorized action succeed together. Never alert the creator
+  // for reacting to their own comment or send an alert when undoing an action.
+  const result=await pool.query(`
+    WITH target AS (${target}), changed AS (${mutation}), notice AS (
+      INSERT INTO social_notifications(recipient,actor,kind,event_key,post_id,comment_id)
+      SELECT t.author,$2,'comment',$5::text||t.id::text,t.post_id,t.id
+      FROM target t JOIN changed ON changed.id=t.id
+      WHERE $4::boolean AND t.author<>$2 AND bc_can_view(t.author,$2)
+      ON CONFLICT (recipient,event_key) DO NOTHING
+    ) SELECT id FROM changed`,[b.postId,id,b.commentId,b.active,like?'commentlike:':'commentpin:']);
   if(!result.rowCount)throw fail('Only the post creator can manage a visible comment on this post.',403);
   return {ok:true,active:b.active};
  }

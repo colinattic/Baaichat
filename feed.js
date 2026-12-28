@@ -63,6 +63,7 @@ function notificationBadge(total){
  $('notificationBell').setAttribute('aria-label',total?'Notifications, '+total+' unread':'Notifications');
  $('sidebarNotifications').setAttribute('aria-label',total?'Notifications, '+total+' unread':'Notifications');
 }
+const commentHref=(post,comment)=>'/feed?post='+encodeURIComponent(post)+'&comment='+encodeURIComponent(comment);
 function renderNotifications(r){
  $('notificationMessages').hidden=!r.messages;
  $('unreadMessageText').textContent=r.messages+' unread message'+(r.messages===1?'':'s');
@@ -70,10 +71,20 @@ function renderNotifications(r){
  const list=$('notificationList');list.replaceChildren();
  if(!r.items.length){list.append(el('div','notificationEmpty','No social notifications yet.'));return;}
  for(const item of r.items){
-  const row=el('a','notificationRow'+(item.read_at?'':' isUnread'));row.href=item.kind==='follow'?profileHref(item.username):'/feed?post='+encodeURIComponent(item.post_id);
+  const row=el('a','notificationRow'+(item.read_at?'':' isUnread'));
+  row.href=item.kind==='follow'?profileHref(item.username):'/feed?post='+encodeURIComponent(item.post_id);
+  if(item.comment_id)row.href=commentHref(item.post_id,item.comment_id);
   const description=el('div','notificationDescription'),name=el('strong','',item.display_name||item.username);
-  const action=item.is_reply?' replied to your comment.':item.kind==='like'?' liked your post.':item.kind==='comment'?' commented on your post.':' followed you.';
-  description.append(name,document.createTextNode(action),el('small','',displayTime(item.created_at)));
+  let action;
+  if(item.event==='commentlike')action=' liked your comment.';
+  else if(item.event==='commentpin')action=' pinned your comment.';
+  else if(item.is_reply)action=' replied to your comment.';
+  else if(item.kind==='like')action=' liked your post.';
+  else if(item.kind==='comment')action=' commented on your post.';
+  else action=' followed you.';
+  description.append(name,document.createTextNode(action));
+  if(item.excerpt)description.append(el('span','notificationExcerpt',item.excerpt));
+  description.append(el('small','',displayTime(item.created_at)));
   row.append(avatar(item.username,item.avatar_version),description);
   if(!item.read_at){const dot=el('span','notificationDot');dot.setAttribute('aria-label','Unread');row.append(dot);}
   row.onclick=async e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||item.read_at)return;e.preventDefault();try{await api('notification_read',{id:item.id});}catch{}location.href=row.href;};
@@ -194,6 +205,7 @@ function attachComments(post,panel,toggle,updateCount){
  const list=el('div','commentList'),form=el('form','commentForm'),input=el('input');
  const send=el('button','','Send'),older=btn('Show older comments','quiet olderComments');
  const notice=el('p','commentNotice'),context=el('div','replyContext'),label=el('span'),cancel=btn('Cancel','quiet');
+ const focusId=mode==='post'&&post.id===postId?params.get('comment'):null;
  let reply=null,cursor=null,comments=[],pending=false;
  notice.setAttribute('role','status');
  input.placeholder='Write a comment…';
@@ -232,6 +244,11 @@ function attachComments(post,panel,toggle,updateCount){
  function renderComment(c){
    const row=el('div','comment'),main=el('div','commentMain'),nameRow=el('span','nameRow');
    row.dataset.commentId=c.id;
+   if(c.id===focusId){
+     row.classList.add('linkedComment');
+     row.tabIndex=-1;
+     row.setAttribute('aria-current','true');
+   }
    const byline=el('div','commentByline'),tools=el('div','commentTools');
    nameRow.append(profileLink(c.username));addBadge(nameRow,c.red_verified,c.verification);
    byline.append(nameRow);
@@ -292,6 +309,19 @@ function attachComments(post,panel,toggle,updateCount){
      });
      tools.append(del);
    }else tools.append(privateLink(c.username));
+   const copy=btn('Copy link','quiet copyComment');
+   copy.setAttribute('aria-label','Copy link to comment by @'+c.username);
+   copy.onclick=async()=>{
+     const link=new URL(commentHref(post.id,c.id),location.origin).href;
+     try{
+       await navigator.clipboard.writeText(link);
+       copy.textContent='Copied';
+       setTimeout(()=>{copy.textContent='Copy link';},1800);
+     }catch{
+       window.prompt('Copy this comment link',link);
+     }
+   };
+   tools.append(copy);
    main.append(tools);
    row.append(avatar(c.username,c.avatar_version),main);
    return row;
@@ -322,7 +352,7 @@ function attachComments(post,panel,toggle,updateCount){
    older.hidden=!cursor;
  }
  async function loadPage(append=false){
-   const result=await api('comments',{postId:post.id,...(append?{before:cursor}:{})});
+   const result=await api('comments',{postId:post.id,focusId,...(append?{before:cursor}:{})});
    const byId=new Map((append?comments:[]).map(c=>[c.id,c]));
    for(const c of result.comments)byId.set(c.id,c);
    comments=[...byId.values()];
@@ -330,14 +360,27 @@ function attachComments(post,panel,toggle,updateCount){
    draw();
  }
  older.onclick=()=>task(()=>loadPage(true));
- toggle.onclick=()=>{
-   panel.hidden=!panel.hidden;
-   toggle.setAttribute('aria-expanded',String(!panel.hidden));
-   if(!panel.hidden)void task(async()=>{
+ function openComments(){
+   panel.hidden=false;
+   toggle.setAttribute('aria-expanded','true');
+   void task(async()=>{
      list.textContent='Loading…';older.hidden=true;
      try{await loadPage();}catch(e){list.replaceChildren();throw e;}
+     if(!focusId||panel.hidden||!panel.isConnected)return;
+     const target=list.querySelector('.linkedComment');
+     if(!target)notice.textContent='This comment is no longer available.';
+     const destination=target||notice;
+     if(!target)notice.tabIndex=-1;
+     destination.focus({preventScroll:true});
+     destination.scrollIntoView({block:'center'});
    });
+ }
+ toggle.onclick=()=>{
+   if(panel.hidden)return openComments();
+   panel.hidden=true;
+   toggle.setAttribute('aria-expanded','false');
  };
+ if(focusId)openComments();
  form.onsubmit=e=>{
    e.preventDefault();
    void task(async()=>{

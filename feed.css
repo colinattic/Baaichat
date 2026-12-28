@@ -240,3 +240,14 @@ html { scroll-padding-block: 78px 12px; }
   .commentTools .quiet, .commentTools .messageLink { min-height: 42px; }
   .commentTools { gap: 0 4px; }
 }
+
+/* Keep the comment linked from an alert visible and distinct from a pin. */
+.notificationExcerpt {
+  display:block; margin-top:5px; border-left:2px solid #b6aae8; padding-left:8px;
+  color:#58556c; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.comment.linkedComment {
+  padding:12px 10px 6px; border-radius:14px; background:#f1eeff;
+  box-shadow:inset 3px 0 #6854df; scroll-margin-block:12px;
+}
+.comment.linkedComment:focus-visible { outline:2px solid var(--purpleDark); outline-offset:2px; }
