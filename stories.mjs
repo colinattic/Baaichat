@@ -15,6 +15,8 @@ export async function initializeStories(pool){
  await pool.query('CREATE INDEX IF NOT EXISTS stories_expiry ON stories(expires_at)');
  await pool.query('CREATE INDEX IF NOT EXISTS stories_author ON stories(author,id DESC)');
  await pool.query(`CREATE TABLE IF NOT EXISTS story_views(story_id BIGINT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,viewer UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,viewed_at TIMESTAMPTZ NOT NULL DEFAULT now(),PRIMARY KEY(story_id,viewer))`);
+ await pool.query(`ALTER TABLE story_views ADD COLUMN IF NOT EXISTS reaction TEXT
+   CHECK(reaction IN ('heart','laugh','wow','fire','clap'))`);
  await pool.query(`CREATE TABLE IF NOT EXISTS story_reports(story_id BIGINT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,reporter UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,reason TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now(),PRIMARY KEY(story_id,reporter))`);
  await pool.query(`CREATE TABLE IF NOT EXISTS story_audit(id BIGSERIAL PRIMARY KEY,story_id BIGINT NOT NULL,moderator UUID NOT NULL REFERENCES accounts(id),target_account UUID NOT NULL REFERENCES accounts(id),action TEXT NOT NULL CHECK(action IN ('remove','restore')),reason TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
  const cleanup=async()=>{await pool.query('DELETE FROM stories WHERE expires_at<=now()');await pool.query("DELETE FROM story_audit WHERE created_at<now()-interval '30 days'");};
@@ -43,7 +45,9 @@ export async function storyAction(pool,actor,b){
  if(b.action==='list'){
  const r=await pool.query(`SELECT s.id,s.kind,CASE WHEN s.removed_at IS NULL THEN s.caption ELSE '' END AS caption,s.seconds,s.created_at,s.expires_at,s.removed_at IS NOT NULL AS removed,a.username,a.red_verified,bc_badge(a.id) AS verification,pr.avatar_version,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,s.author=$1 AS mine,
  EXISTS(SELECT 1 FROM story_views v WHERE v.story_id=s.id AND v.viewer=$1) AS seen,
- CASE WHEN s.author=$1 THEN (SELECT count(*)::int FROM story_views v WHERE v.story_id=s.id) ELSE NULL END AS views
+ (SELECT v.reaction FROM story_views v WHERE v.story_id=s.id AND v.viewer=$1) AS my_reaction,
+ CASE WHEN s.author=$1 THEN (SELECT count(*)::int FROM story_views v JOIN accounts viewer ON viewer.id=v.viewer
+   WHERE v.story_id=s.id AND viewer.suspended_at IS NULL AND NOT bc_blocked($1,v.viewer)) ELSE NULL END AS views
  FROM stories s JOIN accounts a ON s.author=a.id LEFT JOIN social_profiles pr ON pr.account_id=a.id WHERE ((${visible} AND bc_can_view($1,s.author)) OR (s.author=$1 AND s.removed_at IS NOT NULL AND s.expires_at>now() AND a.suspended_at IS NULL))
  ORDER BY (s.author=$1) DESC,s.id DESC LIMIT 100`,[actor.id]);return {stories:r.rows};
  }
@@ -62,8 +66,20 @@ export async function storyAction(pool,actor,b){
  if(b.action==='seen'){
  await pool.query(`INSERT INTO story_views(story_id,viewer) SELECT s.id,$2 FROM stories s JOIN accounts a ON a.id=s.author WHERE s.id=$1 AND s.author<>$2 AND ${visible} AND bc_can_view($2,s.author) ON CONFLICT DO NOTHING`,[b.id,actor.id]);return {ok:true};
  }
+ if(b.action==='react'){
+   if(b.reaction!==null&&!['heart','laugh','wow','fire','clap'].includes(b.reaction))throw fail('Choose a story reaction.');
+   const result=await pool.query(`
+     INSERT INTO story_views(story_id,viewer,reaction)
+     SELECT s.id,$2,$3 FROM stories s JOIN accounts a ON a.id=s.author
+     WHERE s.id=$1 AND s.author<>$2 AND ${visible} AND bc_can_view($2,s.author)
+     ON CONFLICT (story_id,viewer) DO UPDATE SET reaction=excluded.reaction
+     RETURNING reaction`,[b.id,actor.id,b.reaction]);
+   if(!result.rowCount)throw fail('Story unavailable.',404);
+   return result.rows[0];
+ }
  if(b.action==='viewers'){
- const r=await pool.query(`SELECT a.username,v.viewed_at FROM story_views v JOIN accounts a ON a.id=v.viewer JOIN stories s ON s.id=v.story_id WHERE s.id=$1 AND s.author=$2 AND s.expires_at>now() AND s.removed_at IS NULL AND a.suspended_at IS NULL AND NOT bc_blocked($2,v.viewer) ORDER BY v.viewed_at DESC LIMIT 100`,[b.id,actor.id]);return {viewers:r.rows};
+ const r=await pool.query(`SELECT a.username,v.viewed_at,v.reaction,count(*) OVER() AS total FROM story_views v JOIN accounts a ON a.id=v.viewer JOIN stories s ON s.id=v.story_id WHERE s.id=$1 AND s.author=$2 AND s.expires_at>now() AND s.removed_at IS NULL AND a.suspended_at IS NULL AND NOT bc_blocked($2,v.viewer) ORDER BY v.viewed_at DESC,v.viewer LIMIT 100 OFFSET $3`,[b.id,actor.id,Number.isSafeInteger(b.offset)&&b.offset>0?b.offset:0]);
+ return {viewers:r.rows,total:Number(r.rows[0]?.total||0)};
  }
  if(b.action==='delete'){
  const r=await pool.query('DELETE FROM stories WHERE id=$1 AND author=$2 RETURNING id',[b.id,actor.id]);if(!r.rowCount)throw fail('Story unavailable.',404);return {ok:true};

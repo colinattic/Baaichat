@@ -277,3 +277,24 @@ html { scroll-padding-block: 78px 12px; }
   .commentForm button[type=submit] { padding-inline:11px; }
   .commentForm input { padding-inline:9px; }
 }
+
+/* Private reactions and the creator's viewer list */
+.storyReactions {
+  display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px;
+  padding:5px; background:#ffffff0d; border:1px solid #ffffff15; border-radius:18px; margin-bottom:9px;
+}
+.storyReaction { font-size:23px; line-height:1; padding:0; min-height:44px; background:transparent; }
+.storyReaction:hover { background:#ffffff14; }
+.storyReaction[aria-pressed=true] { background:#7551de60; box-shadow:inset 0 0 0 2px #b7a4ff; }
+.storyReactionHint { grid-column:1/-1; text-align:center; font-size:11px; color:#d5cfe3; padding-bottom:3px; }
+.storyViewRow { display:flex; align-items:center; gap:10px; min-height:44px; border-bottom:1px solid #ffffff16; }
+.viewerName { font-size:14px; flex:1; overflow-wrap:anywhere; }
+.viewerReaction { font-size:22px; }
+.storyMore { font-size:13px; margin-top:10px; width:100%; min-height:44px; }
+.storyFooter { flex:none; max-height:45%; }
+.storyFooter #storyText { max-height:10dvh; overflow:auto; }
+.storyFooter:has(.storyViewRow) { max-height:55%; }
+@media(max-height:500px){
+  .storyFooter { max-height:53%; padding-block:5px; }
+  .storyReactions { margin-bottom:4px; }
+}

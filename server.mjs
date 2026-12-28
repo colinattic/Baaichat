@@ -123,7 +123,7 @@ if(path==='/api/privacy'){
  try{return json(res,200,await accountPrivacy(caller,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Privacy settings unavailable'});}
 }
 if(path==='/api/stories'){
- const actions=['list','seen','viewers','delete','report','mod_list','mod_remove','mod_restore'];if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
+ const actions=['list','seen','react','viewers','delete','report','mod_list','mod_remove','mod_restore'];if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
  if(!takeLimit('stories:'+caller.id+':'+b.action,b.action==='report'?8:60,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
  try{return json(res,200,await storiesAction(caller,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Stories temporarily unavailable'});}
 }
