@@ -59,3 +59,8 @@ nav{min-width:0;margin-left:14px}nav a{white-space:nowrap}#identity{overflow:hid
 #voicePreview{height:36px;width:min(220px,100%)}.recording .mic-icon{height:12px;width:12px;border-radius:3px;background:currentColor}.recording .mic-icon:before,.recording .mic-icon:after{display:none}
 
 .redBadge{display:inline-grid;place-items:center;vertical-align:middle;background:#a6192e;color:#fff!important;border-radius:50%;font:800 10px/1 system-ui,sans-serif;width:14px;height:14px;min-width:14px;margin-left:4px;flex-shrink:0}
+
+/* Compact red verification rosette, based on the supplied reference. */
+.redBadge{position:relative;display:inline-grid!important;place-items:center;vertical-align:middle;background:transparent!important;color:transparent!important;font-size:0!important;width:12px;height:12px;min-width:12px;min-height:12px;flex-shrink:0;border:0;padding:0!important;border-radius:0;box-shadow:none;line-height:1}
+.redBadge::before{content:"";position:absolute;inset:0;background:#ee0808;clip-path:polygon(47.8% 1.0%,50.0% 0.0%,52.2% 1.0%,63.0% 10.1%,77.0% 9.1%,79.4% 9.5%,80.6% 11.7%,84.0% 25.3%,95.9% 32.8%,97.6% 34.5%,97.2% 37.0%,92.0% 50.0%,97.2% 63.0%,97.6% 65.5%,95.9% 67.2%,84.0% 74.7%,80.6% 88.3%,79.4% 90.5%,77.0% 90.9%,63.0% 89.9%,52.2% 99.0%,50.0% 100.0%,47.8% 99.0%,37.0% 89.9%,23.0% 90.9%,20.6% 90.5%,19.4% 88.3%,16.0% 74.7%,4.1% 67.2%,2.4% 65.5%,2.8% 63.0%,8.0% 50.0%,2.8% 37.0%,2.4% 34.5%,4.1% 32.8%,16.0% 25.3%,19.4% 11.7%,20.6% 9.5%,23.0% 9.1%,37.0% 10.1%)}
+.redBadge::after{content:"";position:absolute;left:50%;top:47%;width:44%;height:26%;box-sizing:border-box;border-left:1.55px solid white;border-bottom:1.55px solid white;border-radius:.5px;transform:translate(-50%,-50%) rotate(-45deg)}
