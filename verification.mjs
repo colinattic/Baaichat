@@ -37,7 +37,7 @@ async function stripe(path,fields,idempotency,fetcher=fetch){
 function checkedUrl(v,host){try{const u=new URL(v);if(u.protocol!=='https:'||u.hostname!==host||u.username||u.password)throw Error();return u.href;}catch{throw fail('Unexpected Stripe URL.',503);}}
 async function transaction(pool,fn){const c=await pool.connect();try{await c.query('BEGIN');const r=await fn(c);await c.query('COMMIT');return r;}catch(e){try{await c.query('ROLLBACK');}catch{}throw e;}finally{c.release();}}
 async function lockApplication(c,id){const r=await c.query('SELECT * FROM verification_applications WHERE account_id=$1 FOR UPDATE',[id]);return r.rows[0];}
-function safeApplication(a){if(!a)return null;return {id:a.id,kind:a.kind,label:a.label,reference_url:a.reference_url,status:a.status,review_reason:a.review_reason,created_at:a.created_at,reviewed_at:a.reviewed_at,billing_status:a.billing_status,paid_until:a.paid_until,has_checkout:!!a.stripe_session_id,has_customer:!!a.stripe_customer_id};}
+function safeApplication(a){if(!a)return null;return {id:a.id,revision:a.stripe_attempt,kind:a.kind,label:a.label,reference_url:a.reference_url,status:a.status,review_reason:a.review_reason,created_at:a.created_at,reviewed_at:a.reviewed_at,billing_status:a.billing_status,paid_until:a.paid_until,has_checkout:!!a.stripe_session_id,has_customer:!!a.stripe_customer_id};}
 function subscriptionId(v){const id=typeof v==='string'?v:v?.id;return typeof id==='string'&&/^sub_[A-Za-z0-9]+$/.test(id)?id:null;}
 async function syncSubscription(c,a,subId){
  if(!subId)return a;
@@ -91,15 +91,15 @@ export async function verificationAction(pool,actor,b){
  }
  if(b.action==='admin_list'){
   if(!isAdmin(actor))throw fail('Moderator access required.',403);
-  const r=await pool.query(`SELECT v.id,v.kind,v.label,v.reference_url,v.status,v.review_reason,v.created_at,v.billing_status,a.username FROM verification_applications v JOIN accounts a ON a.id=v.account_id WHERE NOT a.red_verified ORDER BY (v.status='pending') DESC,v.created_at DESC LIMIT 100`);
+  const r=await pool.query(`SELECT v.id,v.stripe_attempt AS revision,v.kind,v.label,v.reference_url,v.status,v.review_reason,v.created_at,v.billing_status,a.username FROM verification_applications v JOIN accounts a ON a.id=v.account_id WHERE NOT a.red_verified ORDER BY (v.status='pending') DESC,v.created_at DESC LIMIT 100`);
   const audit=await pool.query('SELECT x.action,x.reason,x.created_at,a.username AS target_username FROM verification_audit x JOIN verification_applications v ON v.id=x.application_id JOIN accounts a ON a.id=v.account_id ORDER BY x.id DESC LIMIT 30');return {applications:r.rows,audit:audit.rows};
  }
  if(b.action==='admin_review'){
   if(!isAdmin(actor))throw fail('Moderator access required.',403);
   const reason=textField(b.reason,200);if(!uuid(b.id)||!['approved','declined','revoked'].includes(b.decision)||!reason||reason.length<3)throw fail('Choose a decision and reason (3–200 characters).');
-  const r=await pool.query(`WITH changed AS (UPDATE verification_applications v SET status=$2,review_reason=$3,reviewed_by=$4,reviewed_at=now() FROM accounts a WHERE v.id=$1 AND a.id=v.account_id AND NOT a.red_verified AND NOT a.is_moderator AND ((v.status='pending' AND $2 IN ('approved','declined')) OR (v.status='approved' AND $2='revoked')) RETURNING v.id)
-  INSERT INTO verification_audit(application_id,moderator,action,reason) SELECT id,$4,$2,$3 FROM changed RETURNING id`,[b.id,b.decision,reason,actor.id]);
-  if(!r.rowCount)throw fail('Application unavailable or already decided.',409);return {ok:true};
+  const r=await pool.query(`WITH changed AS (UPDATE verification_applications v SET status=$2,review_reason=$3,reviewed_by=$4,reviewed_at=now() FROM accounts a WHERE v.id=$1 AND v.stripe_attempt::text=$5 AND a.id=v.account_id AND NOT a.red_verified AND NOT a.is_moderator AND ((v.status='pending' AND $2 IN ('approved','declined')) OR (v.status='approved' AND $2='revoked')) RETURNING v.id)
+  INSERT INTO verification_audit(application_id,moderator,action,reason) SELECT id,$4,$2,$3 FROM changed RETURNING id`,[b.id,b.decision,reason,actor.id,b.revision||'']);
+  if(!r.rowCount)throw fail('Application changed. Refresh the review list and check the latest details.',409);return {ok:true};
  }
  if(actor.red_verified||actor.is_moderator)throw fail('Red verification is reserved and cannot be purchased.',403);
  if(b.action==='apply'){
@@ -113,16 +113,26 @@ export async function verificationAction(pool,actor,b){
     if(!inserted.rowCount)throw fail('Application already submitted. Refresh to see its status.',409);
     return {ok:true};
    }
-   if(a.status==='pending')throw fail('Your application is already under review. Refresh to see its status.',409);
-   if(!['declined','revoked'].includes(a.status))throw fail('Already approved. Refresh to view your badge or billing options.',409);
-   // Keep the original billing link for another review of the same tier.
-   // Detach only a confirmed expired checkout or ended subscription on a tier change.
    const change=a.kind!==b.kind;
+   const switchPaid=change&&paid(a.kind)&&paid(b.kind);
+   if(change&&(b.switchFrom!==a.kind||b.revision!==a.stripe_attempt||b.previousStatus!==a.status))
+    throw fail('Your application changed. Refresh the page and select your new badge again.',409);
+   if(!switchPaid&&a.status==='pending')throw fail('Your application is already under review.',409);
+   if(!switchPaid&&!['declined','revoked'].includes(a.status))throw fail('Already approved. Refresh to view your badge or billing options.',409);
    if(change&&(a.stripe_session_id||a.stripe_subscription_id)){
     const state=await syncCheckout(c,a);
-    const ended=['canceled','incomplete_expired'].includes(state.a.billing_status);
-    if(!(state.session?.status==='expired'&&!state.a.stripe_subscription_id)&&!(state.session?.status==='complete'&&ended))
-     throw fail('A checkout or subscription is still linked. Reapply for the same badge or wait until billing ends to switch.',409);
+    const session=state.session;
+    if(session?.status==='open'&&session.payment_status==='unpaid'&&!session.subscription&&!a.stripe_subscription_id){
+     let closed;
+     try{
+      closed=await stripe('checkout/sessions/'+encodeURIComponent(session.id)+'/expire',{},'bc-expire-'+session.id);
+     }catch{throw fail('Could not close the previous checkout. Refresh billing status and try again.',409);}
+     if(closed.id!==session.id||closed.status!=='expired'||closed.livemode!==false||closed.payment_status!=='unpaid')
+      throw fail('Checkout changed. Refresh billing status before switching.',409);
+    }else if(!(session?.status==='expired'&&!state.a.stripe_subscription_id&&!session.subscription&&session.payment_status==='unpaid')&&
+      !(session?.status==='complete'&&['canceled','incomplete_expired'].includes(state.a.billing_status))){
+     throw fail('Payment is processing or a subscription is active. Refresh billing status or manage your subscription.',409);
+    }
    }
    await c.query(`UPDATE verification_applications SET kind=$2,label=$3,reference_url=$4,status='pending',
     review_reason='',reviewed_by=NULL,reviewed_at=NULL,created_at=now(),stripe_attempt=gen_random_uuid(),
