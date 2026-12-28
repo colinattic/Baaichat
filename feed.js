@@ -241,6 +241,59 @@ function attachComments(post,panel,toggle,updateCount){
      panel.setAttribute('aria-busy','false');
    }
  }
+ function editComment(c){
+   if(pending||!c.mine)return;
+   const dialog=el('dialog','modDialog commentEditor'),editor=el('form');
+   const title=el('h2','',c.reply_to?'Edit reply':'Edit comment');
+   const field=el('textarea'),controls=el('div','modDialogActions');
+   const count=el('small'),error=el('p','editError');
+   const discard=btn('Cancel','secondary'),save=el('button','','Save');
+   dialog.setAttribute('aria-label',title.textContent);
+   field.setAttribute('aria-label',title.textContent);
+   field.rows=4;field.maxLength=500;field.required=true;field.value=c.body;
+   error.setAttribute('role','alert');
+   save.type='submit';
+   function validate(){
+     count.textContent=field.value.length+' / 500';
+     save.disabled=!field.value.trim()||field.value.trim()===c.body||field.value.length>500;
+   }
+   field.oninput=validate;
+   validate();
+   controls.append(discard,save);
+   editor.append(title,field,count,error,controls);
+   dialog.append(editor);
+   dialog.onclose=()=>dialog.remove();
+   dialog.oncancel=e=>{if(field.readOnly)e.preventDefault();};
+   discard.onclick=()=>dialog.close();
+   editor.onsubmit=async e=>{
+     e.preventDefault();
+     if(save.disabled)return;
+     save.disabled=discard.disabled=field.readOnly=true;
+     save.textContent='Saving…';
+     error.textContent='';
+     try{
+       const result=await api('edit_comment',{postId:post.id,commentId:c.id,revision:c.revision,body:field.value});
+       c.body=result.body;c.revision=result.revision;
+       for(const entry of comments){
+         if(entry.reply_to===c.id)entry.reply_excerpt=Array.from(c.body).slice(0,90).join('');
+       }
+       dialog.close();
+       draw();
+       const changed=[...list.children].find(node=>node.dataset.commentId===c.id);
+       changed?.querySelector('.editComment').focus({preventScroll:true});
+       changed?.scrollIntoView({block:'nearest'});
+     }catch(err){
+       error.textContent=err.message;
+       discard.disabled=field.readOnly=false;
+       save.textContent='Save';
+       validate();
+     }
+   };
+   document.body.append(dialog);
+   dialog.showModal();
+   field.focus();
+   field.setSelectionRange(field.value.length,field.value.length);
+ }
  function renderComment(c){
    const row=el('div','comment'),main=el('div','commentMain'),nameRow=el('span','nameRow');
    row.dataset.commentId=c.id;
@@ -252,6 +305,7 @@ function attachComments(post,panel,toggle,updateCount){
    const byline=el('div','commentByline'),tools=el('div','commentTools');
    nameRow.append(profileLink(c.username));addBadge(nameRow,c.red_verified,c.verification);
    byline.append(nameRow);
+   if(c.revision>0)byline.append(el('span','editedLabel','Edited'));
    if(c.pinned){
      row.classList.add('isPinned');
      byline.append(el('span','pinnedLabel','Pinned by creator'));
@@ -296,6 +350,9 @@ function attachComments(post,panel,toggle,updateCount){
      tools.append(heart,pin);
    }
    if(c.mine){
+     const edit=btn('Edit','quiet editComment');
+     edit.onclick=()=>editComment(c);
+     tools.append(edit);
      const del=btn('Delete','quiet deleteComment');
      del.onclick=()=>task(async()=>{
        if(!confirm('Delete your comment?'))return;

@@ -251,3 +251,11 @@ html { scroll-padding-block: 78px 12px; }
   box-shadow:inset 3px 0 #6854df; scroll-margin-block:12px;
 }
 .comment.linkedComment:focus-visible { outline:2px solid var(--purpleDark); outline-offset:2px; }
+
+.editedLabel { color:#666479; font-size:11px; font-weight:500; }
+.commentEditor { max-height:calc(100dvh - 28px); overflow:auto; }
+.commentEditor h2 { margin:0; }
+.commentEditor textarea { display:block; min-width:0; font-size:16px; line-height:1.45; resize:vertical; }
+.commentEditor small { text-align:right; color:#666479; font-size:12px; }
+.commentEditor .editError { margin:0; color:#a02240; overflow-wrap:anywhere; }
+.commentEditor button { min-height:44px; flex:1; }

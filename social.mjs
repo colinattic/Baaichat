@@ -58,6 +58,7 @@ export async function initializeSocial(pool){
  await pool.query(`CREATE TABLE IF NOT EXISTS social_likes (post_id BIGINT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE, account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, PRIMARY KEY(post_id,account_id))`);
  await pool.query(`CREATE TABLE IF NOT EXISTS social_comments (id BIGSERIAL PRIMARY KEY, post_id BIGINT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE, author UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, body TEXT NOT NULL CHECK(char_length(body) BETWEEN 1 AND 500), created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
  await pool.query(`ALTER TABLE social_comments
+    ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS reply_to BIGINT REFERENCES social_comments(id) ON DELETE SET NULL,
     ADD COLUMN IF NOT EXISTS creator_liked BOOLEAN NOT NULL DEFAULT false`);
  await pool.query('CREATE INDEX IF NOT EXISTS social_comments_reply ON social_comments(reply_to) WHERE reply_to IS NOT NULL');
@@ -220,7 +221,7 @@ export async function social(pool,caller,b){
   // scanning page after page from the client. Keep it out of later pages.
   // Resolve reply context only for a visible parent on the same post.
   const r=await pool.query(`
-    SELECT c.id,c.body,c.created_at,c.creator_liked,a.username,a.red_verified,bc_badge(a.id) AS verification,
+    SELECT c.id,c.body,c.revision,c.created_at,c.creator_liked,a.username,a.red_verified,bc_badge(a.id) AS verification,
       c.author=$2 AS mine,p.avatar_version,(pin.comment_id IS NOT NULL) AS pinned,
       CASE WHEN target.id IS NOT NULL THEN parent.id END AS reply_to,
       target.username AS reply_username,
@@ -294,6 +295,20 @@ export async function social(pool,caller,b){
     ) SELECT id FROM changed`,[b.postId,id,b.commentId,b.active,like?'commentlike:':'commentpin:']);
   if(!result.rowCount)throw fail('Only the post creator can manage a visible comment on this post.',403);
   return {ok:true,active:b.active};
+ }
+ if(b.action==='edit_comment'){
+  if(!validId(b.commentId)||!Number.isSafeInteger(b.revision)||b.revision<0||b.revision>2147483646)
+    throw fail('Invalid comment or revision.');
+  const body=clean(b.body,500);
+  // Match the revision the author opened so an older tab cannot overwrite a newer edit.
+  const updated=await pool.query(`
+    UPDATE social_comments c SET body=$4,revision=c.revision+1
+    FROM social_posts p
+    WHERE c.id=$1 AND c.author=$2 AND c.post_id=$3 AND c.revision=$5 AND c.body<>$4
+      AND p.id=c.post_id AND p.removed_at IS NULL AND bc_can_view($2,p.author)
+    RETURNING c.body,c.revision`,[b.commentId,id,b.postId,body,b.revision]);
+  if(!updated.rowCount)throw fail('This comment changed or is unavailable. Refresh before editing again.',409);
+  return updated.rows[0];
  }
  if(b.action==='delete_comment'){
   if(!validId(b.commentId))throw fail('Invalid comment.');
