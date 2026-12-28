@@ -351,19 +351,27 @@ $('blockForm').onsubmit=async e=>{e.preventDefault();const name=$('blockName').v
 let verifyLoading=false,verifyState=null,verifyDraft=null,verifySubmitting=false;
 function renderVerification(r){
  verifyState=r;const a=r.application,box=$('verificationResult');box.replaceChildren();
- for(const button of document.querySelectorAll('[data-verify]'))button.disabled=!!me.red_verified||!!me.is_moderator||!!a&&(!['declined','revoked'].includes(a.status)||a.has_customer);
+ const retryable=a&&['declined','revoked'].includes(a.status);
+ const linked=a&&(a.has_checkout||a.has_customer)&&!['canceled','incomplete_expired'].includes(a.billing_status);
+ for(const button of document.querySelectorAll('[data-verify]')){
+  const same=a?.kind===button.dataset.verify;
+  button.disabled=!!me.red_verified||!!me.is_moderator||!!a&&(!retryable||!same&&linked&&a.has_customer);
+  button.textContent=(same&&retryable?'Reapply for ':'Apply for ')+badgeInfo[button.dataset.verify][0].replace(/ Verified$/,'');
+ }
  if(me.red_verified){box.append(el('p','verifyActive','Red Verified · Reserved administrator designation.'));return;}
  if(!a){box.append(el('p','privacyNote','No application submitted yet. Select a verification type above.'));return;}
  const title=el('div','verificationStateTitle');title.append(redBadge(a.kind,false),el('strong','',badgeInfo[a.kind][0]),el('span','verificationStatePill',a.status==='approved'?'Approved':a.status==='pending'?'Under review':a.status==='declined'?'Declined':'Revoked'));box.append(title);
  if(a.review_reason)box.append(el('p','privacyNote','Review: '+a.review_reason));
- if(a.status==='declined'&&!a.has_customer&&!me.is_moderator){
+ if(retryable&&!me.is_moderator){
   const actions=el('div','verificationActions');
   const retry=btn('Reapply for '+badgeInfo[a.kind][0],'verificationPay');
   retry.onclick=()=>openVerificationForm(a.kind);
   actions.append(retry);
   box.append(el('p','privacyNote','Update your details and submit again for review.'),actions);
-  return;
+  if(linked)box.append(el('p','privacyNote','Reapplying for the same badge keeps your billing history. You can switch badges once the checkout expires or your subscription ends.'));
+  if(!a.has_customer)return;
  }
+ if(a.status==='pending')box.append(el('p','privacyNote','Your application is under review. No further action is needed.'));
  if(r.badge)box.append(el('p','verifyActive','Your '+badgeInfo[r.badge][0]+' badge is active.'));
  else if(a.status==='approved'&&a.kind!=='gray')box.append(el('p','privacyNote','Complete a monthly test subscription to display your badge. Stripe won’t charge you.'));
  if(a.kind!=='gray'&&a.billing_status)box.append(el('p','privacyNote','Test subscription: '+a.billing_status+(a.paid_until?' · Period ends '+new Date(a.paid_until).toLocaleDateString():'')));
@@ -380,7 +388,7 @@ async function loadVerification(){if(verifyLoading||!me)return;verifyLoading=tru
 async function verificationBilling(action,button){const original=button.textContent;if(action==='checkout')button.textContent='Opening Stripe…';button.disabled=true;$('verificationStatus').textContent='Checking Stripe test mode…';try{const r=await verifyApi(action);if(r.url){location.assign(r.url);return;}await loadVerification();void loadMyAvatar();$('verificationStatus').textContent='Billing status updated.';}catch(e){$('verificationStatus').textContent=e.message;}finally{button.textContent=original;button.disabled=false;}}
 function openVerificationForm(kind){
  const previous=verifyState?.application;
- const retry=previous?.status==='declined'&&previous.kind===kind&&!previous.has_customer;
+ const retry=previous&&['declined','revoked'].includes(previous.status)&&previous.kind===kind;
  verifyDraft=kind;
  $('verificationTitle').textContent=(retry?'Reapply for ':'Apply for ')+badgeInfo[kind][0];
  $('verificationLabel').value=retry?previous.label:'';
