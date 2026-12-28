@@ -37,7 +37,7 @@ async function stripe(path,fields,idempotency,fetcher=fetch){
 function checkedUrl(v,host){try{const u=new URL(v);if(u.protocol!=='https:'||u.hostname!==host||u.username||u.password)throw Error();return u.href;}catch{throw fail('Unexpected Stripe URL.',503);}}
 async function transaction(pool,fn){const c=await pool.connect();try{await c.query('BEGIN');const r=await fn(c);await c.query('COMMIT');return r;}catch(e){try{await c.query('ROLLBACK');}catch{}throw e;}finally{c.release();}}
 async function lockApplication(c,id){const r=await c.query('SELECT * FROM verification_applications WHERE account_id=$1 FOR UPDATE',[id]);return r.rows[0];}
-function safeApplication(a){if(!a)return null;return {id:a.id,kind:a.kind,label:a.label,reference_url:a.reference_url,status:a.status,review_reason:a.review_reason,created_at:a.created_at,reviewed_at:a.reviewed_at,billing_status:a.billing_status,paid_until:a.paid_until,has_customer:!!a.stripe_customer_id};}
+function safeApplication(a){if(!a)return null;return {id:a.id,kind:a.kind,label:a.label,reference_url:a.reference_url,status:a.status,review_reason:a.review_reason,created_at:a.created_at,reviewed_at:a.reviewed_at,billing_status:a.billing_status,paid_until:a.paid_until,has_checkout:!!a.stripe_session_id,has_customer:!!a.stripe_customer_id};}
 function subscriptionId(v){const id=typeof v==='string'?v:v?.id;return typeof id==='string'&&/^sub_[A-Za-z0-9]+$/.test(id)?id:null;}
 async function syncSubscription(c,a,subId){
  if(!subId)return a;
@@ -106,10 +106,33 @@ export async function verificationAction(pool,actor,b){
   const label=textField(b.label,100),ref=textField(b.reference,300);
   if(!kinds.includes(b.kind)||!label||label.length<2||ref===null)throw fail('Enter the requested application details.');
   const url=publicUrl(ref);if(b.kind!=='blue'&&!url)throw fail('A public official website is required.');
-  const r=await pool.query(`INSERT INTO verification_applications(account_id,kind,label,reference_url) VALUES($1,$2,$3,$4)
-  ON CONFLICT(account_id) DO UPDATE SET kind=EXCLUDED.kind,label=EXCLUDED.label,reference_url=EXCLUDED.reference_url,status='pending',review_reason='',reviewed_by=NULL,reviewed_at=NULL,created_at=now(),stripe_attempt=gen_random_uuid()
-  WHERE verification_applications.status IN ('declined','revoked') AND verification_applications.stripe_session_id IS NULL RETURNING id`,[actor.id,b.kind,label,url]);
-  if(!r.rowCount)throw fail('You already have an application. Contact support to change your plan.',409);return {ok:true};
+  return transaction(pool,async c=>{
+   const a=await lockApplication(c,actor.id);
+   if(!a){
+    const inserted=await c.query('INSERT INTO verification_applications(account_id,kind,label,reference_url) VALUES($1,$2,$3,$4) ON CONFLICT(account_id) DO NOTHING RETURNING id',[actor.id,b.kind,label,url]);
+    if(!inserted.rowCount)throw fail('Application already submitted. Refresh to see its status.',409);
+    return {ok:true};
+   }
+   if(a.status==='pending')throw fail('Your application is already under review. Refresh to see its status.',409);
+   if(!['declined','revoked'].includes(a.status))throw fail('Already approved. Refresh to view your badge or billing options.',409);
+   // Keep the original billing link for another review of the same tier.
+   // Detach only a confirmed expired checkout or ended subscription on a tier change.
+   const change=a.kind!==b.kind;
+   if(change&&(a.stripe_session_id||a.stripe_subscription_id)){
+    const state=await syncCheckout(c,a);
+    const ended=['canceled','incomplete_expired'].includes(state.a.billing_status);
+    if(!(state.session?.status==='expired'&&!state.a.stripe_subscription_id)&&!(state.session?.status==='complete'&&ended))
+     throw fail('A checkout or subscription is still linked. Reapply for the same badge or wait until billing ends to switch.',409);
+   }
+   await c.query(`UPDATE verification_applications SET kind=$2,label=$3,reference_url=$4,status='pending',
+    review_reason='',reviewed_by=NULL,reviewed_at=NULL,created_at=now(),stripe_attempt=gen_random_uuid(),
+    stripe_session_id=CASE WHEN $5 THEN NULL ELSE stripe_session_id END,
+    stripe_subscription_id=CASE WHEN $5 THEN NULL ELSE stripe_subscription_id END,
+    stripe_customer_id=CASE WHEN $5 THEN NULL ELSE stripe_customer_id END,
+    billing_status=CASE WHEN $5 THEN NULL ELSE billing_status END,
+    paid_until=CASE WHEN $5 THEN NULL ELSE paid_until END WHERE id=$1`,[a.id,b.kind,label,url,change]);
+   return {ok:true};
+  });
  }
  if(!['checkout','refresh','portal'].includes(b.action))throw fail('Invalid verification action.');
  return transaction(pool,async c=>{
