@@ -84,7 +84,7 @@ export async function social(pool,caller,b){
    (SELECT count(*)::int FROM private_test_messages WHERE recipient=$1 AND NOT bc_blocked(sender,recipient) AND read_at IS NULL AND created_at>=now()-interval '7 days') AS messages`,[id]);
   let items=[];
   if(b.list===true){
-   const r=await pool.query(`SELECT n.id,n.kind,n.post_id,n.created_at,n.read_at,a.username,a.red_verified,p.avatar_version,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name
+   const r=await pool.query(`SELECT n.id,n.kind,n.post_id,n.created_at,n.read_at,a.username,a.red_verified,bc_badge(a.id) AS verification,p.avatar_version,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name
     FROM social_notifications n JOIN accounts a ON a.id=n.actor LEFT JOIN social_profiles p ON p.account_id=n.actor
     WHERE n.recipient=$1 AND a.suspended_at IS NULL AND NOT bc_blocked($1,n.actor) AND (n.post_id IS NULL OR EXISTS(SELECT 1 FROM social_posts sp WHERE sp.id=n.post_id AND bc_can_view($1,sp.author) AND sp.removed_at IS NULL)) AND n.created_at>=now()-interval '30 days' ORDER BY n.id DESC LIMIT 50`,[id]);items=r.rows;
   }
@@ -103,7 +103,7 @@ export async function social(pool,caller,b){
   const before=b.before??null;if(before!==null&&!validId(before))throw fail('Invalid page.');
   const mode=b.mode??'all';if(!['all','following','saved','profile','post','clips'].includes(mode))throw fail('Invalid feed.');
   const name=mode==='profile'?username(b.username):null;const postId=mode==='post'?b.postId:null;if(mode==='post'&&!validId(postId))throw fail('Invalid post.');
-  const result=await pool.query(`SELECT p.id,CASE WHEN p.removed_at IS NULL THEN p.body ELSE '' END AS body,p.created_at,(p.removed_at IS NULL AND p.photo_jpeg IS NOT NULL) AS has_photo,CASE WHEN p.removed_at IS NULL THEN p.photo_alt ELSE '' END AS photo_alt,p.removed_at IS NOT NULL AS removed,(p.removed_at IS NULL AND p.clip_mp4 IS NOT NULL) AS has_clip,p.clip_seconds,a.username,a.red_verified,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
+  const result=await pool.query(`SELECT p.id,CASE WHEN p.removed_at IS NULL THEN p.body ELSE '' END AS body,p.created_at,(p.removed_at IS NULL AND p.photo_jpeg IS NOT NULL) AS has_photo,CASE WHEN p.removed_at IS NULL THEN p.photo_alt ELSE '' END AS photo_alt,p.removed_at IS NOT NULL AS removed,(p.removed_at IS NULL AND p.clip_mp4 IS NOT NULL) AS has_clip,p.clip_seconds,a.username,a.red_verified,bc_badge(a.id) AS verification,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
    EXISTS(SELECT 1 FROM social_saved sv WHERE sv.post_id=p.id AND sv.account_id=$1) AS saved,
    EXISTS(SELECT 1 FROM social_follows f WHERE f.follower=$1 AND f.followed=p.author) AS followed,
    (SELECT count(*)::int FROM social_likes l WHERE l.post_id=p.id) AS likes,
@@ -137,7 +137,7 @@ export async function social(pool,caller,b){
  }
  if(b.action==='profile'){
   const name=username(b.username);
-  const r=await pool.query(`SELECT a.username,a.red_verified,a.id=$1 AS mine,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name,CASE WHEN bc_can_view($1,a.id) THEN COALESCE(p.bio,'') ELSE '' END AS bio,p.avatar_version,a.private_profile,bc_can_view($1,a.id) AS can_view,EXISTS(SELECT 1 FROM follow_requests f WHERE f.requester=$1 AND f.target=a.id) AS requested,
+  const r=await pool.query(`SELECT a.username,a.red_verified,bc_badge(a.id) AS verification,a.id=$1 AS mine,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name,CASE WHEN bc_can_view($1,a.id) THEN COALESCE(p.bio,'') ELSE '' END AS bio,p.avatar_version,a.private_profile,bc_can_view($1,a.id) AS can_view,EXISTS(SELECT 1 FROM follow_requests f WHERE f.requester=$1 AND f.target=a.id) AS requested,
     CASE WHEN bc_can_view($1,a.id) THEN (SELECT count(*)::int FROM social_posts WHERE author=a.id AND (removed_at IS NULL OR author=$1)) ELSE NULL END AS posts,
     (SELECT count(*)::int FROM social_follows WHERE followed=a.id) AS followers,
     (SELECT count(*)::int FROM social_follows WHERE follower=a.id) AS following,
@@ -161,7 +161,7 @@ export async function social(pool,caller,b){
  if(b.action==='people'){
   const name=typeof b.username==='string'?b.username.trim().toLowerCase():'';
   if(!/^[a-z0-9_]{3,32}$/.test(name))throw fail('Enter an exact username.');
-  const r=await pool.query('SELECT a.username,a.red_verified,a.id=$2 AS mine,p.avatar_version FROM accounts a LEFT JOIN social_profiles p ON a.id=p.account_id WHERE a.username=$1 AND a.suspended_at IS NULL AND NOT bc_blocked($2,a.id)',[name,id]);
+  const r=await pool.query('SELECT a.username,a.red_verified,bc_badge(a.id) AS verification,a.id=$2 AS mine,p.avatar_version FROM accounts a LEFT JOIN social_profiles p ON a.id=p.account_id WHERE a.username=$1 AND a.suspended_at IS NULL AND NOT bc_blocked($2,a.id)',[name,id]);
   return {people:r.rows};
  }
  if(!validId(b.postId))throw fail('Invalid post.');
@@ -189,7 +189,7 @@ export async function social(pool,caller,b){
   return {likes:r.rows[0].likes,liked:!!r.rows[0].liked};
  }
  if(b.action==='comments'){
-  const r=await pool.query('SELECT c.id,c.body,c.created_at,a.username,a.red_verified,c.author=$2 AS mine,p.avatar_version FROM social_comments c JOIN accounts a ON a.id=c.author LEFT JOIN social_profiles p ON a.id=p.account_id WHERE c.post_id=$1 AND a.suspended_at IS NULL AND NOT bc_blocked($2,c.author) AND EXISTS(SELECT 1 FROM social_posts p JOIN accounts pa ON pa.id=p.author WHERE p.id=c.post_id AND p.removed_at IS NULL AND pa.suspended_at IS NULL AND bc_can_view($2,p.author)) ORDER BY c.id DESC LIMIT 50',[b.postId,id]);return {comments:r.rows.reverse()};
+  const r=await pool.query('SELECT c.id,c.body,c.created_at,a.username,a.red_verified,bc_badge(a.id) AS verification,c.author=$2 AS mine,p.avatar_version FROM social_comments c JOIN accounts a ON a.id=c.author LEFT JOIN social_profiles p ON a.id=p.account_id WHERE c.post_id=$1 AND a.suspended_at IS NULL AND NOT bc_blocked($2,c.author) AND EXISTS(SELECT 1 FROM social_posts p JOIN accounts pa ON pa.id=p.author WHERE p.id=c.post_id AND p.removed_at IS NULL AND pa.suspended_at IS NULL AND bc_can_view($2,p.author)) ORDER BY c.id DESC LIMIT 50',[b.postId,id]);return {comments:r.rows.reverse()};
  }
  if(b.action==='comment'){
   const body=clean(b.body,500);

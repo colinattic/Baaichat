@@ -41,7 +41,7 @@ export async function uploadStory(pool,actor,kind,caption,bytes){
 }
 export async function storyAction(pool,actor,b){
  if(b.action==='list'){
- const r=await pool.query(`SELECT s.id,s.kind,CASE WHEN s.removed_at IS NULL THEN s.caption ELSE '' END AS caption,s.seconds,s.created_at,s.expires_at,s.removed_at IS NOT NULL AS removed,a.username,a.red_verified,pr.avatar_version,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,s.author=$1 AS mine,
+ const r=await pool.query(`SELECT s.id,s.kind,CASE WHEN s.removed_at IS NULL THEN s.caption ELSE '' END AS caption,s.seconds,s.created_at,s.expires_at,s.removed_at IS NOT NULL AS removed,a.username,a.red_verified,bc_badge(a.id) AS verification,pr.avatar_version,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,s.author=$1 AS mine,
  EXISTS(SELECT 1 FROM story_views v WHERE v.story_id=s.id AND v.viewer=$1) AS seen,
  CASE WHEN s.author=$1 THEN (SELECT count(*)::int FROM story_views v WHERE v.story_id=s.id) ELSE NULL END AS views
  FROM stories s JOIN accounts a ON s.author=a.id LEFT JOIN social_profiles pr ON pr.account_id=a.id WHERE ((${visible} AND bc_can_view($1,s.author)) OR (s.author=$1 AND s.removed_at IS NOT NULL AND s.expires_at>now() AND a.suspended_at IS NULL))

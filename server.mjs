@@ -3,7 +3,7 @@ import {MAX_CLIP} from './clips.mjs';
 import http from 'node:http';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact} from './auth.mjs';
+import {account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook} from './auth.mjs';
 await initialize();
 const assets = new Map(await Promise.all([['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
@@ -63,6 +63,12 @@ if(path==='/avatar'||path==='/post-photo'){
 if(path==='/healthz')return json(res,200,{status:'ok'});
 const a=assets.get(path);if(!a)return json(res,404,{error:'Not found'});
 res.writeHead(200,{'Content-Type':a[1]+'; charset=utf-8'});return res.end(req.method==='HEAD'?undefined:a[0]);}
+if(req.method==='POST'&&path==='/api/stripe/webhook'){
+ if(!available)return json(res,503,{error:'Service unavailable'});
+ if(!takeLimit('stripe-webhook:global',120,Date.now()))return json(res,429,{error:'Retry later'});
+ try{let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>262144){json(res,413,{error:'Webhook too large'});return;}chunks.push(chunk);}return json(res,200,await stripeWebhook(Buffer.concat(chunks),req.headers['stripe-signature']));}
+ catch(e){return json(res,e.status||503,{error:e.status?e.message:'Webhook processing failed'});}
+}
 if(req.method==='POST'&&['/api/clip-upload','/api/story-upload'].includes(path)){
  const story=path==='/api/story-upload',cap=story?MAX_STORY:MAX_CLIP,kind=req.headers['content-type'];
  if(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
@@ -77,7 +83,7 @@ if(req.method==='POST'&&['/api/clip-upload','/api/story-upload'].includes(path))
  return json(res,201,await (story?storyUpload(actor,kind,caption,Buffer.concat(chunks)):clipUpload(actor,caption,Buffer.concat(chunks))));
  }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Upload unavailable'});}finally{clipUploadBusy--;}
 }
-if(req.method!=='POST'||!['/api/call','/api/account','/api/messages','/api/social','/api/stories','/api/privacy'].includes(path))return json(res,404,{error:'Not found'});
+if(req.method!=='POST'||!['/api/call','/api/account','/api/messages','/api/social','/api/stories','/api/privacy','/api/verification'].includes(path))return json(res,404,{error:'Not found'});
 if(req.headers['sec-fetch-site'] && req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
 if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
 let b;try{b=await body(req,path==='/api/messages'?750000:path==='/api/social'?490000:65536);}catch{return json(res,400,{error:'Invalid request'});}
@@ -85,6 +91,11 @@ if(!b||typeof b!=='object')return json(res,400,{error:'Invalid request'});
 if(path==='/api/account'){try{return json(res,200,await account(req,res,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Account service unavailable'});}}
 if(!available)return json(res,503,{error:'Account service unavailable'});let caller=null;try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:path==='/api/messages'?'Sign in to view messages':path==='/api/social'?'Sign in to view the feed':'Sign in required'});
 const now=Date.now();prune();
+if(path==='/api/verification'){
+ const actions=['get','apply','checkout','refresh','portal','admin_list','admin_review'];if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
+ if(!takeLimit('verify:'+caller.id+':'+b.action,['checkout','refresh','portal','apply'].includes(b.action)?4:30,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
+ try{return json(res,200,await accountVerification(caller,b));}catch(e){if(!e.status)console.warn('Verification action failed:',e.code||'unknown');return json(res,e.status||503,{error:e.status?e.message:'Verification unavailable'});}
+}
 if(path==='/api/privacy'){
  const actions=['get','save','block','unblock','approve','decline','remove_follower'];if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
  if(!takeLimit('privacy:'+caller.id+':'+b.action,b.action==='get'?30:15,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
