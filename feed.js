@@ -53,6 +53,7 @@ const displayTime=t=>new Date(t).toLocaleString(undefined,{month:'short',day:'nu
 const privateLink=(name,label='Message')=>{const a=el('a','action messageLink',label);a.href='/messages?to='+encodeURIComponent(name);return a;};
 async function request(path,action,extra={}){const r=await fetch(path,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});const j=await r.json();if(!r.ok)throw Error(j.error||'Request failed.');return j;}
 const api=(action,extra)=>request('/api/social',action,extra);
+const storyApi=(action,extra)=>request('/api/stories',action,extra);
 function notificationBadge(total){
  for(const id of ['bellCount','sideCount']){const n=$(id);n.hidden=total===0;n.textContent=total>99?'99+':String(total);}
  $('notificationBell').setAttribute('aria-label',total?'Notifications, '+total+' unread':'Notifications');
@@ -93,7 +94,7 @@ $('cancelReport').onclick=()=>{if(!reportBusy)$('reportDialog').close();};
 $('reportForm').onsubmit=async e=>{e.preventDefault();if(reportBusy||!reportPost)return;reportBusy=true;const button=e.submitter;if(button)button.disabled=true;try{const r=await api('report',{postId:reportPost,reason:$('reportReason').value});$('reportStatus').textContent=r.submitted?'Report submitted. Thank you.':'Report already submitted or post unavailable.';setTimeout(()=>{if($('reportDialog').open)$('reportDialog').close();},1200);}catch(e){$('reportStatus').textContent=e.message;}finally{reportBusy=false;if(button)button.disabled=false;}};
 async function loadModeration(){
  if(modBusy||!me?.is_moderator||!me.red_verified)return;modBusy=true;$('refresh').disabled=true;$('modStatus').textContent='Loading…';
- try{modData=await api('mod_list',{username:$('modUsername').value.trim().replace(/^@/,''),reported:$('modReported').checked});$('modStatus').textContent='';showModeration();}catch(e){$('modStatus').textContent=e.message;}finally{modBusy=false;$('refresh').disabled=false;}
+ try{const filters={username:$('modUsername').value.trim().replace(/^@/,''),reported:$('modReported').checked};const [base,story]=await Promise.all([api('mod_list',filters),storyApi('mod_list',filters)]);modData={...base,stories:story.stories,audit:[...base.audit,...story.audit.map(x=>({...x,action:x.action+'_story'}))].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))};$('modStatus').textContent='';showModeration();}catch(e){$('modStatus').textContent=e.message;}finally{modBusy=false;$('refresh').disabled=false;}
 }
 $('modSearch').onsubmit=e=>{e.preventDefault();void loadModeration();};$('modReported').onchange=()=>loadModeration();
 for(const button of document.querySelectorAll('[data-modtab]'))button.onclick=()=>{modTab=button.dataset.modtab;for(const b of document.querySelectorAll('[data-modtab]'))b.setAttribute('aria-pressed',String(b===button));showModeration();};
@@ -111,6 +112,14 @@ function showModeration(){
    if(p.reports)buttons.append(modButton('Dismiss reports','mod_dismiss',{postId:p.id},'Close pending reports on this post without removing it.'));
    row.append(buttons);box.append(row);
   }
+ }else if(modTab==='stories'){
+  if(!modData.stories.length){box.append(el('div','empty','No active stories match.'));return;}
+  for(const p of modData.stories){const row=el('article','modItem'),head=el('div','modItemHead');head.append(profileLink(p.username),el('small','',p.removed_at?'Removed':'Visible'));row.append(head,el('p','modPostText',p.caption||'Story'));
+   const a=el('a','modPhotoLink','Review story');a.href='/story-media?id='+encodeURIComponent(p.id);a.target='_blank';a.rel='noopener';row.append(a);
+   if(p.reports)row.append(el('p','modReportCount',p.reports+' report(s): '+p.reasons.join(', ')));
+   if(p.red_verified||p.is_moderator)row.append(el('span','modProtected','Protected verification'));else row.append(modButton(p.removed_at?'Restore story':'Remove story',p.removed_at?'mod_restore':'mod_remove',{storyId:p.id},p.removed_at?'Restore story until its original expiry.':'Hide this story from the community. The owner sees a neutral removal notice.'));
+   box.append(row);
+  }
  }else if(modTab==='accounts'){
   if(!modData.accounts.length){box.append(el('div','empty','No matching accounts.'));return;}
   for(const a of modData.accounts){const row=el('article','modItem'),head=el('div','modItemHead');head.append(el('strong','','@'+a.username),el('small','',a.suspended_at?'Suspended':'Active'));row.append(head);if(a.red_verified||a.is_moderator)row.append(el('span','modProtected','Protected verification'));else row.append(modButton(a.suspended_at?'Restore account':'Suspend account',a.suspended_at?'mod_unsuspend':'mod_suspend',{username:a.username},a.suspended_at?'Restore sign-in and public content for @'+a.username+'.':'Revoke sessions and hide public content for @'+a.username+'. This is reversible.'));box.append(row);}
@@ -120,7 +129,7 @@ function showModeration(){
  }
 }
 $('cancelModAction').onclick=()=>{if(!actionBusy)$('modActionDialog').close();};
-$('modActionForm').onsubmit=async e=>{e.preventDefault();if(!actionDraft||actionBusy)return;actionBusy=true;$('confirmModAction').disabled=$('cancelModAction').disabled=true;try{const {action,...target}=actionDraft;await api(action,{...target,reason:$('modReason').value});$('modActionDialog').close();await loadModeration();}catch(e){$('modActionStatus').textContent=e.message;}finally{actionBusy=false;$('confirmModAction').disabled=$('cancelModAction').disabled=false;}};
+$('modActionForm').onsubmit=async e=>{e.preventDefault();if(!actionDraft||actionBusy)return;actionBusy=true;$('confirmModAction').disabled=$('cancelModAction').disabled=true;try{const {action,...target}=actionDraft;if(target.storyId)await storyApi(action,{id:target.storyId,reason:$('modReason').value});else await api(action,{...target,reason:$('modReason').value});$('modActionDialog').close();await loadModeration();}catch(e){$('modActionStatus').textContent=e.message;}finally{actionBusy=false;$('confirmModAction').disabled=$('cancelModAction').disabled=false;}};
 function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden=!me;$('topUser').hidden=!me;if(!me)return;$('identity').textContent='@'+me.username;$('myName').textContent=me.username;ownBadge(me.red_verified);$('myHandle').textContent='@'+me.username;$('myAvatar').textContent=$('composeAvatar').textContent=initial(me.username);
  $('myProfile').href=$('myProfileButton').href=$('mobileProfile').href=profileHref(me.username);
  for(const link of document.querySelectorAll('[data-nav],[data-mobile]'))if((link.dataset.nav||link.dataset.mobile)===mode)link.setAttribute('aria-current','page');
@@ -131,7 +140,7 @@ function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden
  const moderator=me.is_moderator===true&&me.red_verified===true;$('adminNav').hidden=$('adminTop').hidden=!moderator;
  if(mode==='moderation'){$('pageTitle').textContent='Moderation';$('pageSubtitle').textContent='Review reports and manage platform safety.';$('modPanel').hidden=false;$('modControls').hidden=!moderator;$('posts').hidden=true;if(moderator)void loadModeration();else $('modStatus').textContent='Moderator access required.';}
  else if(mode==='clips'){document.body.classList.add('clipsMode');$('pageTitle').textContent='B-Clips';$('pageSubtitle').textContent='Short videos. Real moments.';$('clipTools').hidden=false;$('newPost').textContent='Create clip ＋';}else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
- if(mode!=='moderation')void loadFeed();void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},12000);if(location.hash==='#compose')focusComposer();}
+ if(mode==='all'||mode==='following'){$('storyShelf').hidden=false;void loadStories();}if(mode!=='moderation')void loadFeed();void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},12000);if(location.hash==='#compose')focusComposer();}
 $('auth').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(!button)return;button.disabled=true;$('authStatus').textContent='';try{const r=await request('/api/account',button.value,{username:$('username').value,password:$('password').value});$('password').value='';signedIn(r.user);}catch(e){$('authStatus').textContent=e.message;}finally{button.disabled=false;}};
 function focusComposer(){if(mode==='clips'){openClipUpload();return;}if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
 $('newPost').onclick=$('mobilePost').onclick=focusComposer;
@@ -167,7 +176,7 @@ $('postBody').oninput=()=>{$('counter').textContent=$('postBody').value.length+'
 $('postForm').onsubmit=async e=>{e.preventDefault();if(publishing||postPhotoBusy)return;const body=$('postBody').value.trim();if(!body&&!postPhotoDraft){$('postPhotoStatus').textContent='Write a message or add a photo.';return;}publishing=true;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=true;setStatus('');$('postPhotoStatus').textContent=postPhotoDraft?'Uploading photo…':'';try{await api('post',{body,...(postPhotoDraft?{photo:postPhotoDraft,alt:$('postPhotoAlt').value}:{})});$('postBody').value='';$('counter').textContent='0/1000';clearPostPhoto();await loadFeed();if(mode==='profile')void loadProfile();}catch(e){$('postPhotoStatus').textContent=e.message;}finally{publishing=false;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=false;}};
 $('peopleForm').onsubmit=async e=>{e.preventDefault();const box=$('peopleResult');box.textContent='Searching…';try{const {people}=await api('people',{username:$('findName').value.trim().replace(/^@/,'')});box.replaceChildren();if(!people.length){box.textContent='No matching user.';return;}for(const p of people){const row=el('div','person');row.append(avatar(p.username,p.avatar_version),profileLink(p.username));addBadge(row,p.red_verified);if(!p.mine)row.append(privateLink(p.username));box.append(row);}}catch(e){box.textContent=e.message;}};
 async function loadFeed(append=false){if(busy)return;busy=true;$('refresh').disabled=$('more').disabled=true;setStatus('');try{const r=await api('feed',{mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;}catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
-$('refresh').onclick=()=>mode==='moderation'?loadModeration():loadFeed();$('more').onclick=()=>loadFeed(true);
+$('refresh').onclick=()=>{if(mode==='moderation')return loadModeration();if(mode==='all'||mode==='following')void loadStories();return loadFeed();};$('more').onclick=()=>loadFeed(true);
 function render(){const box=$('posts');clipObserver?.disconnect();box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='clips'?'No B-Clips yet. Create the first one.':mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
 function renderPost(p){
  const article=el('article','card post'+(p.has_clip?' clipPost':'')),head=el('div','postTop'),meta=el('div','meta');
@@ -245,6 +254,73 @@ $('clipForm').onsubmit=async e=>{
  e.preventDefault();if(!clipReady||clipUploading)return;clipUploading=true;const file=$('clipFile').files[0];$('publishClip').disabled=$('cancelClip').disabled=$('clipFile').disabled=$('clipCaption').disabled=true;$('clipUploadStatus').textContent='Uploading video…';
  try{const r=await fetch('/api/clip-upload',{method:'POST',headers:{'Content-Type':'video/mp4','X-Clip-Caption':encodeURIComponent($('clipCaption').value.trim())},body:file});const j=await r.json();if(!r.ok)throw Error(j.error||'Upload failed');$('clipUploadDialog').close();await loadFeed();window.scrollTo({top:0,behavior:'smooth'});}
  catch(e){$('clipUploadStatus').textContent=e.message;}finally{clipUploading=false;$('publishClip').disabled=!clipReady;$('cancelClip').disabled=$('clipFile').disabled=$('clipCaption').disabled=false;}
+};
+// Stories: expiry-aware gallery and viewer; media never appears in the main post feed.
+let storyRows=[],storyQueue=[],storyIndex=0,storyBusy=false,storyClock=0,storyElapsed=0,storyLast=0,storyPaused=false,storyLoaded=false,storySession=0;
+const storyCurrent=()=>storyQueue[storyIndex];
+const liveStory=s=>new Date(s.expires_at).getTime()>Date.now();
+function renderStories(){
+ const rail=$('storyTiles');rail.replaceChildren();let groups=new Map();
+ for(const s of storyRows.filter(liveStory)){if(!groups.has(s.username))groups.set(s.username,[]);groups.get(s.username).push(s);}
+ for(const rows of groups.values()){
+  rows.sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));const s=rows.at(-1),tile=btn('','storyTile'),ring=el('span','storyRing'+(rows.every(x=>x.seen||x.mine)?' seen':''));
+  ring.append(avatar(s.username,s.avatar_version));const label=el('span','storyLabel',s.mine?'My stories':s.display_name);tile.append(ring,label);tile.title='View stories by '+s.username;
+  if(s.red_verified){const badge=el('span','redBadge','✓');badge.title='Red Verified';badge.setAttribute('aria-label','Red Verified');label.append(badge);}
+  tile.onclick=()=>openStory(rows);rail.append(tile);
+ }
+}
+async function loadStories(){if(storyBusy||!me)return;storyBusy=true;try{const r=await storyApi('list');storyRows=r.stories;renderStories();$('storyShelfStatus').textContent='';}catch(e){$('storyShelfStatus').textContent=e.message;}finally{storyBusy=false;}}
+$('refreshStories').onclick=loadStories;
+setInterval(()=>{if(me&&!$('storyShelf').hidden&&!document.hidden)void loadStories();},60000);
+function stopStoryMedia(){clearInterval(storyClock);storyClock=0;const v=$('storyStage').querySelector('video');if(v){v.pause();v.removeAttribute('src');v.load();}$('storyStage').replaceChildren();}
+function closeStory(){if($('storyViewer').open)$('storyViewer').close();}
+function openStory(rows){
+ for(const v of document.querySelectorAll('.clipVideo'))v.pause();
+ const ordered=storyRows.filter(x=>liveStory(x)&&x.username!==rows[0].username),groups=new Map();for(const x of ordered){if(!groups.has(x.username))groups.set(x.username,[]);groups.get(x.username).push(x);}
+ storyQueue=[...rows,...[...groups.values()].flatMap(x=>x.sort((a,b)=>new Date(a.created_at)-new Date(b.created_at)))];storyIndex=0;
+ if(!$('storyViewer').open)$('storyViewer').showModal();showStory();
+}
+function moveStory(delta){storyIndex+=delta;if(storyIndex<0)storyIndex=0;if(storyIndex>=storyQueue.length){closeStory();return;}showStory();}
+function toggleStoryPause(pause=!storyPaused){storyPaused=pause;$('storyPause').textContent=pause?'▶':'Ⅱ';$('storyPause').setAttribute('aria-label',pause?'Resume story':'Pause story');const v=$('storyStage').querySelector('video');if(v){if(pause)v.pause();else v.play().catch(()=>{});}storyLast=performance.now();}
+function showStory(){
+ stopStoryMedia();const session=++storySession,s=storyCurrent();if(!s){closeStory();return;}if(!liveStory(s)){moveStory(1);return;}
+ storyPaused=false;storyElapsed=0;storyLast=performance.now();storyLoaded=false;$('storyPause').textContent='Ⅱ';$('storyPause').setAttribute('aria-label','Pause story');
+ $('storyViewerStatus').textContent='';$('storyViewerList').hidden=true;$('storyViewerList').replaceChildren();$('storyText').textContent=s.caption;$('storyAge').textContent='Expires '+new Date(s.expires_at).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+ $('storyDelete').hidden=!s.mine;$('storyViewers').hidden=!s.mine||s.removed;$('storyViewers').textContent=(s.views??0)+' views';$('storyReport').hidden=s.mine||s.removed;$('storyPrev').disabled=storyIndex===0;
+ const author=$('storyAuthor'),label=el('span','storyAuthorName',s.display_name);author.replaceChildren(avatar(s.username,s.avatar_version),label);if(s.red_verified){const badge=el('span','redBadge','✓');badge.title='Red Verified';label.append(badge);}
+ const progress=$('storyProgress');progress.replaceChildren();const group=storyQueue.filter(x=>x.username===s.username),segmentIndex=group.findIndex(x=>x.id===s.id);let meter;
+ for(let i=0;i<group.length;i++){const p=el('progress');p.max=1;p.value=i<segmentIndex?1:0;p.setAttribute('aria-label','Story '+(i+1)+' of '+group.length);progress.append(p);if(i===segmentIndex)meter=p;}
+ function loaded(){if(session!==storySession||!$('storyViewer').open||storyLoaded)return;storyLoaded=true;storyLast=performance.now();if(!s.mine){s.seen=true;void storyApi('seen',{id:s.id}).catch(()=>{});}}
+ function failed(){if(session===storySession){$('storyViewerStatus').textContent='Story unavailable. Choose the next story.';toggleStoryPause(true);}}
+ if(s.removed){$('storyStage').append(el('p','storyNotice','This content has been removed by BaaiChat moderation.'));toggleStoryPause(true);}
+ else if(s.kind==='image/jpeg'){const img=el('img');img.alt=s.caption||'Story photo by @'+s.username;img.onload=loaded;img.onerror=failed;img.src='/story-media?id='+encodeURIComponent(s.id);$('storyStage').append(img);}
+ else{const v=el('video');v.playsInline=true;v.controls=true;v.muted=true;v.preload='metadata';v.onloadeddata=()=>{loaded();if(!storyPaused)v.play().catch(()=>{});};v.onerror=failed;v.onended=()=>{if(session===storySession)moveStory(1);};v.src='/story-media?id='+encodeURIComponent(s.id);$('storyStage').append(v);}
+ storyClock=setInterval(()=>{if(session!==storySession||!$('storyViewer').open)return;if(!liveStory(s)){moveStory(1);return;}const now=performance.now(),delta=Math.min(250,now-storyLast);storyLast=now;if(document.hidden||storyPaused||!storyLoaded)return;const v=$('storyStage').querySelector('video');if(v){if(meter&&Number.isFinite(v.duration)&&v.duration>0)meter.value=Math.min(1,v.currentTime/v.duration);}else{storyElapsed+=delta;if(meter)meter.value=Math.min(1,storyElapsed/(s.seconds*1000));if(storyElapsed>=s.seconds*1000)moveStory(1);}},100);
+}
+$('storyViewer').addEventListener('close',()=>{storySession++;stopStoryMedia();void loadStories();});
+$('closeStory').onclick=closeStory;$('storyPrev').onclick=()=>moveStory(-1);$('storyNext').onclick=()=>moveStory(1);$('storyPause').onclick=()=>toggleStoryPause();
+$('storyViewer').addEventListener('keydown',e=>{if(e.target.tagName==='VIDEO')return;if(e.key==='ArrowRight'){e.preventDefault();moveStory(1);}if(e.key==='ArrowLeft'){e.preventDefault();moveStory(-1);}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&$('storyViewer').open)toggleStoryPause(true);});
+let touchStart=null;$('storyStage').addEventListener('touchstart',e=>{touchStart=e.touches[0]?.clientX;},{passive:true});$('storyStage').addEventListener('touchend',e=>{const x=e.changedTouches[0]?.clientX;if(touchStart!==null&&Number.isFinite(x)&&Math.abs(x-touchStart)>70)moveStory(x<touchStart?1:-1);touchStart=null;},{passive:true});
+$('storyViewers').onclick=async()=>{const s=storyCurrent();if(!s?.mine)return;toggleStoryPause(true);const box=$('storyViewerList');box.hidden=false;box.textContent='Loading…';try{const r=await storyApi('viewers',{id:s.id});if(storyCurrent()?.id!==s.id)return;box.replaceChildren(el('strong','','Viewers'));if(!r.viewers.length)box.append(el('p','','No views yet.'));for(const v of r.viewers)box.append(el('p','','@'+v.username));}catch(e){box.textContent=e.message;}};
+$('storyDelete').onclick=async()=>{const s=storyCurrent();if(!s?.mine)return;toggleStoryPause(true);if(!confirm('Delete this story now?'))return;$('storyDelete').disabled=true;try{await storyApi('delete',{id:s.id});storyRows=storyRows.filter(x=>x.id!==s.id);storyQueue=storyQueue.filter(x=>x.id!==s.id);showStory();void loadStories();}catch(e){$('storyViewerStatus').textContent=e.message;}finally{$('storyDelete').disabled=false;}};
+let reportStoryId=null,storyReporting=false;$('storyReport').onclick=()=>{const s=storyCurrent();if(!s||s.mine)return;toggleStoryPause(true);reportStoryId=s.id;$('storyReportReason').value='';$('storyReportStatus').textContent='';$('storyReportDialog').showModal();};
+$('cancelStoryReport').onclick=()=>{if(!storyReporting)$('storyReportDialog').close();};
+$('storyReportDialog').addEventListener('cancel',e=>{if(storyReporting)e.preventDefault();});
+$('storyReportForm').onsubmit=async e=>{e.preventDefault();if(storyReporting||!reportStoryId)return;storyReporting=true;$('submitStoryReport').disabled=true;try{const r=await storyApi('report',{id:reportStoryId,reason:$('storyReportReason').value});$('storyReportDialog').close();$('storyViewerStatus').textContent=r.submitted?'Report submitted.':'Already reported or unavailable.';}catch(e){$('storyReportStatus').textContent=e.message;}finally{storyReporting=false;$('submitStoryReport').disabled=false;}};
+let storyDraft=null,storyDraftUrl='',storyTask=0,storyUploading=false;
+function clearStoryPreview(){storyTask++;storyDraft=null;$('publishStory').disabled=true;const v=$('storyPreviewVideo');v.pause();v.removeAttribute('src');v.load();v.hidden=true;$('storyPreviewPhoto').removeAttribute('src');$('storyPreviewPhoto').hidden=true;$('storyPreview').hidden=true;if(storyDraftUrl)URL.revokeObjectURL(storyDraftUrl);storyDraftUrl='';}
+$('createStory').onclick=()=>{clearStoryPreview();$('storyFile').value='';$('storyCaption').value='';$('storyUploadStatus').textContent='';$('storyComposer').showModal();};
+$('storyComposer').addEventListener('close',clearStoryPreview);$('storyComposer').addEventListener('cancel',e=>{if(storyUploading)e.preventDefault();});$('cancelStory').onclick=()=>{if(!storyUploading)$('storyComposer').close();};
+$('storyFile').onchange=async()=>{clearStoryPreview();const task=storyTask,file=$('storyFile').files[0];if(!file)return;$('storyUploadStatus').textContent='Preparing media…';
+ try{
+ if(file.type.startsWith('image/')){const r=await preparePostPhoto(file);if(task!==storyTask)return;storyDraft=r.blob;storyDraftUrl=URL.createObjectURL(r.blob);$('storyPreviewPhoto').src=storyDraftUrl;$('storyPreviewPhoto').hidden=false;$('storyPreview').hidden=false;$('publishStory').disabled=false;$('storyUploadStatus').textContent='Photo ready.';}
+ else{if(!file.name.toLowerCase().endsWith('.mp4')||file.size>3000000)throw Error('Choose an MP4 video up to 3 MB.');const v=$('storyPreviewVideo');storyDraftUrl=URL.createObjectURL(file);v.onloadedmetadata=()=>{if(task!==storyTask)return;if(!Number.isFinite(v.duration)||v.duration<=0||v.duration>30||!v.videoWidth){$('storyUploadStatus').textContent='Choose a video no longer than 30 seconds.';return;}storyDraft=file;v.hidden=false;$('storyPreview').hidden=false;$('publishStory').disabled=false;$('storyUploadStatus').textContent=Math.ceil(v.duration)+' seconds · Ready';};v.onerror=()=>{if(task===storyTask){storyDraft=null;$('publishStory').disabled=true;$('storyUploadStatus').textContent='Video not supported. Try a standard H.264 MP4.';}};v.src=storyDraftUrl;v.load();}
+ }catch(e){if(task===storyTask)$('storyUploadStatus').textContent=e.message;}
+};
+$('storyForm').onsubmit=async e=>{e.preventDefault();if(storyUploading||!storyDraft)return;storyUploading=true;$('publishStory').disabled=$('cancelStory').disabled=$('storyFile').disabled=$('storyCaption').disabled=true;$('storyUploadStatus').textContent='Sharing story…';
+ try{const r=await fetch('/api/story-upload',{method:'POST',headers:{'Content-Type':storyDraft.type==='image/jpeg'?'image/jpeg':'video/mp4','X-Clip-Caption':encodeURIComponent($('storyCaption').value.trim())},body:storyDraft});const j=await r.json();if(!r.ok)throw Error(j.error||'Upload failed');$('storyComposer').close();await loadStories();}
+ catch(e){$('storyUploadStatus').textContent=e.message;}finally{storyUploading=false;$('publishStory').disabled=!storyDraft;$('cancelStory').disabled=$('storyFile').disabled=$('storyCaption').disabled=false;}
 };
 (async()=>{try{const r=await request('/api/account','me');signedIn(r.user);}catch(e){$('signedOut').hidden=false;$('authStatus').textContent=e.message;}})();
 

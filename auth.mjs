@@ -1,3 +1,4 @@
+import {initializeStories,uploadStory,readStory,storyAction} from './stories.mjs';
 import {uploadClip,readClip} from './clips.mjs';
 import pg from 'pg';
 import {initializeSocial,social,readAvatar,readPostPhoto} from './social.mjs';
@@ -21,6 +22,7 @@ const redGrant=await pool.query("UPDATE accounts SET red_verified=true,is_modera
 console.info('Reserved red verification account present:',redGrant.rowCount===1);
 
 await initializeSocial(pool);
+await initializeStories(pool);
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
 await pool.query('CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (expires_at)');
 await pool.query("CREATE TABLE IF NOT EXISTS private_test_messages (id BIGSERIAL PRIMARY KEY, sender UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, recipient UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('text','call')), body TEXT NOT NULL CHECK (char_length(body) <= 2000), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), CHECK (sender <> recipient))");
@@ -134,3 +136,7 @@ export const postPhoto=(id,actor)=>readPostPhoto(pool,id,actor);
 
 export const clipUpload=(actor,caption,bytes)=>uploadClip(pool,actor,caption,bytes);
 export const clipRead=(id,actor,range)=>readClip(pool,id,actor,range);
+
+export const storiesAction=(actor,b)=>storyAction(pool,actor,b);
+export const storyUpload=(actor,kind,caption,bytes)=>uploadStory(pool,actor,kind,caption,bytes);
+export const storyRead=(id,actor,range)=>readStory(pool,id,actor,range);
