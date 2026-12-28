@@ -710,6 +710,9 @@ const reactionButtons=Object.entries(storyEmotions).map(([key,[emoji,label]])=>{
 reactionBar.append(reactionHint);
 function updateReactionBar(story){
  reactionBar.hidden=story.mine||story.removed||!storyLoaded;
+ $('storyReply').hidden=reactionBar.hidden||!story.can_reply;
+ $('storyReply').disabled=!story.reply_ready;
+ $('storyReply').textContent=story.reply_ready?'Reply privately':'Creator hasn’t enabled Messages yet';
  if(reactionBar.hidden)return;
  for(const button of reactionButtons){
    button.disabled=!!story.sendingReaction;
@@ -717,6 +720,74 @@ function updateReactionBar(story){
  }
  reactionHint.textContent=story.sendingReaction?'Saving…':story.my_reaction?'Reaction sent · Tap again to remove':'Only the creator can see your reaction';
 }
+const replyDialog=$('storyReplyDialog'),replyField=$('storyReplyBody'),replyButton=$('storyReply');
+let replyTarget=null,replySending=false,resumeAfterReply=false;
+const storyDrafts=new Map();
+let senderIdentity;
+async function storyIdentity(){
+ if(!senderIdentity){
+   senderIdentity=(async()=>{
+     const key=await BaaiCrypto.identity(me.id);
+     await request('/api/messages','key_register',{key:key.publicKey});
+     return key;
+   })();
+ }
+ try{return await senderIdentity;}catch(error){senderIdentity=null;throw error;}
+}
+replyButton.onclick=()=>{
+ const story=storyCurrent();
+ if(!story?.can_reply||story.mine||story.removed||!storyLoaded||!liveStory(story))return;
+ resumeAfterReply=!storyPaused;
+ toggleStoryPause(true);
+ replyTarget=story;
+ $('storyReplyTitle').textContent='Reply to @'+story.username;
+ $('storyReplyError').textContent='';
+ replyField.value=storyDrafts.get(story.id)||'';
+ replyDialog.showModal();
+ replyField.focus();
+};
+$('storyReplyCancel').onclick=()=>replyDialog.close();
+replyDialog.oncancel=e=>{if(replySending)e.preventDefault();};
+replyDialog.onclose=()=>{
+ const story=replyTarget;
+ replyTarget=null;
+ if(!story)return;
+ if(replyField.value&&liveStory(story))storyDrafts.set(story.id,replyField.value);
+ else storyDrafts.delete(story.id);
+ replyField.value='';
+ if(resumeAfterReply&&storyCurrent()===story&&$('storyViewer').open&&!document.hidden)toggleStoryPause(false);
+};
+$('storyReplyForm').onsubmit=async e=>{
+ e.preventDefault();
+ const story=replyTarget,body=replyField.value.trim();
+ if(!story||replySending)return;
+ const error=$('storyReplyError'),submit=$('storyReplySend');
+ if(!body){error.textContent='Write a reply first.';return;}
+ replySending=replyField.readOnly=submit.disabled=$('storyReplyCancel').disabled=true;
+ error.textContent='';submit.textContent='Sending…';
+ try{
+   if(!liveStory(story))throw Error('This story has expired.');
+   if(!globalThis.BaaiCrypto||!crypto.subtle)throw Error('Encrypted messaging is unavailable in this browser.');
+   const {contact}=await request('/api/messages','find',{username:story.username});
+   if(!contact.message_key)throw Error('This creator needs to open Messages before they can receive a reply.');
+   const own=await storyIdentity();
+   const peer=await BaaiCrypto.contact(me.id,own,{id:contact.id,key:contact.message_key});
+   const stamp=displayTime(story.created_at);
+   const encrypted=await BaaiCrypto.seal(peer.key,me.id,peer.id,{type:'text',text:'Story reply · @'+story.username+' · '+stamp+'\n'+body});
+   await request('/api/messages','send',{username:story.username,storyId:story.id,encrypted,
+     senderId:me.id,recipientId:peer.id,senderKey:own.publicKey,recipientKey:peer.pinnedKey});
+   replyField.value='';
+   replyDialog.close();
+   if(storyCurrent()===story){
+     $('storyViewerStatus').replaceChildren(document.createTextNode('Reply sent · '),privateLink(story.username,'Open chat'));
+   }
+ }catch(err){error.textContent=err.message||'Unable to send. Try again.';}
+ finally{
+   replySending=replyField.readOnly=submit.disabled=$('storyReplyCancel').disabled=false;
+   submit.textContent='Send';
+ }
+};
+
 function showStory(){
  stopStoryMedia();const session=++storySession,s=storyCurrent();if(!s){closeStory();return;}if(!liveStory(s)){moveStory(1);return;}
  storyPaused=false;storyElapsed=0;storyLast=performance.now();storyLoaded=false;updateReactionBar(s);$('storyViewers').setAttribute('aria-expanded','false');$('storyPause').textContent='Ⅱ';$('storyPause').setAttribute('aria-label','Pause story');
@@ -729,8 +800,8 @@ function showStory(){
  function failed(){if(session===storySession){$('storyViewerStatus').textContent='Story unavailable. Choose the next story.';toggleStoryPause(true);}}
  if(s.removed){$('storyStage').append(el('p','storyNotice','This content has been removed by BaaiChat moderation.'));toggleStoryPause(true);}
  else if(s.kind==='image/jpeg'){const img=el('img');img.alt=s.caption||'Story photo by @'+s.username;img.onload=loaded;img.onerror=failed;img.src='/story-media?id='+encodeURIComponent(s.id);$('storyStage').append(img);}
- else{const v=el('video');v.playsInline=true;v.controls=true;v.muted=true;v.preload='metadata';v.onloadeddata=()=>{loaded();if(!storyPaused)v.play().catch(()=>{});};v.onerror=failed;v.onended=()=>{if(session===storySession)moveStory(1);};v.src='/story-media?id='+encodeURIComponent(s.id);$('storyStage').append(v);}
- storyClock=setInterval(()=>{if(session!==storySession||!$('storyViewer').open)return;if(!liveStory(s)){moveStory(1);return;}const now=performance.now(),delta=Math.min(250,now-storyLast);storyLast=now;if(document.hidden||storyPaused||!storyLoaded)return;const v=$('storyStage').querySelector('video');if(v){if(meter&&Number.isFinite(v.duration)&&v.duration>0)meter.value=Math.min(1,v.currentTime/v.duration);}else{storyElapsed+=delta;if(meter)meter.value=Math.min(1,storyElapsed/(s.seconds*1000));if(storyElapsed>=s.seconds*1000)moveStory(1);}},100);
+ else{const v=el('video');v.playsInline=true;v.controls=true;v.muted=true;v.preload='metadata';v.onloadeddata=()=>{loaded();if(!storyPaused)v.play().catch(()=>{});};v.onerror=failed;v.onended=()=>{if(session===storySession&&!replyDialog.open)moveStory(1);};v.src='/story-media?id='+encodeURIComponent(s.id);$('storyStage').append(v);}
+ storyClock=setInterval(()=>{if(session!==storySession||!$('storyViewer').open)return;if(!liveStory(s)){if(replyDialog.open)return;moveStory(1);return;}const now=performance.now(),delta=Math.min(250,now-storyLast);storyLast=now;if(document.hidden||storyPaused||!storyLoaded)return;const v=$('storyStage').querySelector('video');if(v){if(meter&&Number.isFinite(v.duration)&&v.duration>0)meter.value=Math.min(1,v.currentTime/v.duration);}else{storyElapsed+=delta;if(meter)meter.value=Math.min(1,storyElapsed/(s.seconds*1000));if(storyElapsed>=s.seconds*1000)moveStory(1);}},100);
 }
 $('storyViewer').addEventListener('close',()=>{storySession++;stopStoryMedia();void loadStories();});
 $('closeStory').onclick=closeStory;$('storyPrev').onclick=()=>moveStory(-1);$('storyNext').onclick=()=>moveStory(1);$('storyPause').onclick=()=>toggleStoryPause();

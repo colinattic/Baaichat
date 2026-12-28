@@ -121,8 +121,19 @@ export async function messages(caller,b){
    const quota=await pool.query("SELECT COALESCE(sum(octet_length(encrypted_payload)),0) AS bytes FROM private_test_messages WHERE sender=$1 AND created_at>=now()-interval '7 days'",[caller.id]);
    if(Number(quota.rows[0].bytes)+b.encrypted.length>6000000)throw dmError('Voice storage limit reached. Try again when old messages expire.',429);
   }
-  const r=await pool.query("INSERT INTO private_test_messages(sender,recipient,kind,body,encrypted_payload) SELECT $1::uuid,$2::uuid,'text','[Encrypted message]',$3::text WHERE bc_can_contact($1,$2,'dm') RETURNING id,created_at",[caller.id,contact.id,b.encrypted]);
-  if(!r.rowCount)throw dmError('This account is not accepting messages.',403);return {message:r.rows[0]};
+  const storyId=b.storyId??null;
+  if(storyId!==null&&(typeof storyId!=='string'||!/^[1-9][0-9]{0,18}$/.test(storyId)||BigInt(storyId)>9223372036854775807n))
+    throw dmError('Invalid story.');
+  // Check access and the intended author at send time, even if the story was opened earlier.
+  const r=await pool.query(`
+    INSERT INTO private_test_messages(sender,recipient,kind,body,encrypted_payload)
+    SELECT $1::uuid,$2::uuid,'text','[Encrypted message]',$3::text
+    WHERE bc_can_contact($1,$2,'dm') AND ($4::bigint IS NULL OR EXISTS(
+      SELECT 1 FROM stories s WHERE s.id=$4 AND s.author=$2 AND s.removed_at IS NULL
+        AND s.expires_at>now() AND bc_can_view($1,s.author)))
+    RETURNING id,created_at`,[caller.id,contact.id,b.encrypted,storyId]);
+  if(!r.rowCount)throw dmError(storyId?'Story unavailable or private replies are off.':'This account is not accepting messages.',403);
+  return {message:r.rows[0]};
  }
  throw dmError('Invalid messaging action.');
 }

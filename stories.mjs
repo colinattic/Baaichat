@@ -45,6 +45,8 @@ export async function storyAction(pool,actor,b){
  if(b.action==='list'){
  const r=await pool.query(`SELECT s.id,s.kind,CASE WHEN s.removed_at IS NULL THEN s.caption ELSE '' END AS caption,s.seconds,s.created_at,s.expires_at,s.removed_at IS NOT NULL AS removed,a.username,a.red_verified,bc_badge(a.id) AS verification,pr.avatar_version,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,s.author=$1 AS mine,
  EXISTS(SELECT 1 FROM story_views v WHERE v.story_id=s.id AND v.viewer=$1) AS seen,
+ (s.removed_at IS NULL AND bc_can_contact($1,s.author,'dm')) AS can_reply,
+ (a.message_key IS NOT NULL AND bc_can_contact($1,s.author,'dm')) AS reply_ready,
  (SELECT v.reaction FROM story_views v WHERE v.story_id=s.id AND v.viewer=$1) AS my_reaction,
  CASE WHEN s.author=$1 THEN (SELECT count(*)::int FROM story_views v JOIN accounts viewer ON viewer.id=v.viewer
    WHERE v.story_id=s.id AND viewer.suspended_at IS NULL AND NOT bc_blocked($1,v.viewer)) ELSE NULL END AS views

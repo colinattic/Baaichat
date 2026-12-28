@@ -298,3 +298,14 @@ html { scroll-padding-block: 78px 12px; }
   .storyFooter { max-height:53%; padding-block:5px; }
   .storyReactions { margin-bottom:4px; }
 }
+
+#storyReply { width:100%; min-height:44px; margin-bottom:8px; border-radius:22px; background:#322d43; border:1px solid #736986; font-size:14px; }
+#storyReply:hover { background:#43395d; }
+#storyViewerStatus .messageLink { color:white; text-decoration:underline; font-size:13px; }
+#storyReplyDialog { max-height:calc(100dvh - 24px); overflow:auto; }
+#storyReplyDialog h2 { overflow-wrap:anywhere; margin:0; }
+#storyReplyDialog p { margin:0; }
+#storyReplyBody { min-width:0; font-size:16px; resize:vertical; line-height:1.45; }
+#storyReplyError { color:#b02045; }
+#storyReplyDialog button { min-height:44px; flex:1; }
+.storyFooter:has(#storyReply:not([hidden])) { max-height:55%; }
