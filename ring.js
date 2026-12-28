@@ -1,0 +1,88 @@
+(()=>{
+ const by=id=>document.getElementById(id);
+ const dialog=document.createElement('dialog');
+ dialog.id='incomingCall';dialog.setAttribute('aria-labelledby','ringName');
+ dialog.innerHTML='<div class="callerPic"></div><h2 id="ringName"></h2><p id="ringKind"></p><div class="ringActions"><button type="button" id="declineCall"><i class="phoneGlyph"></i>Decline</button><button type="button" id="acceptCall"><i class="phoneGlyph"></i>Accept</button></div>';
+ document.body.append(dialog);
+ let pending=null,busy=false,repeat,expiry,audio;
+ function unlock(){
+  try{audio??=new AudioContext();if(audio.state==='suspended')audio.resume().catch(()=>{});}catch{}
+ }
+ for(const event of ['pointerdown','keydown'])window.addEventListener(event,unlock,{once:true});
+ function ring(){
+  if(!pending||document.hidden)return;
+  try{navigator.vibrate?.([180,120,180]);}catch{}
+  if(audio?.state!=='running')return;
+  for(const delay of [0,.28]){
+   const wave=audio.createOscillator(),gain=audio.createGain(),t=audio.currentTime+delay;
+   wave.frequency.value=640;gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(.09,t+.025);gain.gain.linearRampToValueAtTime(0,t+.21);
+   wave.connect(gain).connect(audio.destination);wave.start(t);wave.stop(t+.22);
+  }
+ }
+ function dismiss(){
+  if(!pending)return;
+  pending=null;clearInterval(repeat);clearTimeout(expiry);dialog.close();
+  try{navigator.vibrate?.(0);}catch{}
+ }
+ async function request(action,extra={}){
+  const res=await fetch('/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});
+  if(!res.ok)throw Error('Call unavailable');
+  return res.json();
+ }
+ async function check(){
+  if(busy||document.hidden||by('topUser')?.hidden||document.querySelector('.stage.inCall'))return;
+  busy=true;
+  try{
+   const {call}=await request('incoming');
+   if(document.querySelector('.stage.inCall'))return;
+   if(!call){if(pending){dismiss();window.refreshMissed?.();}return;}
+   if(pending?.room===call.room)return;
+   dismiss();pending=call;
+   by('ringName').textContent='@'+call.username;
+   by('ringKind').textContent=call.audio?'Incoming audio call':'Incoming video call';
+   const face=dialog.querySelector('.callerPic'),img=new Image();
+   face.textContent=call.username[0].toUpperCase();img.alt='';img.onerror=()=>img.remove();if(call.avatar){img.src='/avatar?u='+encodeURIComponent(call.username)+'&v='+encodeURIComponent(call.avatar);face.append(img);}
+   dialog.showModal();by('declineCall').focus();ring();repeat=setInterval(ring,2600);expiry=setTimeout(()=>{dismiss();window.refreshMissed?.();},Math.max(1,call.remaining));
+  }catch{}finally{busy=false;}
+ }
+ by('declineCall').onclick=async()=>{
+  if(!pending)return;
+  const room=pending.room;dismiss();busy=true;
+  try{await request('decline',{room});}catch{}finally{busy=false;}
+ };
+ dialog.oncancel=e=>{e.preventDefault();by('declineCall').click();};
+ function go(url){
+  try{sessionStorage.setItem('bc-call-click',JSON.stringify({url,time:Date.now()}));}catch{}
+  location.assign(url);
+ }
+ by('acceptCall').onclick=()=>{
+  if(!pending)return;
+  const call=pending;dismiss();go('/?from='+encodeURIComponent(call.username)+(call.audio?'&audio=1':'')+'#'+call.room);
+ };
+ for(const id of ['audioCall','call'])by(id)?.addEventListener('click',e=>{
+  if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+  e.preventDefault();const url=new URL(e.currentTarget.href);go(url.pathname+url.search);
+ });
+ if(by('missedList')){
+  window.refreshMissed=async()=>{
+   const list=by('missedList');
+   try{
+    const {items}=await request('missed');list.replaceChildren();
+    if(!items.length)list.textContent='No missed calls in the last 30 days.';
+    for(const item of items){
+     const row=document.createElement('div'),detail=document.createElement('div'),name=document.createElement('strong'),when=document.createElement('small'),back=document.createElement('button');
+     name.textContent='@'+item.username;
+     when.textContent=(item.audio_only?'Audio':'Video')+' · '+new Date(item.created_at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+     back.textContent='Call back';back.setAttribute('aria-label','Call back '+item.username+' by '+(item.audio_only?'audio':'video'));
+     back.onclick=()=>go('/?to='+encodeURIComponent(item.username)+(item.audio_only?'&audio=1':''));
+     detail.append(name,when);row.append(detail,back);list.append(row);
+    }
+   }catch{list.textContent='Unable to load missed calls.';}
+  };
+  new MutationObserver(()=>{if(!by('signedIn').hidden)window.refreshMissed();else by('missedList').replaceChildren();}).observe(by('signedIn'),{attributes:true,attributeFilter:['hidden']});
+  if(!by('signedIn').hidden)window.refreshMissed();
+ }
+ window.addEventListener('pagehide',dismiss);
+ document.addEventListener('visibilitychange',check);
+ setInterval(check,2500);check();
+})();

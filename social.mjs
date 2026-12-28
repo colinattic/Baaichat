@@ -152,6 +152,7 @@ export async function initializeSocial(pool){
    id BIGSERIAL PRIMARY KEY,recipient UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
    caller UUID REFERENCES accounts(id) ON DELETE CASCADE,event TEXT NOT NULL CHECK(event IN ('approved','declined','revoked','missed')),
    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),read_at TIMESTAMPTZ)`);
+ await pool.query('ALTER TABLE realtime_alerts ADD COLUMN IF NOT EXISTS audio_only BOOLEAN NOT NULL DEFAULT false');
  await pool.query('CREATE INDEX IF NOT EXISTS realtime_inbox ON realtime_alerts(recipient,id DESC)');
  const expireAlerts=()=>pool.query("DELETE FROM realtime_alerts WHERE created_at<now()-interval '30 days'");
  await expireAlerts();setInterval(()=>expireAlerts().catch(()=>{}),3600000).unref();
@@ -190,7 +191,7 @@ export async function social(pool,caller,b){
      n.created_at,n.read_at,a.username,a.red_verified,bc_badge(a.id) AS verification,
      pr.avatar_version,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name
      ${visibleNotices} ORDER BY n.id DESC LIMIT 50`,[id]);
-   const extra=await pool.query(`SELECT 'rt-'||t.id AS id,t.event,t.created_at,t.read_at,
+   const extra=await pool.query(`SELECT 'rt-'||t.id AS id,t.audio_only,t.event,t.created_at,t.read_at,
     CASE WHEN t.caller IS NULL THEN 'review' ELSE 'missed' END AS kind,
     COALESCE(u.username,'BaaiChat') AS username ${accountAlerts} ORDER BY t.id DESC LIMIT 50`,[id]);
    items=[...extra.rows,...r.rows].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)).slice(0,50);

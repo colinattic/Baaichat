@@ -50,3 +50,7 @@
  .share button{padding:12px;font-size:14px}
  #accountPanel{margin:16px auto;padding:18px}
 }
+.audioOnly.connected #waiting{display:grid}
+.audioOnly #remote,.audioOnly .dock #cam{display:none}
+.audioOnly .dock #start{--glyph:url('/phone.svg')}
+#resumeAudio{position:absolute;bottom:108px;left:50%;transform:translateX(-50%);white-space:nowrap;background:white;color:#35236c;border-radius:26px}

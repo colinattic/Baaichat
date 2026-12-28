@@ -78,7 +78,7 @@ function renderNotifications(r){
   const description=el('div','notificationDescription'),name=el('strong','',item.display_name||item.username);
   let action;
   if(system)action=' · Your verification application was '+item.event+'.';
-  else if(item.kind==='missed')action=' · Missed video call';
+  else if(item.kind==='missed')action=item.audio_only?' · Missed audio call':' · Missed video call';
   else if(item.event==='commentlike')action=' liked your comment.';
   else if(item.event==='commentpin')action=' pinned your comment.';
   else if(item.is_reply)action=' replied to your comment.';

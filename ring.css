@@ -1,0 +1,28 @@
+.phoneGlyph{display:inline-block;width:22px;height:22px;background:currentColor;mask:url('/phone.svg') center/contain no-repeat;flex:none}
+#incomingCall{color:#fff;text-align:center;border:1px solid #ffffff24;background:radial-gradient(ellipse at 70% 0,#524783,transparent 70%),#17142c;border-radius:28px;width:min(346px,92vw);padding:44px 20px 30px;box-shadow:0 25px 85px #17142c55}
+#incomingCall::backdrop{background:#12102787;backdrop-filter:blur(7px)}
+#incomingCall h2{margin:26px 0 6px;font-size:24px;overflow-wrap:anywhere;letter-spacing:-.7px}
+#incomingCall p{color:#dad6ed;margin:0;font-size:15px}
+.callerPic{display:grid;place-items:center;position:relative;width:94px;height:94px;background:linear-gradient(130deg,#b397ff,#6751de);margin:auto;border-radius:50%;font-size:35px;font-weight:700;animation:ringGlow 2s infinite}
+.callerPic img{position:absolute;width:100%;height:100%;inset:0;object-fit:cover;border-radius:50%}
+@keyframes ringGlow{from{box-shadow:0 0 0 0 #c6bfff80}to{box-shadow:0 0 0 24px #c6bfff00}}
+@media(prefers-reduced-motion:reduce){.callerPic{animation:none}}
+.ringActions{display:flex;justify-content:space-evenly;gap:12px;margin-top:36px}
+.ringActions button{flex:1;display:flex;justify-content:center;align-items:center;gap:8px;min-height:50px;border-radius:32px;font-size:14px;color:#fff;padding:10px}
+#acceptCall{background:#087e5d}
+#declineCall{background:#d32f4c}
+#declineCall i{mask-image:url('/hangup.svg')}
+.threadHeader .person{min-width:0;flex:1}
+.threadHeader .person>div:last-child{min-width:0}
+.threadHeader #peer{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.threadHeader .call{margin:0;min-width:42px;width:42px;min-height:42px;padding:0;display:grid;place-items:center;border-radius:50%;color:#6045d5;background:#f0edff}
+.threadHeader .call-label{display:none}
+@media(max-width:420px){.threadHeader .person small{display:none}.threadHeader .person{gap:6px}.threadHeader .avatar{width:32px;height:32px;min-width:32px}}
+#missedPanel{padding:18px 0}
+#missedPanel h2{font-size:18px;letter-spacing:-.4px;margin:0 0 10px}
+#missedList{color:#76738b;font-size:14px}
+#missedList>div{display:flex;align-items:center;gap:10px;padding:14px 0;border-top:1px solid var(--line);justify-content:space-between}
+#missedList strong{color:#242038;overflow-wrap:anywhere}
+#missedList small{display:block;margin-top:5px}
+#missedList button{white-space:nowrap;color:#5742c4;background:#f0ecff}
+#signedIn:has(.inCall) #missedPanel{display:none}

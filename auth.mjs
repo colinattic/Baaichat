@@ -163,7 +163,19 @@ export const canContact=(sender,recipient,channel)=>contactAllowed(pool,sender,r
 export const accountVerification=(actor,b)=>verificationAction(pool,actor,b);
 export const stripeWebhook=(raw,signature)=>handleStripeWebhook(pool,raw,signature);
 
-export async function missedCall(caller,recipient){
- await pool.query(`INSERT INTO realtime_alerts(caller,recipient,event)
- SELECT $1::uuid,$2::uuid,'missed' WHERE bc_can_contact($1,$2,'call')`,[caller,recipient]);
+export async function missedCall(caller,recipient,audio=false){
+ await pool.query(`INSERT INTO realtime_alerts(caller,recipient,event,audio_only)
+ SELECT $1::uuid,$2::uuid,'missed',$3::boolean WHERE bc_can_contact($1,$2,'call')`,[caller,recipient,audio]);
+}
+
+export async function missedHistory(recipient){
+ const result=await pool.query(`SELECT a.username,t.created_at,t.audio_only
+ FROM realtime_alerts t JOIN accounts a ON a.id=t.caller
+ WHERE t.recipient=$1 AND t.event='missed' AND t.created_at>=now()-interval '30 days'
+ AND a.suspended_at IS NULL AND NOT bc_blocked($1,t.caller)
+ ORDER BY t.id DESC LIMIT 25`,[recipient]);
+ return result.rows;
+}
+export async function callFace(id){
+ return (await pool.query('SELECT avatar_version FROM social_profiles WHERE account_id=$1',[id])).rows[0]?.avatar_version||null;
 }
