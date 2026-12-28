@@ -4,11 +4,11 @@ const validId=id=>typeof id==='string'&&/^[1-9]\d{0,18}$/.test(id)&&BigInt(id)<=
 const username=v=>{const n=typeof v==='string'?v.trim().toLowerCase():'';if(!/^[a-z0-9_]{3,32}$/.test(n))throw fail('Enter an exact username.');return n;};
 const optional=(v,max)=>{if(typeof v!=='string'||v.trim().length>max)throw fail('Maximum '+max+' characters.');return v.trim();};
 const clean=(v,max)=>{if(typeof v!=='string'||!v.trim()||v.trim().length>max)throw fail('Enter 1–'+max+' characters.');return v.trim();};
-export function validatedAvatar(data){
- if(typeof data!=='string'||data.length>160000||data.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(data))throw fail('Invalid image. Please choose another picture.');
+function validatedJpeg(data,cap,limit,square=false){
+ if(typeof data!=='string'||data.length>Math.ceil(cap/3)*4||data.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(data))throw fail('Invalid image. Please choose another picture.');
  const bytes=Buffer.from(data,'base64');
- if(bytes.toString('base64')!==data||bytes.length<100||bytes.length>120000||bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)throw fail('Invalid JPEG image.');
- // Inspect JPEG segment boundaries, permitting only the expected square resolution.
+ if(bytes.toString('base64')!==data||bytes.length<100||bytes.length>cap||bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)throw fail('Invalid JPEG image.');
+ // Inspect JPEG segment boundaries and enforce bounded dimensions.
  let pos=2,dimensions=false,scan=false;
  while(pos<bytes.length-2){
   if(bytes[pos++]!==255)throw fail('Invalid JPEG image.');
@@ -23,13 +23,22 @@ export function validatedAvatar(data){
   if(pos+2>bytes.length)throw fail('Invalid JPEG image.');
   const len=bytes.readUInt16BE(pos);if(len<2||pos+len>bytes.length-2)throw fail('Invalid JPEG image.');
   if((marker>=0xc0&&marker<=0xcf)&&![0xc4,0xc8,0xcc].includes(marker)){
-   if(![0xc0,0xc2].includes(marker)||len<8||dimensions||bytes[pos+2]!==8||bytes.readUInt16BE(pos+3)!==320||bytes.readUInt16BE(pos+5)!==320||![1,3].includes(bytes[pos+7]))throw fail('Profile image must be 320 × 320.');
+   if(![0xc0,0xc2].includes(marker)||len<8||dimensions||bytes[pos+2]!==8||![1,3].includes(bytes[pos+7]))throw fail('Unsupported JPEG image.');
+   const h=bytes.readUInt16BE(pos+3),w=bytes.readUInt16BE(pos+5);
+   if(!w||!h||w>limit||h>limit||(square&&(w!==limit||h!==limit)))throw fail('Invalid image dimensions.');
    dimensions=true;
   }
   pos+=len;
  }
  if(!scan||!dimensions)throw fail('Invalid JPEG image.');
  return bytes;
+}
+export const validatedAvatar=data=>validatedJpeg(data,120000,320,true);
+export const validatedPostPhoto=data=>validatedJpeg(data,350000,1280);
+export async function readPostPhoto(pool,id){
+ if(!validId(id))throw fail('Invalid post.',404);
+ const result=await pool.query('SELECT photo_jpeg FROM social_posts WHERE id=$1',[id]);
+ return result.rows[0]?.photo_jpeg||null;
 }
 export async function readAvatar(pool,name,version){
  if(typeof version!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(version))throw fail('Image not found.',404);
@@ -38,6 +47,11 @@ export async function readAvatar(pool,name,version){
 }
 export async function initializeSocial(pool){
  await pool.query(`CREATE TABLE IF NOT EXISTS social_posts (id BIGSERIAL PRIMARY KEY, author UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, body TEXT NOT NULL CHECK(char_length(body) BETWEEN 1 AND 1000), created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+ await pool.query('ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS photo_jpeg BYTEA CHECK(octet_length(photo_jpeg)<=350000)');
+ await pool.query("ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS photo_alt TEXT NOT NULL DEFAULT '' CHECK(char_length(photo_alt)<=200)");
+ // Keep text-only posts nonempty, while allowing photos without captions. The replacement check is installed before removing the old check.
+ await pool.query(`DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='social_posts'::regclass AND conname='social_posts_content_check') THEN ALTER TABLE social_posts ADD CONSTRAINT social_posts_content_check CHECK(char_length(body)<=1000 AND (char_length(body)>0 OR photo_jpeg IS NOT NULL)); END IF; END; $$`);
+ await pool.query('ALTER TABLE social_posts DROP CONSTRAINT IF EXISTS social_posts_body_check');
  await pool.query(`CREATE TABLE IF NOT EXISTS social_likes (post_id BIGINT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE, account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, PRIMARY KEY(post_id,account_id))`);
  await pool.query(`CREATE TABLE IF NOT EXISTS social_comments (id BIGSERIAL PRIMARY KEY, post_id BIGINT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE, author UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, body TEXT NOT NULL CHECK(char_length(body) BETWEEN 1 AND 500), created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
  await pool.query(`CREATE TABLE IF NOT EXISTS social_profiles (account_id UUID PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, display_name TEXT NOT NULL CHECK(char_length(display_name)<=60), bio TEXT NOT NULL CHECK(char_length(bio)<=180))`);
@@ -56,7 +70,7 @@ export async function social(pool,caller,b){
   const before=b.before??null;if(before!==null&&!validId(before))throw fail('Invalid page.');
   const mode=b.mode??'all';if(!['all','following','saved','profile'].includes(mode))throw fail('Invalid feed.');
   const name=mode==='profile'?username(b.username):null;
-  const result=await pool.query(`SELECT p.id,p.body,p.created_at,a.username,a.red_verified,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
+  const result=await pool.query(`SELECT p.id,p.body,p.created_at,p.photo_jpeg IS NOT NULL AS has_photo,p.photo_alt,a.username,a.red_verified,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
    EXISTS(SELECT 1 FROM social_saved sv WHERE sv.post_id=p.id AND sv.account_id=$1) AS saved,
    (SELECT count(*)::int FROM social_likes l WHERE l.post_id=p.id) AS likes,
    EXISTS(SELECT 1 FROM social_likes l WHERE l.post_id=p.id AND l.account_id=$1) AS liked,
@@ -70,8 +84,22 @@ export async function social(pool,caller,b){
   return {posts:result.rows.slice(0,20),more:result.rows.length>20};
  }
  if(b.action==='post'){
-  const body=clean(b.body,1000);
-  const r=await pool.query('INSERT INTO social_posts(author,body) VALUES($1,$2) RETURNING id',[id,body]);return {id:r.rows[0].id};
+  if(!Object.hasOwn(b,'photo')){
+   const body=clean(b.body,1000);
+   const r=await pool.query('INSERT INTO social_posts(author,body) VALUES($1,$2) RETURNING id',[id,body]);return {id:r.rows[0].id};
+  }
+  const body=optional(b.body??'',1000),alt=optional(b.alt??'',200),bytes=validatedPostPhoto(b.photo);
+  // Serialize photo inserts so quotas cannot be bypassed by concurrent uploads.
+  const client=await pool.connect();
+  try{
+   await client.query('BEGIN');
+   await client.query('SELECT pg_advisory_xact_lock(27483591)');
+   const q=await client.query('SELECT COALESCE(sum(octet_length(photo_jpeg)),0) AS total,COALESCE(sum(octet_length(photo_jpeg)) FILTER (WHERE author=$1),0) AS personal FROM social_posts WHERE photo_jpeg IS NOT NULL',[id]);
+   if(Number(q.rows[0].personal)+bytes.length>8000000)throw fail('Your test photo storage limit is reached. Delete an old photo post to free space.',429);
+   if(Number(q.rows[0].total)+bytes.length>100000000)throw fail('The test photo storage limit is reached.',429);
+   const r=await client.query('INSERT INTO social_posts(author,body,photo_jpeg,photo_alt) VALUES($1,$2,$3,$4) RETURNING id',[id,body,bytes,alt]);
+   await client.query('COMMIT');return {id:r.rows[0].id};
+  }catch(e){try{await client.query('ROLLBACK');}catch{}throw e;}finally{client.release();}
  }
  if(b.action==='profile'){
   const name=username(b.username);
@@ -142,6 +170,7 @@ export async function social(pool,caller,b){
  }
  throw fail('Unknown action.');
 }
+
 
 
 

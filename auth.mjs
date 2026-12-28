@@ -1,5 +1,5 @@
 import pg from 'pg';
-import {initializeSocial,social,readAvatar} from './social.mjs';
+import {initializeSocial,social,readAvatar,readPostPhoto} from './social.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual,createPublicKey} from 'node:crypto';
 import {promisify} from 'node:util';
 const derive=promisify(scrypt);
@@ -123,3 +123,6 @@ export const socialAction=(caller,body)=>social(pool,caller,body);
 
 export const avatarImage=(name,version)=>readAvatar(pool,name,version);
 
+
+
+export const postPhoto=(id)=>readPostPhoto(pool,id);
