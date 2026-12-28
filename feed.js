@@ -4,7 +4,7 @@ let me=null,posts=[],busy=false,more=false;
 const params=new URLSearchParams(location.search);
 const profileUser=params.get('profile');
 const postId=params.get('post');
-const mode=postId?'post':profileUser?'profile':['following','saved'].includes(params.get('view'))?params.get('view'):'all';
+const mode=postId?'post':profileUser?'profile':['following','saved','moderation'].includes(params.get('view'))?params.get('view'):'all';
 const profileHref=name=>'/feed?profile='+encodeURIComponent(name);
 let profile=null,notificationBusy=false,notificationTimer=null;
 const el=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=value;return n;};
@@ -87,15 +87,50 @@ $('closeNotifications').onclick=()=>$('notificationsDialog').close();
 $('markNotifications').onclick=async()=>{const button=$('markNotifications');button.disabled=true;try{await api('notification_read',{all:true});void refreshNotifications(true);}catch(e){$('notificationStatus').textContent=e.message;button.disabled=false;}};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshNotifications();});
 
+let reportPost=null,reportBusy=false,modTab='posts',modData=null,modBusy=false,actionDraft=null,actionBusy=false;
+function openReport(id){reportPost=id;$('reportReason').value='';$('reportStatus').textContent='';$('reportDialog').showModal();}
+$('cancelReport').onclick=()=>{if(!reportBusy)$('reportDialog').close();};
+$('reportForm').onsubmit=async e=>{e.preventDefault();if(reportBusy||!reportPost)return;reportBusy=true;const button=e.submitter;if(button)button.disabled=true;try{const r=await api('report',{postId:reportPost,reason:$('reportReason').value});$('reportStatus').textContent=r.submitted?'Report submitted. Thank you.':'Report already submitted or post unavailable.';setTimeout(()=>{if($('reportDialog').open)$('reportDialog').close();},1200);}catch(e){$('reportStatus').textContent=e.message;}finally{reportBusy=false;if(button)button.disabled=false;}};
+async function loadModeration(){
+ if(modBusy||!me?.is_moderator||!me.red_verified)return;modBusy=true;$('refresh').disabled=true;$('modStatus').textContent='Loading…';
+ try{modData=await api('mod_list',{username:$('modUsername').value.trim().replace(/^@/,''),reported:$('modReported').checked});$('modStatus').textContent='';showModeration();}catch(e){$('modStatus').textContent=e.message;}finally{modBusy=false;$('refresh').disabled=false;}
+}
+$('modSearch').onsubmit=e=>{e.preventDefault();void loadModeration();};$('modReported').onchange=()=>loadModeration();
+for(const button of document.querySelectorAll('[data-modtab]'))button.onclick=()=>{modTab=button.dataset.modtab;for(const b of document.querySelectorAll('[data-modtab]'))b.setAttribute('aria-pressed',String(b===button));showModeration();};
+function modButton(label,action,target,detail){const b=btn(label,action==='mod_remove'||action==='mod_suspend'?'modDanger':'secondary');b.onclick=()=>{actionDraft={action,...target};$('modActionTitle').textContent=label;$('modActionDetail').textContent=detail;$('modReason').value='';$('modActionStatus').textContent='';$('modActionDialog').showModal();};return b;}
+function showModeration(){
+ const box=$('modResults');box.replaceChildren();if(!modData)return;
+ if(modTab==='posts'){
+  if(!modData.posts.length){box.append(el('div','empty','No matching posts.'));return;}
+  for(const p of modData.posts){
+   const row=el('article','modItem'),head=el('div','modItemHead');head.append(profileLink(p.username),el('small','',p.removed_at?'Removed':'Visible'));row.append(head,el('p','modPostText',p.body||'Photo post'));
+   if(p.has_photo){const a=el('a','modPhotoLink','View photo');a.href='/post-photo?id='+encodeURIComponent(p.id);a.target='_blank';a.rel='noopener';row.append(a);}
+   if(p.reports)row.append(el('p','modReportCount',p.reports+' report(s): '+p.reasons.join(', ')));
+   const buttons=el('div','modItemActions');if(p.red_verified||p.is_moderator)buttons.append(el('span','modProtected','Protected verification'));else buttons.append(modButton(p.removed_at?'Restore post':'Remove post',p.removed_at?'mod_restore':'mod_remove',{postId:p.id},p.removed_at?'Restore this post to the social feed.':'Hide this post from other users. The author sees a neutral removal notice.'));
+   if(p.reports)buttons.append(modButton('Dismiss reports','mod_dismiss',{postId:p.id},'Close pending reports on this post without removing it.'));
+   row.append(buttons);box.append(row);
+  }
+ }else if(modTab==='accounts'){
+  if(!modData.accounts.length){box.append(el('div','empty','No matching accounts.'));return;}
+  for(const a of modData.accounts){const row=el('article','modItem'),head=el('div','modItemHead');head.append(el('strong','','@'+a.username),el('small','',a.suspended_at?'Suspended':'Active'));row.append(head);if(a.red_verified||a.is_moderator)row.append(el('span','modProtected','Protected verification'));else row.append(modButton(a.suspended_at?'Restore account':'Suspend account',a.suspended_at?'mod_unsuspend':'mod_suspend',{username:a.username},a.suspended_at?'Restore sign-in and public content for @'+a.username+'.':'Revoke sessions and hide public content for @'+a.username+'. This is reversible.'));box.append(row);}
+ }else{
+  if(!modData.audit.length){box.append(el('div','empty','No moderation actions yet.'));return;}
+  for(const a of modData.audit){const row=el('article','modItem');row.append(el('strong','',a.action.replaceAll('_',' ')),el('p','',a.target_username?'@'+a.target_username:a.target_post?'Post '+a.target_post:'Platform action'),el('p','',a.reason),el('small','',displayTime(a.created_at)));box.append(row);}
+ }
+}
+$('cancelModAction').onclick=()=>{if(!actionBusy)$('modActionDialog').close();};
+$('modActionForm').onsubmit=async e=>{e.preventDefault();if(!actionDraft||actionBusy)return;actionBusy=true;$('confirmModAction').disabled=$('cancelModAction').disabled=true;try{const {action,...target}=actionDraft;await api(action,{...target,reason:$('modReason').value});$('modActionDialog').close();await loadModeration();}catch(e){$('modActionStatus').textContent=e.message;}finally{actionBusy=false;$('confirmModAction').disabled=$('cancelModAction').disabled=false;}};
 function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden=!me;$('topUser').hidden=!me;if(!me)return;$('identity').textContent='@'+me.username;$('myName').textContent=me.username;ownBadge(me.red_verified);$('myHandle').textContent='@'+me.username;$('myAvatar').textContent=$('composeAvatar').textContent=initial(me.username);
  $('myProfile').href=$('myProfileButton').href=$('mobileProfile').href=profileHref(me.username);
  for(const link of document.querySelectorAll('[data-nav],[data-mobile]'))if((link.dataset.nav||link.dataset.mobile)===mode)link.setAttribute('aria-current','page');
  if(mode==='profile'&&profileUser===me.username){$('myProfileButton').setAttribute('aria-current','page');$('mobileProfile').setAttribute('aria-current','page');}
- $('feedTabs').hidden=mode==='profile'||mode==='post';
+ $('feedTabs').hidden=mode==='profile'||mode==='post'||mode==='moderation';
  for(const link of $('feedTabs').querySelectorAll('a'))if(link.dataset.view===mode)link.setAttribute('aria-current','page');
- $('composerCard').hidden=mode==='saved'||mode==='post'||mode==='profile'&&profileUser!==me.username;
- if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
- void loadFeed();void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},12000);if(location.hash==='#compose')focusComposer();}
+ $('composerCard').hidden=mode==='saved'||mode==='post'||mode==='moderation'||mode==='profile'&&profileUser!==me.username;
+ const moderator=me.is_moderator===true&&me.red_verified===true;$('adminNav').hidden=$('adminTop').hidden=!moderator;
+ if(mode==='moderation'){$('pageTitle').textContent='Moderation';$('pageSubtitle').textContent='Review reports and manage platform safety.';$('modPanel').hidden=false;$('modControls').hidden=!moderator;$('posts').hidden=true;if(moderator)void loadModeration();else $('modStatus').textContent='Moderator access required.';}
+ else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
+ if(mode!=='moderation')void loadFeed();void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},12000);if(location.hash==='#compose')focusComposer();}
 $('auth').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(!button)return;button.disabled=true;$('authStatus').textContent='';try{const r=await request('/api/account',button.value,{username:$('username').value,password:$('password').value});$('password').value='';signedIn(r.user);}catch(e){$('authStatus').textContent=e.message;}finally{button.disabled=false;}};
 function focusComposer(){if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
 $('newPost').onclick=$('mobilePost').onclick=focusComposer;
@@ -131,12 +166,13 @@ $('postBody').oninput=()=>{$('counter').textContent=$('postBody').value.length+'
 $('postForm').onsubmit=async e=>{e.preventDefault();if(publishing||postPhotoBusy)return;const body=$('postBody').value.trim();if(!body&&!postPhotoDraft){$('postPhotoStatus').textContent='Write a message or add a photo.';return;}publishing=true;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=true;setStatus('');$('postPhotoStatus').textContent=postPhotoDraft?'Uploading photo…':'';try{await api('post',{body,...(postPhotoDraft?{photo:postPhotoDraft,alt:$('postPhotoAlt').value}:{})});$('postBody').value='';$('counter').textContent='0/1000';clearPostPhoto();await loadFeed();if(mode==='profile')void loadProfile();}catch(e){$('postPhotoStatus').textContent=e.message;}finally{publishing=false;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=false;}};
 $('peopleForm').onsubmit=async e=>{e.preventDefault();const box=$('peopleResult');box.textContent='Searching…';try{const {people}=await api('people',{username:$('findName').value.trim().replace(/^@/,'')});box.replaceChildren();if(!people.length){box.textContent='No matching user.';return;}for(const p of people){const row=el('div','person');row.append(avatar(p.username,p.avatar_version),profileLink(p.username));addBadge(row,p.red_verified);if(!p.mine)row.append(privateLink(p.username));box.append(row);}}catch(e){box.textContent=e.message;}};
 async function loadFeed(append=false){if(busy)return;busy=true;$('refresh').disabled=$('more').disabled=true;setStatus('');try{const r=await api('feed',{mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;}catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
-$('refresh').onclick=()=>loadFeed();$('more').onclick=()=>loadFeed(true);
+$('refresh').onclick=()=>mode==='moderation'?loadModeration():loadFeed();$('more').onclick=()=>loadFeed(true);
 function render(){const box=$('posts');box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
 function renderPost(p){
  const article=el('article','card post'),head=el('div','postTop'),meta=el('div','meta');
  const nameRow=el('span','nameRow');nameRow.append(profileLink(p.username,p.display_name||p.username));addBadge(nameRow,p.red_verified);meta.append(nameRow,el('small','','@'+p.username+' · '+displayTime(p.created_at)));head.append(avatar(p.username,p.avatar_version),meta);
  if(p.mine){const remove=btn('Delete','quiet');remove.onclick=async()=>{if(!confirm('Delete this post and its replies?'))return;remove.disabled=true;try{await api('delete',{postId:p.id});posts=posts.filter(x=>x.id!==p.id);article.remove();if(!posts.length)render();if(mode==='profile')void loadProfile();}catch(e){setStatus(e.message);}finally{remove.disabled=false;}};head.append(remove);}
+ if(p.removed){article.append(head,el('p','postText removedNotice','This content has been removed by BaaiChat moderation.'));return article;}
  const actions=el('div','postActions'),like=btn(''),heart=el('span','heart'),count=el('span'),comment=btn(''),panel=el('section','comments');panel.hidden=true;let likes=p.likes,liked=p.liked,commentCount=p.comments;
  const updateLike=()=>{heart.textContent=liked?'♥':'♡';count.textContent=String(likes);like.setAttribute('aria-label',(liked?'Unlike':'Like')+' post, '+likes+' likes');like.classList.toggle('liked',liked);like.setAttribute('aria-pressed',String(liked));};like.append(heart,count);updateLike();
  like.onclick=async()=>{if(like.disabled)return;like.disabled=true;try{const r=await api('like',{postId:p.id,active:!liked});liked=p.liked=r.liked;likes=p.likes=r.likes;updateLike();}catch(e){setStatus(e.message);}finally{like.disabled=false;}};
@@ -147,7 +183,7 @@ function renderPost(p){
  form.onsubmit=async e=>{e.preventDefault();if(send.disabled)return;send.disabled=true;try{await api('comment',{postId:p.id,body:input.value});input.value='';commentCount=p.comments=commentCount+1;updateComments();await loadComments();}catch(e){setStatus(e.message);}finally{send.disabled=false;}};
  const save=btn('');const saveIcon=el('i','toolIcon saveIcon');saveIcon.setAttribute('aria-hidden','true');save.append(saveIcon);const updateSave=()=>{save.setAttribute('aria-label',p.saved?'Remove from saved posts':'Save post');save.title=p.saved?'Remove from saved posts':'Save post';save.classList.toggle('saved',!!p.saved);save.setAttribute('aria-pressed',String(!!p.saved));};updateSave();
  save.onclick=async()=>{if(save.disabled)return;save.disabled=true;try{const r=await api('save',{postId:p.id,active:!p.saved});p.saved=r.saved;updateSave();if(mode==='saved'&&!p.saved){posts=posts.filter(x=>x.id!==p.id);article.remove();if(!posts.length)render();}}catch(e){setStatus(e.message);}finally{save.disabled=false;}};
- actions.append(comment,like,save);if(!p.mine)actions.append(privateLink(p.username));article.append(head);if(p.body)article.append(el('p','postText',p.body));if(p.has_photo){
+ actions.append(comment,like,save);if(!p.mine){actions.append(privateLink(p.username));const report=btn('Report','action reportAction');report.onclick=()=>openReport(p.id);actions.append(report);}article.append(head);if(p.body)article.append(el('p','postText',p.body));if(p.has_photo){
  const link=el('a','postMedia');link.href='/post-photo?id='+encodeURIComponent(p.id);link.target='_blank';link.rel='noopener';link.setAttribute('aria-label','Open photo in full size');
  const image=el('img','postImage');image.src=link.href;image.alt=p.photo_alt||'Photo shared by @'+p.username;image.loading='lazy';image.decoding='async';image.onerror=()=>{link.replaceChildren(el('span','photoUnavailable','Photo unavailable'));link.removeAttribute('href');};link.append(image);article.append(link);
  }article.append(actions,panel);return article;
@@ -170,6 +206,7 @@ async function loadProfile(){
 $('cancelEdit').onclick=()=>{resetPicture();$('profileEdit').hidden=true;};
 $('profileEdit').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(button?.disabled||imageBusy)return;if(button)button.disabled=true;$('picture').disabled=$('removePicture').disabled=$('cancelEdit').disabled=true;try{await api('edit_profile',{displayName:$('displayName').value,bio:$('bio').value,...(avatarDraft!==undefined?{avatar:avatarDraft}:{})});$('profileEdit').hidden=true;await loadProfile();resetPicture();await loadMyAvatar();await loadFeed();}catch(e){setStatus(e.message);}finally{if(button)button.disabled=false;$('picture').disabled=$('cancelEdit').disabled=false;$('removePicture').disabled=avatarDraft===null||avatarDraft===undefined&&!profile?.avatar_version;}};
 (async()=>{try{const r=await request('/api/account','me');signedIn(r.user);}catch(e){$('signedOut').hidden=false;$('authStatus').textContent=e.message;}})();
+
 
 
 

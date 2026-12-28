@@ -39,7 +39,7 @@ if(path==='/avatar'||path==='/post-photo'){
   const actor=available?await user(req):null;if(!actor)return json(res,401,{error:'Sign in required'});
   const now=Date.now();if(!takeLimit('avatar:'+actor.id,240,now))return json(res,429,{error:'Too many image requests'});
   const q=new URL(req.url,'http://localhost').searchParams;
-  const bytes=path==='/avatar'?await avatarImage(q.get('u'),q.get('v')):await postPhoto(q.get('id'));
+  const bytes=path==='/avatar'?await avatarImage(q.get('u'),q.get('v')):await postPhoto(q.get('id'),actor);
   if(!bytes)return json(res,404,{error:'Image not found'});
   res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length});return res.end(req.method==='HEAD'?undefined:bytes);
  }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Image unavailable'});}
@@ -56,9 +56,9 @@ if(path==='/api/account'){try{return json(res,200,await account(req,res,b));}cat
 if(!available)return json(res,503,{error:'Account service unavailable'});let caller=null;try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:path==='/api/messages'?'Sign in to view messages':path==='/api/social'?'Sign in to view the feed':'Sign in to make a call'});
 const now=Date.now();prune();
 if(path==='/api/social'){
- const actions=['feed','post','people','delete','like','comments','comment','delete_comment','profile','edit_profile','follow','save','notifications','notification_read'];
+ const actions=['feed','post','people','delete','like','comments','comment','delete_comment','profile','edit_profile','follow','save','notifications','notification_read','report','mod_list','mod_remove','mod_restore','mod_dismiss','mod_suspend','mod_unsuspend'];
  if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
- const max=b.action==='post'?8:b.action==='comment'?15:b.action==='people'?15:b.action==='edit_profile'?8:60;
+ const max=b.action.startsWith('mod_')?20:b.action==='report'?8:b.action==='post'?8:b.action==='comment'?15:b.action==='people'?15:b.action==='edit_profile'?8:60;
  if(!takeLimit('social:'+caller.id+':'+b.action,max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
  try{return json(res,200,await socialAction(caller,b));}catch(e){if(!e.status)console.warn('Social action failed:',e.code||'unknown');return json(res,e.status||503,{error:e.status?e.message:'Social feed temporarily unavailable'});}
 }
@@ -98,6 +98,7 @@ return json(res,400,{error:'Invalid signal'});
 });
 server.requestTimeout=15000;server.headersTimeout=10000;server.listen(Number(process.env.PORT||3000),'0.0.0.0');
 process.on('SIGTERM',()=>server.close(()=>process.exit(0)));
+
 
 
 

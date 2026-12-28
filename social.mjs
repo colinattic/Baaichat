@@ -1,3 +1,4 @@
+import {initializeModeration,moderation} from './moderation.mjs';
 import {randomUUID} from 'node:crypto';
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const validId=id=>typeof id==='string'&&/^[1-9]\d{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n;
@@ -35,14 +36,14 @@ function validatedJpeg(data,cap,limit,square=false){
 }
 export const validatedAvatar=data=>validatedJpeg(data,120000,320,true);
 export const validatedPostPhoto=data=>validatedJpeg(data,350000,1280);
-export async function readPostPhoto(pool,id){
+export async function readPostPhoto(pool,id,actor){
  if(!validId(id))throw fail('Invalid post.',404);
- const result=await pool.query('SELECT photo_jpeg FROM social_posts WHERE id=$1',[id]);
+ const result=await pool.query('SELECT p.photo_jpeg FROM social_posts p JOIN accounts a ON p.author=a.id WHERE p.id=$1 AND ((p.removed_at IS NULL AND a.suspended_at IS NULL) OR $2::boolean)',[id,actor?.is_moderator===true&&actor?.red_verified===true]);
  return result.rows[0]?.photo_jpeg||null;
 }
 export async function readAvatar(pool,name,version){
  if(typeof version!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(version))throw fail('Image not found.',404);
- const result=await pool.query('SELECT p.avatar_jpeg FROM social_profiles p JOIN accounts a ON a.id=p.account_id WHERE a.username=$1 AND p.avatar_version=$2',[username(name),version]);
+ const result=await pool.query('SELECT p.avatar_jpeg FROM social_profiles p JOIN accounts a ON a.id=p.account_id WHERE a.username=$1 AND p.avatar_version=$2 AND a.suspended_at IS NULL',[username(name),version]);
  return result.rows[0]?.avatar_jpeg||null;
 }
 export async function initializeSocial(pool){
@@ -67,11 +68,13 @@ export async function initializeSocial(pool){
  await pool.query('CREATE INDEX IF NOT EXISTS social_notifications_recipient ON social_notifications(recipient,id DESC)');
  await pool.query('CREATE INDEX IF NOT EXISTS social_notifications_unread ON social_notifications(recipient,id DESC) WHERE read_at IS NULL');
  await pool.query("DELETE FROM social_notifications WHERE created_at<now()-interval '30 days'");
+ await initializeModeration(pool);
  setInterval(()=>pool.query("DELETE FROM social_notifications WHERE created_at<now()-interval '30 days'").catch(()=>{}),3600000).unref();
 
 }
 export async function social(pool,caller,b){
  const id=caller.id;
+ if(b.action==='report'||b.action.startsWith('mod_'))return moderation(pool,caller,b);
  if(b.action==='notifications'){
   const counts=await pool.query(`SELECT
    (SELECT count(*)::int FROM social_notifications WHERE recipient=$1 AND read_at IS NULL AND created_at>=now()-interval '30 days') AS unread,
@@ -97,13 +100,13 @@ export async function social(pool,caller,b){
   const before=b.before??null;if(before!==null&&!validId(before))throw fail('Invalid page.');
   const mode=b.mode??'all';if(!['all','following','saved','profile','post'].includes(mode))throw fail('Invalid feed.');
   const name=mode==='profile'?username(b.username):null;const postId=mode==='post'?b.postId:null;if(mode==='post'&&!validId(postId))throw fail('Invalid post.');
-  const result=await pool.query(`SELECT p.id,p.body,p.created_at,p.photo_jpeg IS NOT NULL AS has_photo,p.photo_alt,a.username,a.red_verified,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
+  const result=await pool.query(`SELECT p.id,CASE WHEN p.removed_at IS NULL THEN p.body ELSE '' END AS body,p.created_at,(p.removed_at IS NULL AND p.photo_jpeg IS NOT NULL) AS has_photo,CASE WHEN p.removed_at IS NULL THEN p.photo_alt ELSE '' END AS photo_alt,p.removed_at IS NOT NULL AS removed,a.username,a.red_verified,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
    EXISTS(SELECT 1 FROM social_saved sv WHERE sv.post_id=p.id AND sv.account_id=$1) AS saved,
    (SELECT count(*)::int FROM social_likes l WHERE l.post_id=p.id) AS likes,
    EXISTS(SELECT 1 FROM social_likes l WHERE l.post_id=p.id AND l.account_id=$1) AS liked,
    (SELECT count(*)::int FROM social_comments c WHERE c.post_id=p.id) AS comments
    FROM social_posts p JOIN accounts a ON p.author=a.id LEFT JOIN social_profiles pr ON pr.account_id=a.id
-   WHERE ($2::bigint IS NULL OR p.id<$2)
+   WHERE ($2::bigint IS NULL OR p.id<$2) AND a.suspended_at IS NULL AND (p.removed_at IS NULL OR p.author=$1)
    AND ($3::text='all' OR ($3='following' AND (p.author=$1 OR EXISTS(SELECT 1 FROM social_follows f WHERE f.follower=$1 AND f.followed=p.author)))
     OR ($3='saved' AND EXISTS(SELECT 1 FROM social_saved sv WHERE sv.account_id=$1 AND sv.post_id=p.id))
     OR ($3='profile' AND a.username=$4::text) OR ($3='post' AND p.id=$5::bigint))
@@ -131,11 +134,11 @@ export async function social(pool,caller,b){
  if(b.action==='profile'){
   const name=username(b.username);
   const r=await pool.query(`SELECT a.username,a.red_verified,a.id=$1 AS mine,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name,COALESCE(p.bio,'') AS bio,p.avatar_version,
-    (SELECT count(*)::int FROM social_posts WHERE author=a.id) AS posts,
+    (SELECT count(*)::int FROM social_posts WHERE author=a.id AND (removed_at IS NULL OR author=$1)) AS posts,
     (SELECT count(*)::int FROM social_follows WHERE followed=a.id) AS followers,
     (SELECT count(*)::int FROM social_follows WHERE follower=a.id) AS following,
     EXISTS(SELECT 1 FROM social_follows WHERE follower=$1 AND followed=a.id) AS followed
-    FROM accounts a LEFT JOIN social_profiles p ON a.id=p.account_id WHERE a.username=$2`,[id,name]);
+    FROM accounts a LEFT JOIN social_profiles p ON a.id=p.account_id WHERE a.username=$2 AND a.suspended_at IS NULL`,[id,name]);
   if(!r.rowCount)throw fail('Profile not found.',404);return {profile:r.rows[0]};
  }
  if(b.action==='edit_profile'){
@@ -152,7 +155,7 @@ export async function social(pool,caller,b){
  }
  if(b.action==='follow'){
   const name=username(b.username);if(typeof b.active!=='boolean'||name===caller.username)throw fail('Invalid follow.');
-  const target=await pool.query('SELECT id FROM accounts WHERE username=$1 AND id<>$2',[name,id]);
+  const target=await pool.query('SELECT id FROM accounts WHERE username=$1 AND id<>$2 AND suspended_at IS NULL',[name,id]);
   if(!target.rowCount)throw fail('Profile not found.',404);
   const other=target.rows[0].id;
   if(b.active)await pool.query(`WITH inserted AS (INSERT INTO social_follows(follower,followed) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING follower,followed)
@@ -163,10 +166,14 @@ export async function social(pool,caller,b){
  if(b.action==='people'){
   const name=typeof b.username==='string'?b.username.trim().toLowerCase():'';
   if(!/^[a-z0-9_]{3,32}$/.test(name))throw fail('Enter an exact username.');
-  const r=await pool.query('SELECT a.username,a.red_verified,a.id=$2 AS mine,p.avatar_version FROM accounts a LEFT JOIN social_profiles p ON a.id=p.account_id WHERE a.username=$1',[name,id]);
+  const r=await pool.query('SELECT a.username,a.red_verified,a.id=$2 AS mine,p.avatar_version FROM accounts a LEFT JOIN social_profiles p ON a.id=p.account_id WHERE a.username=$1 AND a.suspended_at IS NULL',[name,id]);
   return {people:r.rows};
  }
  if(!validId(b.postId))throw fail('Invalid post.');
+ if(b.action!=='delete'&&b.action!=='delete_comment'){
+  const visible=await pool.query('SELECT 1 FROM social_posts p JOIN accounts a ON p.author=a.id WHERE p.id=$1 AND p.removed_at IS NULL AND a.suspended_at IS NULL',[b.postId]);
+  if(!visible.rowCount)throw fail('This post is unavailable.',404);
+ }
  if(b.action==='save'){
   if(typeof b.active!=='boolean')throw fail('Invalid saved state.');
   if(b.active){await pool.query('INSERT INTO social_saved(account_id,post_id) SELECT $1,id FROM social_posts WHERE id=$2 ON CONFLICT DO NOTHING',[id,b.postId]);}
@@ -180,18 +187,18 @@ export async function social(pool,caller,b){
  }
  if(b.action==='like'){
   if(typeof b.active!=='boolean')throw fail('Invalid reaction.');
-  if(b.active)await pool.query(`WITH inserted AS (INSERT INTO social_likes(post_id,account_id) SELECT id,$2 FROM social_posts WHERE id=$1 ON CONFLICT DO NOTHING RETURNING post_id,account_id)
+  if(b.active)await pool.query(`WITH inserted AS (INSERT INTO social_likes(post_id,account_id) SELECT p.id,$2 FROM social_posts p JOIN accounts a ON p.author=a.id WHERE p.id=$1 AND p.removed_at IS NULL AND a.suspended_at IS NULL ON CONFLICT DO NOTHING RETURNING post_id,account_id)
   INSERT INTO social_notifications(recipient,actor,kind,event_key,post_id) SELECT p.author,i.account_id,'like','like:'||p.id::text||':'||i.account_id::text,p.id FROM inserted i JOIN social_posts p ON p.id=i.post_id WHERE p.author<>i.account_id ON CONFLICT DO NOTHING`,[b.postId,id]);
   else await pool.query('DELETE FROM social_likes WHERE post_id=$1 AND account_id=$2',[b.postId,id]);
   const r=await pool.query('SELECT count(*)::int AS likes, bool_or(account_id=$2) AS liked FROM social_likes WHERE post_id=$1',[b.postId,id]);
   return {likes:r.rows[0].likes,liked:!!r.rows[0].liked};
  }
  if(b.action==='comments'){
-  const r=await pool.query('SELECT c.id,c.body,c.created_at,a.username,a.red_verified,c.author=$2 AS mine,p.avatar_version FROM social_comments c JOIN accounts a ON a.id=c.author LEFT JOIN social_profiles p ON a.id=p.account_id WHERE c.post_id=$1 ORDER BY c.id DESC LIMIT 50',[b.postId,id]);return {comments:r.rows.reverse()};
+  const r=await pool.query('SELECT c.id,c.body,c.created_at,a.username,a.red_verified,c.author=$2 AS mine,p.avatar_version FROM social_comments c JOIN accounts a ON a.id=c.author LEFT JOIN social_profiles p ON a.id=p.account_id WHERE c.post_id=$1 AND a.suspended_at IS NULL AND EXISTS(SELECT 1 FROM social_posts p JOIN accounts pa ON pa.id=p.author WHERE p.id=c.post_id AND p.removed_at IS NULL AND pa.suspended_at IS NULL) ORDER BY c.id DESC LIMIT 50',[b.postId,id]);return {comments:r.rows.reverse()};
  }
  if(b.action==='comment'){
   const body=clean(b.body,500);
-  const r=await pool.query(`WITH inserted AS (INSERT INTO social_comments(post_id,author,body) SELECT id,$2,$3 FROM social_posts WHERE id=$1 RETURNING id,post_id,author), notice AS (
+  const r=await pool.query(`WITH inserted AS (INSERT INTO social_comments(post_id,author,body) SELECT p.id,$2,$3 FROM social_posts p JOIN accounts a ON p.author=a.id WHERE p.id=$1 AND p.removed_at IS NULL AND a.suspended_at IS NULL RETURNING id,post_id,author), notice AS (
   INSERT INTO social_notifications(recipient,actor,kind,event_key,post_id,comment_id)
   SELECT p.author,i.author,'comment','comment:'||i.id::text,p.id,i.id FROM inserted i JOIN social_posts p ON p.id=i.post_id WHERE p.author<>i.author ON CONFLICT DO NOTHING RETURNING id)
   SELECT id FROM inserted`,[b.postId,id,body]);if(!r.rowCount)throw fail('Post not found.',404);return {ok:true};
@@ -202,6 +209,7 @@ export async function social(pool,caller,b){
  }
  throw fail('Unknown action.');
 }
+
 
 
 
