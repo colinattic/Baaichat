@@ -357,11 +357,11 @@ function renderVerification(r){
  const title=el('div','verificationStateTitle');title.append(redBadge(a.kind,false),el('strong','',badgeInfo[a.kind][0]),el('span','verificationStatePill',a.status==='approved'?'Approved':a.status==='pending'?'Under review':a.status==='declined'?'Declined':'Revoked'));box.append(title);
  if(a.review_reason)box.append(el('p','privacyNote','Review: '+a.review_reason));
  if(r.badge)box.append(el('p','verifyActive','Your '+badgeInfo[r.badge][0]+' badge is active.'));
- else if(a.status==='approved'&&a.kind!=='gray')box.append(el('p','privacyNote','Approval received. Activate a test subscription to display your badge.'));
+ else if(a.status==='approved'&&a.kind!=='gray')box.append(el('p','privacyNote','Complete a monthly test subscription to display your badge. Stripe won’t charge you.'));
  if(a.kind!=='gray'&&a.billing_status)box.append(el('p','privacyNote','Test subscription: '+a.billing_status+(a.paid_until?' · Period ends '+new Date(a.paid_until).toLocaleDateString():'')));
  if(a.kind!=='gray'){
  const isReady=a.kind==='blue'?r.blue_ready:r.gold_ready,controls=el('div','verificationActions');
- if(a.status==='approved'&&!r.badge){const start=btn('Start test subscription');start.disabled=!isReady;start.onclick=()=>verificationBilling('checkout',start);controls.append(start);}
+ if(a.status==='approved'&&!r.badge){const start=btn('Make test payment →','verificationPay');start.disabled=!isReady;start.onclick=()=>verificationBilling('checkout',start);controls.append(start);}
  if(a.has_customer){const manage=btn('Manage subscription','secondary');manage.disabled=!isReady;manage.onclick=()=>verificationBilling('portal',manage);controls.append(manage);}
  if(a.status==='approved'||a.has_customer){const refresh=btn('Refresh billing status','secondary');refresh.disabled=!isReady;refresh.onclick=()=>verificationBilling('refresh',refresh);controls.append(refresh);}
  if(!isReady&&(a.status==='approved'||a.has_customer))box.append(el('p','billingNotice','Stripe test configuration is not connected. No payment will be taken.'));
@@ -369,7 +369,7 @@ function renderVerification(r){
  }
 }
 async function loadVerification(){if(verifyLoading||!me)return;verifyLoading=true;$('refresh').disabled=true;try{const r=await verifyApi('get');renderVerification(r);$('verificationStatus').textContent='';}catch(e){$('verificationStatus').textContent=e.message;}finally{verifyLoading=false;$('refresh').disabled=false;}}
-async function verificationBilling(action,button){button.disabled=true;$('verificationStatus').textContent='Checking Stripe test mode…';try{const r=await verifyApi(action);if(r.url){location.assign(r.url);return;}await loadVerification();void loadMyAvatar();$('verificationStatus').textContent='Billing status updated.';}catch(e){$('verificationStatus').textContent=e.message;}finally{button.disabled=false;}}
+async function verificationBilling(action,button){const original=button.textContent;if(action==='checkout')button.textContent='Opening Stripe…';button.disabled=true;$('verificationStatus').textContent='Checking Stripe test mode…';try{const r=await verifyApi(action);if(r.url){location.assign(r.url);return;}await loadVerification();void loadMyAvatar();$('verificationStatus').textContent='Billing status updated.';}catch(e){$('verificationStatus').textContent=e.message;}finally{button.textContent=original;button.disabled=false;}}
 for(const b of document.querySelectorAll('[data-verify]'))b.onclick=()=>{verifyDraft=b.dataset.verify;$('verificationTitle').textContent='Apply for '+badgeInfo[verifyDraft][0];$('verificationLabel').value='';$('verificationReference').value='';$('verificationReference').required=verifyDraft!=='blue';$('verificationFormStatus').textContent='';$('verificationDialog').showModal();};
 $('cancelVerification').onclick=()=>{if(!verifySubmitting)$('verificationDialog').close();};$('verificationDialog').addEventListener('cancel',e=>{if(verifySubmitting)e.preventDefault();});
 $('verificationForm').onsubmit=async e=>{e.preventDefault();if(!verifyDraft||verifySubmitting)return;verifySubmitting=true;$('submitVerification').disabled=true;try{await verifyApi('apply',{kind:verifyDraft,label:$('verificationLabel').value,reference:$('verificationReference').value});$('verificationDialog').close();await loadVerification();$('verificationStatus').textContent='Application submitted for review.';}catch(e){$('verificationFormStatus').textContent=e.message;}finally{verifySubmitting=false;$('submitVerification').disabled=false;}};
