@@ -57,6 +57,13 @@ export async function initializeSocial(pool){
  await pool.query('ALTER TABLE social_posts DROP CONSTRAINT IF EXISTS social_posts_body_check');
  await pool.query(`CREATE TABLE IF NOT EXISTS social_likes (post_id BIGINT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE, account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, PRIMARY KEY(post_id,account_id))`);
  await pool.query(`CREATE TABLE IF NOT EXISTS social_comments (id BIGSERIAL PRIMARY KEY, post_id BIGINT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE, author UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, body TEXT NOT NULL CHECK(char_length(body) BETWEEN 1 AND 500), created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+ await pool.query(`ALTER TABLE social_comments
+    ADD COLUMN IF NOT EXISTS reply_to BIGINT REFERENCES social_comments(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS creator_liked BOOLEAN NOT NULL DEFAULT false`);
+ await pool.query('CREATE INDEX IF NOT EXISTS social_comments_reply ON social_comments(reply_to) WHERE reply_to IS NOT NULL');
+ await pool.query(`CREATE TABLE IF NOT EXISTS social_comment_pins (
+    post_id BIGINT PRIMARY KEY REFERENCES social_posts(id) ON DELETE CASCADE,
+    comment_id BIGINT UNIQUE NOT NULL REFERENCES social_comments(id) ON DELETE CASCADE)`);
  await pool.query(`CREATE TABLE IF NOT EXISTS social_profiles (account_id UUID PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, display_name TEXT NOT NULL CHECK(char_length(display_name)<=60), bio TEXT NOT NULL CHECK(char_length(bio)<=180))`);
  await pool.query('ALTER TABLE social_profiles ADD COLUMN IF NOT EXISTS avatar_jpeg BYTEA CHECK(octet_length(avatar_jpeg)<=120000)');
  await pool.query('ALTER TABLE social_profiles ADD COLUMN IF NOT EXISTS avatar_version UUID');
@@ -84,7 +91,7 @@ export async function social(pool,caller,b){
    (SELECT count(*)::int FROM private_test_messages WHERE recipient=$1 AND NOT bc_blocked(sender,recipient) AND read_at IS NULL AND created_at>=now()-interval '7 days') AS messages`,[id]);
   let items=[];
   if(b.list===true){
-   const r=await pool.query(`SELECT n.id,n.kind,n.post_id,n.created_at,n.read_at,a.username,a.red_verified,bc_badge(a.id) AS verification,p.avatar_version,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name
+   const r=await pool.query(`SELECT n.id,n.kind,n.event_key LIKE 'reply:%' AS is_reply,n.post_id,n.created_at,n.read_at,a.username,a.red_verified,bc_badge(a.id) AS verification,p.avatar_version,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name
     FROM social_notifications n JOIN accounts a ON a.id=n.actor LEFT JOIN social_profiles p ON p.account_id=n.actor
     WHERE n.recipient=$1 AND a.suspended_at IS NULL AND NOT bc_blocked($1,n.actor) AND (n.post_id IS NULL OR EXISTS(SELECT 1 FROM social_posts sp WHERE sp.id=n.post_id AND bc_can_view($1,sp.author) AND sp.removed_at IS NULL)) AND n.created_at>=now()-interval '30 days' ORDER BY n.id DESC LIMIT 50`,[id]);items=r.rows;
   }
@@ -108,7 +115,7 @@ export async function social(pool,caller,b){
    EXISTS(SELECT 1 FROM social_follows f WHERE f.follower=$1 AND f.followed=p.author) AS followed,
    (SELECT count(*)::int FROM social_likes l WHERE l.post_id=p.id) AS likes,
    EXISTS(SELECT 1 FROM social_likes l WHERE l.post_id=p.id AND l.account_id=$1) AS liked,
-   (SELECT count(*)::int FROM social_comments c WHERE c.post_id=p.id AND NOT bc_blocked($1,c.author)) AS comments
+   (SELECT count(*)::int FROM social_comments c JOIN accounts ca ON ca.id=c.author WHERE c.post_id=p.id AND ca.suspended_at IS NULL AND NOT bc_blocked($1,c.author)) AS comments
    FROM social_posts p JOIN accounts a ON p.author=a.id LEFT JOIN social_profiles pr ON pr.account_id=a.id
    WHERE ($2::bigint IS NULL OR p.id<$2) AND a.suspended_at IS NULL AND bc_can_view($1,p.author) AND (p.removed_at IS NULL OR p.author=$1)
    AND ($3::text='all' OR ($3='clips' AND p.clip_mp4 IS NOT NULL AND p.removed_at IS NULL) OR ($3='following' AND (p.author=$1 OR EXISTS(SELECT 1 FROM social_follows f WHERE f.follower=$1 AND f.followed=p.author)))
@@ -189,14 +196,78 @@ export async function social(pool,caller,b){
   return {likes:r.rows[0].likes,liked:!!r.rows[0].liked};
  }
  if(b.action==='comments'){
-  const r=await pool.query('SELECT c.id,c.body,c.created_at,a.username,a.red_verified,bc_badge(a.id) AS verification,c.author=$2 AS mine,p.avatar_version FROM social_comments c JOIN accounts a ON a.id=c.author LEFT JOIN social_profiles p ON a.id=p.account_id WHERE c.post_id=$1 AND a.suspended_at IS NULL AND NOT bc_blocked($2,c.author) AND EXISTS(SELECT 1 FROM social_posts p JOIN accounts pa ON pa.id=p.author WHERE p.id=c.post_id AND p.removed_at IS NULL AND pa.suspended_at IS NULL AND bc_can_view($2,p.author)) ORDER BY c.id DESC LIMIT 50',[b.postId,id]);return {comments:r.rows.reverse()};
+  const before=b.before??null;
+  if(before!==null&&!validId(before))throw fail('Invalid comment page.');
+  // Resolve reply context only for a visible parent on the same post.
+  const r=await pool.query(`
+    SELECT c.id,c.body,c.created_at,c.creator_liked,a.username,a.red_verified,bc_badge(a.id) AS verification,
+      c.author=$2 AS mine,p.avatar_version,(pin.comment_id IS NOT NULL) AS pinned,
+      CASE WHEN target.id IS NOT NULL THEN parent.id END AS reply_to,
+      target.username AS reply_username,
+      CASE WHEN target.id IS NOT NULL THEN left(parent.body,90) END AS reply_excerpt
+    FROM social_comments c
+    JOIN accounts a ON a.id=c.author
+    JOIN social_posts post ON post.id=c.post_id
+    LEFT JOIN social_profiles p ON a.id=p.account_id
+    LEFT JOIN social_comment_pins pin ON pin.post_id=c.post_id AND pin.comment_id=c.id
+    LEFT JOIN social_comments parent ON parent.id=c.reply_to AND parent.post_id=c.post_id
+    LEFT JOIN accounts target ON target.id=parent.author AND target.suspended_at IS NULL AND NOT bc_blocked($2,target.id)
+    WHERE c.post_id=$1 AND a.suspended_at IS NULL AND NOT bc_blocked($2,c.author)
+      AND post.removed_at IS NULL AND bc_can_view($2,post.author)
+      AND ($3::bigint IS NULL OR (c.id<$3 AND pin.comment_id IS NULL))
+    ORDER BY pinned DESC,c.id DESC LIMIT 51`,[b.postId,id,before]);
+  const rows=r.rows.slice(0,50);
+  return {comments:rows, nextBefore:r.rows.length>50?rows.at(-1).id:null};
  }
  if(b.action==='comment'){
-  const body=clean(b.body,500);
-  const r=await pool.query(`WITH inserted AS (INSERT INTO social_comments(post_id,author,body) SELECT p.id,$2,$3 FROM social_posts p JOIN accounts a ON p.author=a.id WHERE p.id=$1 AND p.removed_at IS NULL AND a.suspended_at IS NULL AND bc_can_view($2,p.author) RETURNING id,post_id,author), notice AS (
-  INSERT INTO social_notifications(recipient,actor,kind,event_key,post_id,comment_id)
-  SELECT p.author,i.author,'comment','comment:'||i.id::text,p.id,i.id FROM inserted i JOIN social_posts p ON p.id=i.post_id WHERE p.author<>i.author ON CONFLICT DO NOTHING RETURNING id)
-  SELECT id FROM inserted`,[b.postId,id,body]);if(!r.rowCount)throw fail('Post not found.',404);return {ok:true};
+  const body=clean(b.body,500),replyTo=b.replyTo??null;
+  if(replyTo!==null&&!validId(replyTo))throw fail('Invalid reply.');
+  const r=await pool.query(`
+    WITH inserted AS (
+      INSERT INTO social_comments(post_id,author,body,reply_to)
+      SELECT p.id,$2,$3,$4 FROM social_posts p
+      WHERE p.id=$1 AND p.removed_at IS NULL AND bc_can_view($2,p.author)
+        AND ($4::bigint IS NULL OR EXISTS(
+          SELECT 1 FROM social_comments parent JOIN accounts a ON a.id=parent.author
+          WHERE parent.id=$4 AND parent.post_id=p.id AND a.suspended_at IS NULL AND NOT bc_blocked($2,a.id)))
+      RETURNING id,post_id,author,reply_to
+    ), notice AS (
+      INSERT INTO social_notifications(recipient,actor,kind,event_key,post_id,comment_id)
+      SELECT DISTINCT recipient,i.author,'comment',
+        (CASE WHEN recipient=parent.author THEN 'reply:' ELSE 'comment:' END)||i.id::text,i.post_id,i.id
+      FROM inserted i JOIN social_posts p ON p.id=i.post_id
+      LEFT JOIN social_comments parent ON parent.id=i.reply_to
+      CROSS JOIN LATERAL (VALUES(p.author),(parent.author)) AS recipients(recipient)
+      WHERE recipient<>i.author AND bc_can_view(recipient,p.author)
+      ON CONFLICT DO NOTHING
+    ) SELECT id FROM inserted`,[b.postId,id,body,replyTo]);
+  if(!r.rowCount)throw fail(replyTo?'That comment is unavailable.':'Post not found.',404);
+  return {ok:true,id:r.rows[0].id};
+ }
+ if(b.action==='like_comment'||b.action==='pin_comment'){
+  if(!validId(b.commentId)||typeof b.active!=='boolean')throw fail('Invalid comment action.');
+  // Never rely on the client-supplied profile, author, badge, or a cached ownership flag.
+  const target=`SELECT c.id,c.post_id FROM social_comments c
+    JOIN social_posts p ON p.id=c.post_id JOIN accounts a ON a.id=c.author
+    WHERE p.id=$1 AND p.author=$2 AND p.removed_at IS NULL AND c.id=$3
+      AND a.suspended_at IS NULL AND NOT bc_blocked($2,a.id)`;
+  const args=[b.postId,id,b.commentId];
+  let result;
+  if(b.action==='like_comment'){
+    result=await pool.query(`WITH target AS (${target})
+      UPDATE social_comments c SET creator_liked=$4 FROM target WHERE c.id=target.id RETURNING c.id`,
+      [...args,b.active]);
+  }else if(b.active){
+    result=await pool.query(`WITH target AS (${target})
+      INSERT INTO social_comment_pins (post_id,comment_id) SELECT post_id,id FROM target
+      ON CONFLICT (post_id) DO UPDATE SET comment_id=excluded.comment_id RETURNING post_id`,args);
+  }else{
+    result=await pool.query(`WITH target AS (${target})
+      DELETE FROM social_comment_pins pin USING target WHERE pin.post_id=target.post_id
+      AND pin.comment_id=target.id RETURNING pin.post_id`,args);
+  }
+  if(!result.rowCount)throw fail('Only the post creator can manage a visible comment on this post.',403);
+  return {ok:true,active:b.active};
  }
  if(b.action==='delete_comment'){
   if(!validId(b.commentId))throw fail('Invalid comment.');

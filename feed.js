@@ -72,7 +72,7 @@ function renderNotifications(r){
  for(const item of r.items){
   const row=el('a','notificationRow'+(item.read_at?'':' isUnread'));row.href=item.kind==='follow'?profileHref(item.username):'/feed?post='+encodeURIComponent(item.post_id);
   const description=el('div','notificationDescription'),name=el('strong','',item.display_name||item.username);
-  const action=item.kind==='like'?' liked your post.':item.kind==='comment'?' commented on your post.':' followed you.';
+  const action=item.is_reply?' replied to your comment.':item.kind==='like'?' liked your post.':item.kind==='comment'?' commented on your post.':' followed you.';
   description.append(name,document.createTextNode(action),el('small','',displayTime(item.created_at)));
   row.append(avatar(item.username,item.avatar_version),description);
   if(!item.read_at){const dot=el('span','notificationDot');dot.setAttribute('aria-label','Unread');row.append(dot);}
@@ -151,7 +151,7 @@ function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden
  $('composerCard').hidden=mode==='saved'||mode==='post'||mode==='moderation'||mode==='clips'||mode==='privacy'||mode==='verification'||mode==='profile'&&profileUser!==me.username;
  const moderator=me.is_moderator===true&&me.red_verified===true;$('adminNav').hidden=$('adminTop').hidden=!moderator;
  if(mode==='moderation'){$('pageTitle').textContent='Moderation';$('pageSubtitle').textContent='Review reports and manage platform safety.';$('modPanel').hidden=false;$('modControls').hidden=!moderator;$('posts').hidden=true;if(moderator)void loadModeration();else $('modStatus').textContent='Moderator access required.';}
- else if(mode==='verification'){$('pageTitle').textContent='Verification';$('pageSubtitle').textContent='Build trust with your community.';$('verificationPanel').hidden=false;$('posts').hidden=true;void loadVerification().then(async()=>{if(params.get('billing')==='returned'&&verifyState?.application){try{await verifyApi('refresh');await loadVerification();void loadMyAvatar();}catch(e){$('verificationStatus').textContent=e.message;}}});}else if(mode==='privacy'){$('pageTitle').textContent='Privacy & safety';$('pageSubtitle').textContent='Manage who can see your content and contact you.';$('privacyPanel').hidden=false;$('posts').hidden=true;void loadPrivacy();}else if(mode==='clips'){document.body.classList.add('clipsMode');$('pageTitle').textContent='B-Clips';$('pageSubtitle').textContent='Short videos. Real moments.';$('clipTools').hidden=false;$('newPost').textContent='Create clip ＋';}else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
+ else if(mode==='verification'){$('pageTitle').textContent='Verification';$('pageSubtitle').textContent='Build trust with your community.';$('verificationPanel').hidden=false;$('posts').hidden=true;void loadVerification().then(async()=>{if(params.get('billing')==='returned'&&verifyState?.application){try{await verifyApi('refresh');await loadVerification();void loadMyAvatar();}catch(e){$('verificationStatus').textContent=e.message;}}});}else if(mode==='privacy'){$('pageTitle').textContent='Privacy & safety';$('pageSubtitle').textContent='Manage who can see your content and contact you.';$('privacyPanel').hidden=false;$('posts').hidden=true;void loadPrivacy();}else if(mode==='clips'){document.body.classList.add('clipsMode');$('pageTitle').textContent='B-Clips';$('pageSubtitle').textContent='Short videos. Real moments.';$('clipTools').hidden=false;$('newPost').textContent='Create clip ＋';}else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){document.body.classList.add('profileMode');$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
  if(mode==='all'||mode==='following'){$('storyShelf').hidden=false;void loadStories();}if(mode!=='moderation'&&mode!=='privacy'&&mode!=='verification')void loadFeed();void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},12000);if(location.hash==='#compose')focusComposer();}
 $('auth').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(!button)return;button.disabled=true;$('authStatus').textContent='';try{const r=await request('/api/account',button.value,{username:$('username').value,password:$('password').value});$('password').value='';signedIn(r.user);}catch(e){$('authStatus').textContent=e.message;}finally{button.disabled=false;}};
 function focusComposer(){if(mode==='clips'){openClipUpload();return;}if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
@@ -190,6 +190,170 @@ $('peopleForm').onsubmit=async e=>{e.preventDefault();const box=$('peopleResult'
 async function loadFeed(append=false){if(busy)return;busy=true;$('refresh').disabled=$('more').disabled=true;setStatus('');try{const r=await api('feed',{mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;}catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
 $('refresh').onclick=()=>{if(mode==='moderation')return loadModeration();if(mode==='privacy')return loadPrivacy();if(mode==='verification')return loadVerification();if(mode==='all'||mode==='following')void loadStories();return loadFeed();};$('more').onclick=()=>loadFeed(true);
 function render(){const box=$('posts');clipObserver?.disconnect();box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='clips'?'No B-Clips yet. Create the first one.':mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
+function attachComments(post,panel,toggle,updateCount){
+ const list=el('div','commentList'),form=el('form','commentForm'),input=el('input');
+ const send=el('button','','Send'),older=btn('Show older comments','quiet olderComments');
+ const notice=el('p','commentNotice'),context=el('div','replyContext'),label=el('span'),cancel=btn('Cancel','quiet');
+ let reply=null,cursor=null,comments=[],pending=false;
+ notice.setAttribute('role','status');
+ input.placeholder='Write a comment…';
+ input.setAttribute('aria-label','Write a comment');
+ input.maxLength=500;input.required=true;
+ send.type='submit';form.append(input,send);
+ context.hidden=older.hidden=true;
+ context.append(label,cancel);
+ panel.append(list,older,notice,context,form);
+
+ function setReply(c){
+   reply=c;
+   context.hidden=!c;
+   label.textContent=c?'Replying to @'+c.username:'';
+   input.placeholder=c?'Write a reply…':'Write a comment…';
+   input.setAttribute('aria-label',c?label.textContent:'Write a comment');
+   send.textContent=c?'Reply':'Send';
+ }
+ cancel.onclick=()=>{setReply(null);input.focus();};
+ input.onkeydown=e=>{if(e.key==='Escape'&&reply)setReply(null);};
+
+ async function task(fn){
+   if(pending)return;
+   pending=true;
+   notice.textContent='';
+   panel.setAttribute('aria-busy','true');
+   older.disabled=send.disabled=cancel.disabled=true;
+   try{await fn();}
+   catch(e){notice.textContent=e.message;}
+   finally{
+     pending=false;
+     older.disabled=send.disabled=cancel.disabled=false;
+     panel.setAttribute('aria-busy','false');
+   }
+ }
+ function renderComment(c){
+   const row=el('div','comment'),main=el('div','commentMain'),nameRow=el('span','nameRow');
+   row.dataset.commentId=c.id;
+   const byline=el('div','commentByline'),tools=el('div','commentTools');
+   nameRow.append(profileLink(c.username));addBadge(nameRow,c.red_verified,c.verification);
+   byline.append(nameRow);
+   if(c.pinned){
+     row.classList.add('isPinned');
+     byline.append(el('span','pinnedLabel','Pinned by creator'));
+   }
+   if(c.creator_liked)byline.append(el('span','creatorLike','♥ Liked by creator'));
+   main.append(byline);
+   if(c.reply_to){
+     row.classList.add('isReply');
+     const quote=el('div','replyQuote');
+     quote.append(el('strong','','↳ @'+c.reply_username+' '),document.createTextNode(c.reply_excerpt));
+     main.append(quote);
+   }
+   main.append(el('p','',c.body));
+   const respond=btn('Reply','quiet respond');
+   respond.onclick=()=>{
+     if(pending)return;
+     setReply(c);
+     input.focus({preventScroll:true});
+     form.scrollIntoView({block:'center'});
+   };
+   tools.append(respond);
+   if(post.mine){
+     const heart=btn(c.creator_liked?'Unlike':'Like','quiet commentHeart');
+     const pin=btn(c.pinned?'Unpin':'Pin','quiet commentPin');
+     heart.setAttribute('aria-pressed',String(c.creator_liked));
+     pin.setAttribute('aria-pressed',String(c.pinned));
+     heart.onclick=()=>task(async()=>{
+       const r=await api('like_comment',{postId:post.id,commentId:c.id,active:!c.creator_liked});
+       c.creator_liked=r.active;
+       const next=renderComment(c);
+       row.replaceWith(next);
+       next.querySelector('.commentHeart').focus({preventScroll:true});
+     });
+     pin.onclick=()=>task(async()=>{
+       const r=await api('pin_comment',{postId:post.id,commentId:c.id,active:!c.pinned});
+       for(const item of comments)item.pinned=r.active&&item.id===c.id;
+       draw();
+       const selected=[...list.children].find(node=>node.dataset.commentId===c.id);
+       selected?.querySelector('.commentPin').focus({preventScroll:true});
+       selected?.scrollIntoView({block:'nearest'});
+     });
+     tools.append(heart,pin);
+   }
+   if(c.mine){
+     const del=btn('Delete','quiet deleteComment');
+     del.onclick=()=>task(async()=>{
+       if(!confirm('Delete your comment?'))return;
+       await api('delete_comment',{postId:post.id,commentId:c.id});
+       if(reply?.id===c.id)setReply(null);
+       updateCount(-1);
+       comments=comments.filter(item=>item.id!==c.id);
+       for(const item of comments)if(item.reply_to===c.id)item.reply_to=null;
+       draw();
+       if(!comments.length&&cursor)await loadPage(true);
+     });
+     tools.append(del);
+   }else tools.append(privateLink(c.username));
+   main.append(tools);
+   row.append(avatar(c.username,c.avatar_version),main);
+   return row;
+ }
+
+ function draw(){
+   // Replies stay in their thread without increasing indentation on a phone.
+   const byId=new Map(comments.map(c=>[c.id,c]));
+   const roots=[],children=new Map();
+   for(const c of comments){
+     if(c.pinned||!byId.has(c.reply_to))roots.push(c);
+     else{
+       if(!children.has(c.reply_to))children.set(c.reply_to,[]);
+       children.get(c.reply_to).push(c);
+     }
+   }
+   const newest=(a,b)=>a.id.length-b.id.length||a.id.localeCompare(b.id);
+   roots.sort((a,b)=>Number(b.pinned)-Number(a.pinned)||newest(b,a));
+   const stack=roots.reverse(),fragment=document.createDocumentFragment();
+   while(stack.length){
+     const c=stack.pop();
+     fragment.append(renderComment(c));
+     const replies=children.get(c.id);
+     if(replies)stack.push(...replies.sort((a,b)=>newest(b,a)));
+   }
+   if(!comments.length)fragment.append(el('p','empty-message','No comments yet.'));
+   list.replaceChildren(fragment);
+   older.hidden=!cursor;
+ }
+ async function loadPage(append=false){
+   const result=await api('comments',{postId:post.id,...(append?{before:cursor}:{})});
+   const byId=new Map((append?comments:[]).map(c=>[c.id,c]));
+   for(const c of result.comments)byId.set(c.id,c);
+   comments=[...byId.values()];
+   cursor=result.nextBefore;
+   draw();
+ }
+ older.onclick=()=>task(()=>loadPage(true));
+ toggle.onclick=()=>{
+   panel.hidden=!panel.hidden;
+   toggle.setAttribute('aria-expanded',String(!panel.hidden));
+   if(!panel.hidden)void task(async()=>{
+     list.textContent='Loading…';older.hidden=true;
+     try{await loadPage();}catch(e){list.replaceChildren();throw e;}
+   });
+ };
+ form.onsubmit=e=>{
+   e.preventDefault();
+   void task(async()=>{
+     if(!input.value.trim()){notice.textContent='Write a message first.';return;}
+     input.readOnly=true;
+     try{
+       const sent=await api('comment',{postId:post.id,body:input.value,...(reply?{replyTo:reply.id}:{})});
+       input.value='';setReply(null);updateCount(1);
+       await loadPage();
+       const added=[...list.children].find(node=>node.dataset.commentId===sent.id);
+       added?.scrollIntoView({block:'nearest'});
+     }finally{input.readOnly=false;}
+   });
+ };
+}
+
 function renderPost(p){
  const article=el('article','card post'+(p.has_clip?' clipPost':'')),head=el('div','postTop'),meta=el('div','meta');
  const nameRow=el('span','nameRow');nameRow.append(profileLink(p.username,p.display_name||p.username));addBadge(nameRow,p.red_verified,p.verification);meta.append(nameRow,el('small','','@'+p.username+' · '+displayTime(p.created_at)));head.append(avatar(p.username,p.avatar_version),meta);
@@ -199,10 +363,10 @@ function renderPost(p){
  const updateLike=()=>{heart.textContent=liked?'♥':'♡';count.textContent=String(likes);like.setAttribute('aria-label',(liked?'Unlike':'Like')+' post, '+likes+' likes');like.classList.toggle('liked',liked);like.setAttribute('aria-pressed',String(liked));};like.append(heart,count);updateLike();
  like.onclick=async()=>{if(like.disabled)return;like.disabled=true;try{const r=await api('like',{postId:p.id,active:!liked});liked=p.liked=r.liked;likes=p.likes=r.likes;updateLike();}catch(e){setStatus(e.message);}finally{like.disabled=false;}};
  const commentIcon=el('i','toolIcon commentIcon');commentIcon.setAttribute('aria-hidden','true');const commentNumber=el('span');comment.append(commentIcon,commentNumber);const updateComments=()=>{commentNumber.textContent=String(commentCount);comment.setAttribute('aria-label','Comments, '+commentCount);};updateComments();comment.setAttribute('aria-expanded','false');
- const list=el('div'),form=el('form','commentForm'),input=el('input');input.placeholder='Write a comment…';input.setAttribute('aria-label','Write a comment');input.maxLength=500;input.required=true;const send=el('button','','Send');send.type='submit';form.append(input,send);panel.append(list,form);
- async function loadComments(){list.textContent='Loading…';try{const r=await api('comments',{postId:p.id});list.replaceChildren();if(!r.comments.length)list.append(el('p','empty-message','No comments yet.'));for(const c of r.comments){const row=el('div','comment'),main=el('div','commentMain');const nameRow=el('span','nameRow');nameRow.append(profileLink(c.username));addBadge(nameRow,c.red_verified,c.verification);main.append(nameRow,el('p','',c.body));row.append(avatar(c.username,c.avatar_version),main);if(c.mine){const del=btn('Delete','quiet');del.onclick=async()=>{if(!confirm('Delete your comment?'))return;del.disabled=true;try{await api('delete_comment',{postId:p.id,commentId:c.id});commentCount=p.comments=Math.max(0,commentCount-1);updateComments();await loadComments();}catch(e){setStatus(e.message);}finally{del.disabled=false;}};row.append(del);}else row.append(privateLink(c.username));list.append(row);}}catch(e){list.textContent=e.message;}}
- comment.onclick=()=>{panel.hidden=!panel.hidden;comment.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)void loadComments();};
- form.onsubmit=async e=>{e.preventDefault();if(send.disabled)return;send.disabled=true;try{await api('comment',{postId:p.id,body:input.value});input.value='';commentCount=p.comments=commentCount+1;updateComments();await loadComments();}catch(e){setStatus(e.message);}finally{send.disabled=false;}};
+ attachComments(p,panel,comment,delta=>{
+   commentCount=p.comments=Math.max(0,commentCount+delta);
+   updateComments();
+ });
  const save=btn('');const saveIcon=el('i','toolIcon saveIcon');saveIcon.setAttribute('aria-hidden','true');save.append(saveIcon);const updateSave=()=>{save.setAttribute('aria-label',p.saved?'Remove from saved posts':'Save post');save.title=p.saved?'Remove from saved posts':'Save post';save.classList.toggle('saved',!!p.saved);save.setAttribute('aria-pressed',String(!!p.saved));};updateSave();
  save.onclick=async()=>{if(save.disabled)return;save.disabled=true;try{const r=await api('save',{postId:p.id,active:!p.saved});p.saved=r.saved;updateSave();if(mode==='saved'&&!p.saved){posts=posts.filter(x=>x.id!==p.id);article.remove();if(!posts.length)render();}}catch(e){setStatus(e.message);}finally{save.disabled=false;}};
  actions.append(comment,like,save);if(!p.mine){actions.append(privateLink(p.username));const report=btn('Report','action reportAction');report.onclick=()=>openReport(p.id);actions.append(report);}article.append(head);if(p.body)article.append(el('p','postText',p.body));if(p.has_photo){
@@ -221,22 +385,66 @@ function renderPost(p){
  }
  article.append(actions,panel);return article;
 }
+// Separate destructive actions from the follow and message controls.
+const profileMore=$('profileMore');
+if(mode==='profile'){
+  const closeOptions=()=>{profileMore.open=false;profileMore.querySelector('summary').focus({preventScroll:true});};
+  document.addEventListener('click',e=>{if(!profileMore.contains(e.target))profileMore.open=false;});
+  document.addEventListener('focusin',e=>{if(!profileMore.contains(e.target))profileMore.open=false;});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&profileMore.open)closeOptions();});
+  $('blockProfile').onclick=async()=>{
+    if(!profile||profile.mine||$('blockProfile').disabled)return;
+    const username=profile.username;
+    closeOptions();
+    if(!confirm('Block @'+username+'? This removes both follow connections.'))return;
+    $('blockProfile').disabled=true;
+    try{await privacyApi('block',{username});location.href='/feed?view=privacy';}
+    catch(e){setStatus(e.message);$('blockProfile').disabled=false;}
+  };
+}
+const compactCount=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
 async function loadProfile(){
  try{
   const result=await api('profile',{username:profileUser});profile=result.profile;
   $('profileCard').hidden=false;renderAvatar($('profileAvatar'),profile.username,profile.avatar_version);
   $('profileName').textContent=profile.display_name;addBadge($('profileName'),profile.red_verified,profile.verification);$('profileHandle').textContent='@'+profile.username;
   $('profileBio').textContent=profile.bio;
-  const stats=$('profileStats');stats.replaceChildren();for(const [count,label] of [[profile.posts,'Posts'],[profile.followers,'Followers'],[profile.following,'Following']]){const n=el('span');n.append(el('strong','',count??'—'),document.createTextNode(label));stats.append(n);}
-  const actions=$('profileActions');actions.replaceChildren();
-  if(profile.mine){const settings=el('a','secondary profilePrivacyLink','Privacy & safety');settings.href='/feed?view=privacy';actions.append(settings);const ver=el('a','secondary profilePrivacyLink','Verification');ver.href='/feed?view=verification';actions.append(ver);const edit=btn('Edit profile','secondary');edit.onclick=()=>{$('profileEdit').hidden=false;$('displayName').value=profile.display_name;$('bio').value=profile.bio;resetPicture();$('displayName').focus();};actions.append(edit);}else{
+  const stats=$('profileStats');
+  stats.replaceChildren();
+  for(const [count,label] of [[profile.posts,'Posts'],[profile.followers,'Followers'],[profile.following,'Following']]){
+    const stat=el('span'),value=count??'—';
+    stat.title=value+' '+label;
+    stat.append(el('strong','',value>=10000?compactCount.format(value):value),document.createTextNode(label));
+    stats.append(stat);
+  }
+  profileMore.hidden=profile.mine;
+  profileMore.open=false;
+  const actions=$('profileActions');
+  actions.replaceChildren();
+  if(profile.mine){
+    const edit=btn('Edit profile','profileEditButton');
+    edit.onclick=()=>{
+      $('profileEdit').hidden=false;
+      $('displayName').value=profile.display_name;
+      $('bio').value=profile.bio;
+      resetPicture();
+      $('displayName').focus({preventScroll:true});
+      $('profileEdit').scrollIntoView({block:'start'});
+    };
+    const ver=el('a','secondary profilePrivacyLink','Verification');
+    ver.href='/feed?view=verification';
+    const settings=el('a','secondary profilePrivacyLink','Privacy & safety');
+    settings.href='/feed?view=privacy';
+    actions.append(edit,ver,settings);
+  }else{
     const follow=btn(profile.followed?'Following':profile.requested?'Requested':profile.private_profile?'Request follow':'Follow',profile.followed||profile.requested?'secondary':'');follow.setAttribute('aria-pressed',String(profile.followed));
     follow.onclick=async()=>{follow.disabled=true;try{await api('follow',{username:profile.username,active:!profile.followed&&!profile.requested});await loadProfile();await loadFeed();}catch(e){setStatus(e.message);}finally{follow.disabled=false;}};
-    const block=btn('Block','secondary');block.onclick=async()=>{if(!confirm('Block @'+profile.username+'? This removes both follow connections.'))return;block.disabled=true;try{await privacyApi('block',{username:profile.username});location.href='/feed?view=privacy';}catch(e){setStatus(e.message);block.disabled=false;}};actions.append(follow,privateLink(profile.username),block);if(profile.private_profile&&!profile.can_view){$('profileBio').textContent='Private account · Request to follow to see posts, clips and stories.';}
+    actions.append(follow,privateLink(profile.username));
+    if(profile.private_profile&&!profile.can_view){$('profileBio').textContent='Private account · Request to follow to see posts, clips and stories.';}
   }
  }catch(e){setStatus(e.message);}
 }
-$('cancelEdit').onclick=()=>{resetPicture();$('profileEdit').hidden=true;};
+$('cancelEdit').onclick=()=>{resetPicture();$('profileEdit').hidden=true;document.querySelector('.profileEditButton')?.focus();};
 $('profileEdit').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(button?.disabled||imageBusy)return;if(button)button.disabled=true;$('picture').disabled=$('removePicture').disabled=$('cancelEdit').disabled=true;try{await api('edit_profile',{displayName:$('displayName').value,bio:$('bio').value,...(avatarDraft!==undefined?{avatar:avatarDraft}:{})});$('profileEdit').hidden=true;await loadProfile();resetPicture();await loadMyAvatar();await loadFeed();}catch(e){setStatus(e.message);}finally{if(button)button.disabled=false;$('picture').disabled=$('cancelEdit').disabled=false;$('removePicture').disabled=avatarDraft===null||avatarDraft===undefined&&!profile?.avatar_version;}};
 // Only the visible clip plays. Native controls allow pause, sound, seeking and fullscreen.
 const clipObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
