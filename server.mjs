@@ -3,7 +3,7 @@ import {MAX_CLIP} from './clips.mjs';
 import http from 'node:http';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook} from './auth.mjs';
+import {account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,commentMedia,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook} from './auth.mjs';
 await initialize();
 const assets = new Map(await Promise.all([['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
@@ -48,13 +48,19 @@ if(path==='/clip-video'||path==='/story-media'){
  res.writeHead(v.partial?206:200,headers);return res.end(req.method==='HEAD'?undefined:v.bytes);
  }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Video unavailable'});}finally{clipReadBusy--;}
 }
-if(path==='/avatar'||path==='/post-photo'){
+if(path==='/avatar'||path==='/post-photo'||path==='/comment-media'){
  if(req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'Cross-origin request denied'});
  res.setHeader('Cross-Origin-Resource-Policy','same-origin');
  try{
   const actor=available?await user(req):null;if(!actor)return json(res,401,{error:'Sign in required'});
   const now=Date.now();if(!takeLimit('avatar:'+actor.id,240,now))return json(res,429,{error:'Too many image requests'});
   const q=new URL(req.url,'http://localhost').searchParams;
+  if(path==='/comment-media'){
+    const media=await commentMedia(q.get('id'),actor);
+    if(!media)return json(res,404,{error:'Image not found'});
+    res.writeHead(200,{'Content-Type':media.type,'Content-Length':media.bytes.length});
+    return res.end(req.method==='HEAD'?undefined:media.bytes);
+  }
   const bytes=path==='/avatar'?await avatarImage(q.get('u'),q.get('v'),actor):await postPhoto(q.get('id'),actor);
   if(!bytes)return json(res,404,{error:'Image not found'});
   res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length});return res.end(req.method==='HEAD'?undefined:bytes);
@@ -83,6 +89,21 @@ if(req.method==='POST'&&['/api/clip-upload','/api/story-upload'].includes(path))
  return json(res,201,await (story?storyUpload(actor,kind,caption,Buffer.concat(chunks)):clipUpload(actor,caption,Buffer.concat(chunks))));
  }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Upload unavailable'});}finally{clipUploadBusy--;}
 }
+if(req.method==='POST'&&path==='/api/comment-upload'){
+ if(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
+ if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
+ if(clipUploadBusy>=2)return json(res,503,{error:'Upload service busy. Try again.'});
+ clipUploadBusy++;
+ try{
+   const actor=available?await user(req):null;
+   if(!actor)return json(res,401,{error:'Sign in required'});
+   if(!takeLimit('comment-upload:'+actor.id,8,Date.now()))return json(res,429,{error:'Try again in a minute.'});
+   let data;
+   try{data=await body(req,1350000);}catch{return json(res,400,{error:'Invalid upload or file too large.'});}
+   if(typeof data?.media!=='string')return json(res,400,{error:'Choose an image.'});
+   return json(res,201,await socialAction(actor,{...data,action:'comment'}));
+ }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Upload unavailable'});}finally{clipUploadBusy--;}
+}
 if(req.method!=='POST'||!['/api/call','/api/account','/api/messages','/api/social','/api/stories','/api/privacy','/api/verification'].includes(path))return json(res,404,{error:'Not found'});
 if(req.headers['sec-fetch-site'] && req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
 if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
@@ -107,6 +128,7 @@ if(path==='/api/stories'){
  try{return json(res,200,await storiesAction(caller,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Stories temporarily unavailable'});}
 }
 if(path==='/api/social'){
+ if(b.media!==undefined)return json(res,400,{error:'Use the comment upload form.'});
  const actions=['feed','post','people','delete','like','comments','comment','edit_comment','delete_comment','like_comment','pin_comment','profile','edit_profile','follow','save','notifications','notification_read','report','mod_list','mod_remove','mod_restore','mod_dismiss','mod_suspend','mod_unsuspend'];
  if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
  const max=b.action.startsWith('mod_')?20:b.action==='report'?8:b.action==='post'?8:['comment','edit_comment'].includes(b.action)?15:b.action==='people'?15:b.action==='edit_profile'?8:60;

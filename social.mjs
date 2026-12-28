@@ -38,6 +38,67 @@ function validatedJpeg(data,cap,limit,square=false){
 }
 export const validatedAvatar=data=>validatedJpeg(data,120000,320,true);
 export const validatedPostPhoto=data=>validatedJpeg(data,350000,1280);
+// Limit both compressed bytes and the animation's decoded workload.
+function commentMediaBytes(data,type){
+ if(type==='image/jpeg')return validatedPostPhoto(data);
+ if(type!=='image/gif'||typeof data!=='string'||data.length>1333336)throw fail('Choose a photo or a GIF up to 1 MB.');
+ const buf=Buffer.from(data,'base64');
+ const invalid=()=>{throw fail('Choose a valid GIF up to 1 MB and 1024 × 1024 pixels.');};
+ if(buf.length<26||buf.length>1000000||buf.toString('base64')!==data||!['GIF87a','GIF89a'].includes(buf.toString('ascii',0,6)))invalid();
+ const w=buf.readUInt16LE(6),h=buf.readUInt16LE(8);
+ if(!w||!h||w>1024||h>1024)invalid();
+ const palette=flags=>(flags&128)?3*(2<<(flags&7)):0;
+ let i=13+palette(buf[10]),frames=0;
+ function blocks(){
+   while(i<buf.length){
+     const n=buf[i++];
+     if(!n)return;
+     i+=n;
+   }
+   invalid();
+ }
+ while(i<buf.length){
+   const code=buf[i++];
+   if(code===0x3b&&i===buf.length&&frames)return buf;
+   if(code===0x21){i++;blocks();continue;}
+   if(code!==0x2c||i+9>buf.length)invalid();
+   const fw=buf.readUInt16LE(i+4),fh=buf.readUInt16LE(i+6);
+   if(!fw||!fh||fw+buf.readUInt16LE(i)>w||fh+buf.readUInt16LE(i+2)>h)invalid();
+   if(++frames>240||w*h*frames>40000000)throw fail('Try a shorter or smaller GIF.');
+   i+=9+palette(buf[i+8]);
+   if(i+1>=buf.length||buf[i]<2||buf[i]>8||!buf[i+1])invalid();
+   i++;blocks();
+ }
+ invalid();
+}
+
+export async function readCommentMedia(pool,id,actor){
+ if(!validId(id))return null;
+ const result=await pool.query(`
+   SELECT c.media AS bytes,c.media_type AS type
+   FROM social_comments c JOIN social_posts p ON p.id=c.post_id JOIN accounts a ON a.id=c.author
+   WHERE c.id=$1 AND c.media IS NOT NULL AND p.removed_at IS NULL AND bc_can_view($2,p.author)
+     AND a.suspended_at IS NULL AND NOT bc_blocked($2,c.author)`,[id,actor.id]);
+ return result.rows[0]||null;
+}
+
+async function insertComment(pool,bytes,author,sql,params){
+ if(!bytes)return pool.query(sql,params);
+ const client=await pool.connect();
+ try{
+   await client.query('BEGIN');
+   await client.query('SELECT pg_advisory_xact_lock(27483608)');
+   const q=await client.query(`SELECT COALESCE(sum(octet_length(media)),0) AS total,
+     COALESCE(sum(octet_length(media)) FILTER(WHERE author=$1),0) AS personal
+     FROM social_comments WHERE media IS NOT NULL`,[author]);
+   if(Number(q.rows[0].personal)+bytes.length>10000000||Number(q.rows[0].total)+bytes.length>100000000)
+     throw fail('Comment media storage is full. You can still send text.',429);
+   const result=await client.query(sql,params);
+   await client.query('COMMIT');
+   return result;
+ }catch(e){try{await client.query('ROLLBACK');}catch{}throw e;}finally{client.release();}
+}
+
 export async function readPostPhoto(pool,id,actor){
  if(!validId(id))throw fail('Invalid post.',404);
  const result=await pool.query('SELECT p.photo_jpeg FROM social_posts p JOIN accounts a ON p.author=a.id WHERE p.id=$1 AND ((p.removed_at IS NULL AND a.suspended_at IS NULL AND bc_can_view($3,p.author)) OR $2::boolean)',[id,actor?.is_moderator===true&&actor?.red_verified===true,actor.id]);
@@ -58,9 +119,18 @@ export async function initializeSocial(pool){
  await pool.query(`CREATE TABLE IF NOT EXISTS social_likes (post_id BIGINT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE, account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, PRIMARY KEY(post_id,account_id))`);
  await pool.query(`CREATE TABLE IF NOT EXISTS social_comments (id BIGSERIAL PRIMARY KEY, post_id BIGINT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE, author UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, body TEXT NOT NULL CHECK(char_length(body) BETWEEN 1 AND 500), created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
  await pool.query(`ALTER TABLE social_comments
+    ADD COLUMN IF NOT EXISTS media BYTEA CHECK(octet_length(media)<=1000000),
+    ADD COLUMN IF NOT EXISTS media_type TEXT CHECK(media_type IN ('image/jpeg','image/gif')),
     ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS reply_to BIGINT REFERENCES social_comments(id) ON DELETE SET NULL,
     ADD COLUMN IF NOT EXISTS creator_liked BOOLEAN NOT NULL DEFAULT false`);
+ await pool.query(`DO $$ BEGIN
+   IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='social_comments'::regclass AND conname='social_comments_content_check') THEN
+     ALTER TABLE social_comments ADD CONSTRAINT social_comments_content_check
+       CHECK (char_length(body)<=500 AND (body<>'' OR media IS NOT NULL) AND (media IS NULL)=(media_type IS NULL));
+     ALTER TABLE social_comments DROP CONSTRAINT IF EXISTS social_comments_body_check;
+   END IF;
+ END $$`);
  await pool.query('CREATE INDEX IF NOT EXISTS social_comments_reply ON social_comments(reply_to) WHERE reply_to IS NOT NULL');
  await pool.query(`CREATE TABLE IF NOT EXISTS social_comment_pins (
     post_id BIGINT PRIMARY KEY REFERENCES social_posts(id) ON DELETE CASCADE,
@@ -106,7 +176,7 @@ export async function social(pool,caller,b){
   let items=[];
   if(b.list===true){
    const r=await pool.query(`SELECT n.id,n.kind,n.event_key LIKE 'reply:%' AS is_reply,
-     split_part(n.event_key,':',1) AS event,n.post_id,n.comment_id,left(c.body,100) AS excerpt,
+     split_part(n.event_key,':',1) AS event,n.post_id,n.comment_id,left(CASE WHEN c.body='' THEN CASE WHEN c.media_type='image/gif' THEN 'GIF' ELSE 'Photo' END ELSE c.body END,100) AS excerpt,
      n.created_at,n.read_at,a.username,a.red_verified,bc_badge(a.id) AS verification,
      pr.avatar_version,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name
      ${visibleNotices} ORDER BY n.id DESC LIMIT 50`,[id]);
@@ -221,11 +291,11 @@ export async function social(pool,caller,b){
   // scanning page after page from the client. Keep it out of later pages.
   // Resolve reply context only for a visible parent on the same post.
   const r=await pool.query(`
-    SELECT c.id,c.body,c.revision,c.created_at,c.creator_liked,a.username,a.red_verified,bc_badge(a.id) AS verification,
+    SELECT c.id,c.body,c.media_type,c.revision,c.created_at,c.creator_liked,a.username,a.red_verified,bc_badge(a.id) AS verification,
       c.author=$2 AS mine,p.avatar_version,(pin.comment_id IS NOT NULL) AS pinned,
       CASE WHEN target.id IS NOT NULL THEN parent.id END AS reply_to,
       target.username AS reply_username,
-      CASE WHEN target.id IS NOT NULL THEN left(parent.body,90) END AS reply_excerpt
+      CASE WHEN target.id IS NOT NULL THEN left(COALESCE(NULLIF(parent.body,''),CASE WHEN parent.media_type='image/gif' THEN 'GIF' ELSE 'Photo' END),90) END AS reply_excerpt
     FROM social_comments c
     JOIN accounts a ON a.id=c.author
     JOIN social_posts post ON post.id=c.post_id
@@ -241,12 +311,13 @@ export async function social(pool,caller,b){
   return {comments:rows, nextBefore:r.rows.length>50?rows.at(-1).id:null};
  }
  if(b.action==='comment'){
-  const body=clean(b.body,500),replyTo=b.replyTo??null;
+  const bytes=b.media===undefined?null:commentMediaBytes(b.media,b.mediaType);
+  const body=bytes?optional(b.body??'',500):clean(b.body,500),replyTo=b.replyTo??null;
   if(replyTo!==null&&!validId(replyTo))throw fail('Invalid reply.');
-  const r=await pool.query(`
+  const r=await insertComment(pool,bytes,id,`
     WITH inserted AS (
-      INSERT INTO social_comments(post_id,author,body,reply_to)
-      SELECT p.id,$2,$3,$4 FROM social_posts p
+      INSERT INTO social_comments(post_id,author,body,reply_to,media,media_type)
+      SELECT p.id,$2,$3,$4,$5,$6 FROM social_posts p
       WHERE p.id=$1 AND p.removed_at IS NULL AND bc_can_view($2,p.author)
         AND ($4::bigint IS NULL OR EXISTS(
           SELECT 1 FROM social_comments parent JOIN accounts a ON a.id=parent.author
@@ -261,7 +332,7 @@ export async function social(pool,caller,b){
       CROSS JOIN LATERAL (VALUES(p.author),(parent.author)) AS recipients(recipient)
       WHERE recipient<>i.author AND bc_can_view(recipient,p.author)
       ON CONFLICT DO NOTHING
-    ) SELECT id FROM inserted`,[b.postId,id,body,replyTo]);
+    ) SELECT id FROM inserted`,[b.postId,id,body,replyTo,bytes,bytes?b.mediaType:null]);
   if(!r.rowCount)throw fail(replyTo?'That comment is unavailable.':'Post not found.',404);
   return {ok:true,id:r.rows[0].id};
  }
@@ -299,7 +370,11 @@ export async function social(pool,caller,b){
  if(b.action==='edit_comment'){
   if(!validId(b.commentId)||!Number.isSafeInteger(b.revision)||b.revision<0||b.revision>2147483646)
     throw fail('Invalid comment or revision.');
-  const body=clean(b.body,500);
+  const body=optional(b.body,500);
+  if(!body){
+    const attachment=await pool.query('SELECT 1 FROM social_comments WHERE id=$1 AND author=$2 AND post_id=$3 AND media IS NOT NULL',[b.commentId,id,b.postId]);
+    if(!attachment.rowCount)throw fail('Write a comment first.');
+  }
   // Match the revision the author opened so an older tab cannot overwrite a newer edit.
   const updated=await pool.query(`
     UPDATE social_comments c SET body=$4,revision=c.revision+1

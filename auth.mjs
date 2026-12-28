@@ -3,7 +3,7 @@ import {initializePrivacy,privacyAction,contactAllowed} from './privacy.mjs';
 import {initializeStories,uploadStory,readStory,storyAction} from './stories.mjs';
 import {uploadClip,readClip} from './clips.mjs';
 import pg from 'pg';
-import {initializeSocial,social,readAvatar,readPostPhoto} from './social.mjs';
+import {initializeSocial,social,readAvatar,readCommentMedia,readPostPhoto} from './social.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual,createPublicKey} from 'node:crypto';
 import {promisify} from 'node:util';
 const derive=promisify(scrypt);
@@ -135,6 +135,7 @@ export const avatarImage=(name,version,actor)=>readAvatar(pool,name,version,acto
 
 
 
+export const commentMedia=(id,actor)=>readCommentMedia(pool,id,actor);
 export const postPhoto=(id,actor)=>readPostPhoto(pool,id,actor);
 
 

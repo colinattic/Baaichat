@@ -215,6 +215,66 @@ function attachComments(post,panel,toggle,updateCount){
  context.hidden=older.hidden=true;
  context.append(label,cancel);
  panel.append(list,older,notice,context,form);
+ const picker=el('input','sr'),attach=btn('','secondary commentAttach');
+ const preview=el('div','commentPreview'),thumb=el('img'),remove=btn('Remove','quiet');
+ const mediaLabel=el('span');
+ let attachment=null;
+ picker.type='file';picker.accept='image/jpeg,image/png,image/webp,image/gif';
+ picker.hidden=true;
+ attach.title='Add a photo or GIF';
+ attach.setAttribute('aria-label',attach.title);
+ attach.append(el('i','photoIcon'),el('span','','GIF'));
+ form.prepend(attach);
+ preview.hidden=true;
+ preview.append(thumb,mediaLabel,remove);
+ panel.insertBefore(picker,form);
+ panel.insertBefore(preview,form);
+ function clearMedia(){
+   attachment=null;
+   input.required=true;
+   preview.hidden=true;
+   thumb.removeAttribute('src');
+   picker.value='';
+ }
+ remove.onclick=()=>{if(!pending){clearMedia();notice.textContent='';attach.focus();}};
+ attach.onclick=()=>{if(!pending)picker.click();};
+ picker.onchange=()=>{
+   const file=picker.files[0];
+   picker.value='';
+   if(!file||pending)return;
+   void task(async()=>{
+     notice.textContent='Preparing image…';
+     const gif=file.type==='image/gif';
+     let blob,encoded;
+     if(gif){
+       if(!file.size||file.size>1000000)throw Error('Choose a GIF up to 1 MB.');
+       const bytes=new Uint8Array(await file.arrayBuffer());
+       const w=bytes[6]+bytes[7]*256,h=bytes[8]+bytes[9]*256;
+       if(!w||!h||w>1024||h>1024)throw Error('GIFs must fit within 1024 × 1024 pixels.');
+       let binary='';
+       for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+       encoded=btoa(binary);
+       blob=file;
+     }else{
+       ({blob,encoded}=await preparePostPhoto(file));
+     }
+     const url=URL.createObjectURL(blob);
+     try{
+       const probe=new Image();probe.src=url;await probe.decode();
+       thumb.src=url;
+       await thumb.decode();
+     }catch{throw Error('Unable to preview this file. Choose another image.');}
+     finally{URL.revokeObjectURL(url);}
+     attachment={media:encoded,mediaType:blob.type};
+     thumb.alt=gif?'GIF preview':'Photo preview';
+     mediaLabel.textContent=gif?'GIF':'Photo';
+     input.required=false;
+     preview.hidden=false;
+     notice.textContent='';
+     preview.scrollIntoView({block:'nearest'});
+   });
+ };
+
 
  function setReply(c){
    reply=c;
@@ -232,12 +292,12 @@ function attachComments(post,panel,toggle,updateCount){
    pending=true;
    notice.textContent='';
    panel.setAttribute('aria-busy','true');
-   older.disabled=send.disabled=cancel.disabled=true;
+   attach.disabled=remove.disabled=older.disabled=send.disabled=cancel.disabled=true;
    try{await fn();}
    catch(e){notice.textContent=e.message;}
    finally{
      pending=false;
-     older.disabled=send.disabled=cancel.disabled=false;
+     attach.disabled=remove.disabled=older.disabled=send.disabled=cancel.disabled=false;
      panel.setAttribute('aria-busy','false');
    }
  }
@@ -250,12 +310,12 @@ function attachComments(post,panel,toggle,updateCount){
    const discard=btn('Cancel','secondary'),save=el('button','','Save');
    dialog.setAttribute('aria-label',title.textContent);
    field.setAttribute('aria-label',title.textContent);
-   field.rows=4;field.maxLength=500;field.required=true;field.value=c.body;
+   field.rows=4;field.maxLength=500;field.required=!c.media_type;field.value=c.body;
    error.setAttribute('role','alert');
    save.type='submit';
    function validate(){
      count.textContent=field.value.length+' / 500';
-     save.disabled=!field.value.trim()||field.value.trim()===c.body||field.value.length>500;
+     save.disabled=(!c.media_type&&!field.value.trim())||field.value.trim()===c.body||field.value.length>500;
    }
    field.oninput=validate;
    validate();
@@ -275,7 +335,7 @@ function attachComments(post,panel,toggle,updateCount){
        const result=await api('edit_comment',{postId:post.id,commentId:c.id,revision:c.revision,body:field.value});
        c.body=result.body;c.revision=result.revision;
        for(const entry of comments){
-         if(entry.reply_to===c.id)entry.reply_excerpt=Array.from(c.body).slice(0,90).join('');
+         if(entry.reply_to===c.id)entry.reply_excerpt=Array.from(c.body).slice(0,90).join('')||(c.media_type==='image/gif'?'GIF':'Photo');
        }
        dialog.close();
        draw();
@@ -318,7 +378,17 @@ function attachComments(post,panel,toggle,updateCount){
      quote.append(el('strong','','↳ @'+c.reply_username+' '),document.createTextNode(c.reply_excerpt));
      main.append(quote);
    }
-   main.append(el('p','',c.body));
+   if(c.body)main.append(el('p','',c.body));
+   if(c.media_type){
+     const link=el('a','commentImage'),photo=el('img');
+     link.href='/comment-media?id='+encodeURIComponent(c.id);
+     link.target='_blank';link.rel='noopener';
+     photo.loading='lazy';photo.decoding='async';
+     photo.alt=(c.media_type==='image/gif'?'GIF':'Photo')+' from @'+c.username;
+     photo.onerror=()=>link.replaceWith(el('small','editedLabel','Image unavailable'));
+     photo.src=link.href;
+     link.append(photo);main.append(link);
+   }
    const respond=btn('Reply','quiet respond');
    respond.onclick=()=>{
      if(pending)return;
@@ -441,10 +511,13 @@ function attachComments(post,panel,toggle,updateCount){
  form.onsubmit=e=>{
    e.preventDefault();
    void task(async()=>{
-     if(!input.value.trim()){notice.textContent='Write a message first.';return;}
+     if(!attachment&&!input.value.trim()){notice.textContent='Write a comment or add a photo or GIF.';return;}
      input.readOnly=true;
      try{
-       const sent=await api('comment',{postId:post.id,body:input.value,...(reply?{replyTo:reply.id}:{})});
+       const data={postId:post.id,body:input.value,...(reply?{replyTo:reply.id}:{})};
+       if(attachment)notice.textContent='Uploading…';
+       const sent=attachment?await request('/api/comment-upload','comment',{...data,...attachment}):await api('comment',data);
+       clearMedia();notice.textContent='';
        input.value='';setReply(null);updateCount(1);
        await loadPage();
        const added=[...list.children].find(node=>node.dataset.commentId===sent.id);
