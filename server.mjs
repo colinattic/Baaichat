@@ -3,7 +3,7 @@ import {MAX_CLIP} from './clips.mjs';
 import http from 'node:http';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,clipUpload,clipRead,storyUpload,storyRead,storiesAction} from './auth.mjs';
+import {account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact} from './auth.mjs';
 await initialize();
 const assets = new Map(await Promise.all([['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
@@ -55,7 +55,7 @@ if(path==='/avatar'||path==='/post-photo'){
   const actor=available?await user(req):null;if(!actor)return json(res,401,{error:'Sign in required'});
   const now=Date.now();if(!takeLimit('avatar:'+actor.id,240,now))return json(res,429,{error:'Too many image requests'});
   const q=new URL(req.url,'http://localhost').searchParams;
-  const bytes=path==='/avatar'?await avatarImage(q.get('u'),q.get('v')):await postPhoto(q.get('id'),actor);
+  const bytes=path==='/avatar'?await avatarImage(q.get('u'),q.get('v'),actor):await postPhoto(q.get('id'),actor);
   if(!bytes)return json(res,404,{error:'Image not found'});
   res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length});return res.end(req.method==='HEAD'?undefined:bytes);
  }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Image unavailable'});}
@@ -77,14 +77,19 @@ if(req.method==='POST'&&['/api/clip-upload','/api/story-upload'].includes(path))
  return json(res,201,await (story?storyUpload(actor,kind,caption,Buffer.concat(chunks)):clipUpload(actor,caption,Buffer.concat(chunks))));
  }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Upload unavailable'});}finally{clipUploadBusy--;}
 }
-if(req.method!=='POST'||!['/api/call','/api/account','/api/messages','/api/social','/api/stories'].includes(path))return json(res,404,{error:'Not found'});
+if(req.method!=='POST'||!['/api/call','/api/account','/api/messages','/api/social','/api/stories','/api/privacy'].includes(path))return json(res,404,{error:'Not found'});
 if(req.headers['sec-fetch-site'] && req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
 if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
 let b;try{b=await body(req,path==='/api/messages'?750000:path==='/api/social'?490000:65536);}catch{return json(res,400,{error:'Invalid request'});}
 if(!b||typeof b!=='object')return json(res,400,{error:'Invalid request'});
 if(path==='/api/account'){try{return json(res,200,await account(req,res,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Account service unavailable'});}}
-if(!available)return json(res,503,{error:'Account service unavailable'});let caller=null;try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:path==='/api/messages'?'Sign in to view messages':path==='/api/social'?'Sign in to view the feed':'Sign in to make a call'});
+if(!available)return json(res,503,{error:'Account service unavailable'});let caller=null;try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:path==='/api/messages'?'Sign in to view messages':path==='/api/social'?'Sign in to view the feed':'Sign in required'});
 const now=Date.now();prune();
+if(path==='/api/privacy'){
+ const actions=['get','save','block','unblock','approve','decline','remove_follower'];if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
+ if(!takeLimit('privacy:'+caller.id+':'+b.action,b.action==='get'?30:15,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
+ try{return json(res,200,await accountPrivacy(caller,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Privacy settings unavailable'});}
+}
 if(path==='/api/stories'){
  const actions=['list','seen','viewers','delete','report','mod_list','mod_remove','mod_restore'];if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
  if(!takeLimit('stories:'+caller.id+':'+b.action,b.action==='report'?8:60,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
@@ -105,25 +110,29 @@ if(path==='/api/messages'){
    if(b.action==='typing'){
      if(typeof b.active!=='boolean')return json(res,400,{error:'Invalid typing status'});
      const contact=await findContact(b.username,caller);
+     if(b.active&&!await canContact(caller.id,contact.id,'dm'))return json(res,403,{error:'This account is not accepting messages.'});
      const key=typingKey(caller.username,contact.username);
      if(!b.active)typing.delete(key);
      else{if(typing.size>=10000&&!typing.has(key))return json(res,429,{error:'Typing service busy'});typing.set(key,Date.now()+6500);}
      return json(res,200,{ok:true});
    }
    const result=await messages(caller,b);
-   if(b.action==='history')result.typing=(typing.get(typingKey(b.username.trim().toLowerCase(),caller.username))||0)>Date.now();
+   if(b.action==='history')result.typing=(typing.get(typingKey(b.username.trim().toLowerCase(),caller.username))||0)>Date.now()&&await canContact(result.contact.id,caller.id,'dm');
    if(b.action==='send')typing.delete(typingKey(caller.username,b.username.trim().toLowerCase()));
    return json(res,200,result);
  }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Messaging unavailable'});}
 }
 if(b.action==='create'||b.action==='join'){
 const ip=req.socket.remoteAddress||'unknown';let l=limits.get(ip);if(!l||l.until<now){l={count:0,until:now+60000};limits.set(ip,l);}if(++l.count>80)return json(res,429,{error:'Try later'});
-if(b.action==='create'){let target=null;if(b.to!==undefined){try{target=await findContact(b.to,caller);}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Unable to find contact'});}}if(rooms.size>=500)return json(res,503,{error:'Call service busy'});const servers=await iceServers(req,res,caller,now);if(!servers)return;if(rooms.size>=500)return json(res,503,{error:'Call service busy'});const room=token(),key=token();rooms.set(room,{keys:[key,null],target:target?.id||null,users:[caller.id,null],queues:[[],[]],last:now,expires:now+3600000,closed:false});if(target){try{await sendPrivate(caller,target,'call',room);}catch{rooms.delete(room);return json(res,503,{error:'Unable to send call invitation'});}}return json(res,201,{room,key,role:0,iceServers:servers});}
+if(b.action==='create'){let target=null;if(b.to!==undefined){try{target=await findContact(b.to,caller);if(!await canContact(caller.id,target.id,'call'))return json(res,403,{error:'This account is not accepting calls.'});}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Unable to find contact'});}}if(rooms.size>=500)return json(res,503,{error:'Call service busy'});const servers=await iceServers(req,res,caller,now);if(!servers)return;if(rooms.size>=500)return json(res,503,{error:'Call service busy'});const room=token(),key=token();rooms.set(room,{keys:[key,null],target:target?.id||null,users:[caller.id,null],queues:[[],[]],last:now,expires:now+3600000,closed:false});if(target){try{await sendPrivate(caller,target,'call',room);}catch{rooms.delete(room);return json(res,503,{error:'Unable to send call invitation'});}}return json(res,201,{room,key,role:0,iceServers:servers});}
 if(!valid(b.room))return json(res,400,{error:'Invalid invite'});
-const r=rooms.get(b.room);if(!r||r.closed||r.target&&r.target!==caller.id)return json(res,404,{error:'Invite expired or unavailable'});if(r.keys[1])return json(res,409,{error:'Call is full'});if(caller&&r.users[0]===caller.id)return json(res,409,{error:'Use a different account to join this call'});const servers=await iceServers(req,res,caller,now);if(!servers)return;if(rooms.get(b.room)!==r||r.closed||r.expires<Date.now())return json(res,404,{error:'Invite expired'});if(r.keys[1])return json(res,409,{error:'Call is full'});r.users[1]=caller.id;const key=token();r.keys[1]=key;r.queues[0].push({kind:'ready'});r.last=now;return json(res,200,{room:b.room,key,role:1,iceServers:servers});}
+const r=rooms.get(b.room);if(!r||r.closed||r.target&&r.target!==caller.id)return json(res,404,{error:'Invite expired or unavailable'});if(r.keys[1])return json(res,409,{error:'Call is full'});if(caller&&r.users[0]===caller.id)return json(res,409,{error:'Use a different account to join this call'});try{if(!await canContact(r.users[0],caller.id,'call')||(!r.target&&!await canContact(caller.id,r.users[0],'call')))return json(res,403,{error:'Call unavailable due to privacy settings.'});}catch{return json(res,503,{error:'Call privacy check unavailable'});}const servers=await iceServers(req,res,caller,now);if(!servers)return;if(rooms.get(b.room)!==r||r.closed||r.expires<Date.now())return json(res,404,{error:'Invite expired'});if(r.keys[1])return json(res,409,{error:'Call is full'});r.users[1]=caller.id;const key=token();r.keys[1]=key;r.queues[0].push({kind:'ready'});r.last=now;return json(res,200,{room:b.room,key,role:1,iceServers:servers});}
 if(!valid(b.room)||!valid(b.key))return json(res,403,{error:'Invalid session'});
 const r=rooms.get(b.room),role=r?.keys.indexOf(b.key)??-1;if(role<0||(caller&&r.users[role]!==caller.id))return json(res,403,{error:'Session expired'});
 r.last=now;
+if(!r.closed&&r.users[1]&&(now-(r.privacyChecked||0)>3000)){
+ try{if(!await canContact(r.users[0],r.users[1],'call')||(!r.target&&!await canContact(r.users[1],r.users[0],'call'))){r.closed=true;r.queues[0]=[{kind:'bye'}];r.queues[1]=[{kind:'bye'}];}r.privacyChecked=now;}catch{return json(res,503,{error:'Call privacy check unavailable'});}
+}
 if(b.action==='poll'){return json(res,200,{events:r.queues[role].splice(0),closed:r.closed});}
 if(b.action==='leave'){r.closed=true;r.queues[1-role].push({kind:'bye'});return json(res,200,{ok:true});}
 if(r.closed)return json(res,410,{error:'Call ended'});

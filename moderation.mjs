@@ -12,7 +12,7 @@ export async function moderation(pool,caller,b){
  if(b.action==='report'){
   if(!validId(b.postId)||!reasons.includes(b.reason))throw fail('Choose a valid report reason.');
   const r=await pool.query(`INSERT INTO social_reports(post_id,reporter,reason) SELECT p.id,$2,$3 FROM social_posts p JOIN accounts a ON p.author=a.id
-   WHERE p.id=$1 AND p.author<>$2 AND p.removed_at IS NULL AND a.suspended_at IS NULL ON CONFLICT(post_id,reporter) DO NOTHING RETURNING id`,[b.postId,id,b.reason]);
+   WHERE p.id=$1 AND p.author<>$2 AND p.removed_at IS NULL AND a.suspended_at IS NULL AND bc_can_view($2,p.author) ON CONFLICT(post_id,reporter) DO NOTHING RETURNING id`,[b.postId,id,b.reason]);
   return {ok:true,submitted:r.rowCount>0};
  }
  // Never trust a client-supplied role or badge; caller was loaded from the authenticated session.

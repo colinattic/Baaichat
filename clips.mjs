@@ -56,8 +56,8 @@ export async function uploadClip(pool,actor,caption,bytes){
 export async function readClip(pool,id,actor,range){
  if(!validId(id))throw fail('Clip not found.',404);
  const moderator=actor.is_moderator===true&&actor.red_verified===true;
- const visible='p.id=$1 AND p.clip_mp4 IS NOT NULL AND ((p.removed_at IS NULL AND a.suspended_at IS NULL) OR $2::boolean)';
- const q=await pool.query('SELECT octet_length(p.clip_mp4) AS length FROM social_posts p JOIN accounts a ON p.author=a.id WHERE '+visible,[id,moderator]);
+ const visible='p.id=$1 AND p.clip_mp4 IS NOT NULL AND ((p.removed_at IS NULL AND a.suspended_at IS NULL AND bc_can_view($5,p.author)) OR $2::boolean)';
+ const q=await pool.query('SELECT octet_length(p.clip_mp4) AS length FROM social_posts p JOIN accounts a ON p.author=a.id WHERE '+visible.replace('$5','$3'),[id,moderator,actor.id]);
  if(!q.rowCount)throw fail('Clip not found.',404);
  const total=q.rows[0].length;let start=0,end=total-1,partial=false;
  if(range!==undefined){
@@ -66,7 +66,7 @@ export async function readClip(pool,id,actor,range){
   else{start=Number(m[1]);if(m[2])end=Math.min(end,Number(m[2]));}
   if(start>=total||start>end)return {total,invalid:true};partial=true;
  }
- const r=await pool.query('SELECT substring(p.clip_mp4 from $3::int for $4::int) AS bytes FROM social_posts p JOIN accounts a ON p.author=a.id WHERE '+visible,[id,moderator,start+1,end-start+1]);
+ const r=await pool.query('SELECT substring(p.clip_mp4 from $3::int for $4::int) AS bytes FROM social_posts p JOIN accounts a ON p.author=a.id WHERE '+visible,[id,moderator,start+1,end-start+1,actor.id]);
  if(!r.rowCount)throw fail('Clip not found.',404);
  return {bytes:r.rows[0].bytes,start,end,total,partial};
 }

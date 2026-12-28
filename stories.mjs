@@ -44,7 +44,7 @@ export async function storyAction(pool,actor,b){
  const r=await pool.query(`SELECT s.id,s.kind,CASE WHEN s.removed_at IS NULL THEN s.caption ELSE '' END AS caption,s.seconds,s.created_at,s.expires_at,s.removed_at IS NOT NULL AS removed,a.username,a.red_verified,pr.avatar_version,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,s.author=$1 AS mine,
  EXISTS(SELECT 1 FROM story_views v WHERE v.story_id=s.id AND v.viewer=$1) AS seen,
  CASE WHEN s.author=$1 THEN (SELECT count(*)::int FROM story_views v WHERE v.story_id=s.id) ELSE NULL END AS views
- FROM stories s JOIN accounts a ON s.author=a.id LEFT JOIN social_profiles pr ON pr.account_id=a.id WHERE (${visible} OR (s.author=$1 AND s.removed_at IS NOT NULL AND s.expires_at>now() AND a.suspended_at IS NULL))
+ FROM stories s JOIN accounts a ON s.author=a.id LEFT JOIN social_profiles pr ON pr.account_id=a.id WHERE ((${visible} AND bc_can_view($1,s.author)) OR (s.author=$1 AND s.removed_at IS NOT NULL AND s.expires_at>now() AND a.suspended_at IS NULL))
  ORDER BY (s.author=$1) DESC,s.id DESC LIMIT 100`,[actor.id]);return {stories:r.rows};
  }
  if(b.action==='mod_list'){
@@ -60,17 +60,17 @@ export async function storyAction(pool,actor,b){
  }
  if(!validId(b.id))throw fail('Invalid story.');
  if(b.action==='seen'){
- await pool.query(`INSERT INTO story_views(story_id,viewer) SELECT s.id,$2 FROM stories s JOIN accounts a ON a.id=s.author WHERE s.id=$1 AND s.author<>$2 AND ${visible} ON CONFLICT DO NOTHING`,[b.id,actor.id]);return {ok:true};
+ await pool.query(`INSERT INTO story_views(story_id,viewer) SELECT s.id,$2 FROM stories s JOIN accounts a ON a.id=s.author WHERE s.id=$1 AND s.author<>$2 AND ${visible} AND bc_can_view($2,s.author) ON CONFLICT DO NOTHING`,[b.id,actor.id]);return {ok:true};
  }
  if(b.action==='viewers'){
- const r=await pool.query(`SELECT a.username,v.viewed_at FROM story_views v JOIN accounts a ON a.id=v.viewer JOIN stories s ON s.id=v.story_id WHERE s.id=$1 AND s.author=$2 AND s.expires_at>now() AND s.removed_at IS NULL AND a.suspended_at IS NULL ORDER BY v.viewed_at DESC LIMIT 100`,[b.id,actor.id]);return {viewers:r.rows};
+ const r=await pool.query(`SELECT a.username,v.viewed_at FROM story_views v JOIN accounts a ON a.id=v.viewer JOIN stories s ON s.id=v.story_id WHERE s.id=$1 AND s.author=$2 AND s.expires_at>now() AND s.removed_at IS NULL AND a.suspended_at IS NULL AND NOT bc_blocked($2,v.viewer) ORDER BY v.viewed_at DESC LIMIT 100`,[b.id,actor.id]);return {viewers:r.rows};
  }
  if(b.action==='delete'){
  const r=await pool.query('DELETE FROM stories WHERE id=$1 AND author=$2 RETURNING id',[b.id,actor.id]);if(!r.rowCount)throw fail('Story unavailable.',404);return {ok:true};
  }
  if(b.action==='report'){
  if(!reasons.includes(b.reason))throw fail('Choose a report reason.');
- const r=await pool.query(`INSERT INTO story_reports(story_id,reporter,reason) SELECT s.id,$2,$3 FROM stories s JOIN accounts a ON a.id=s.author WHERE s.id=$1 AND s.author<>$2 AND ${visible} ON CONFLICT DO NOTHING RETURNING story_id`,[b.id,actor.id,b.reason]);return {submitted:r.rowCount>0};
+ const r=await pool.query(`INSERT INTO story_reports(story_id,reporter,reason) SELECT s.id,$2,$3 FROM stories s JOIN accounts a ON a.id=s.author WHERE s.id=$1 AND s.author<>$2 AND ${visible} AND bc_can_view($2,s.author) ON CONFLICT DO NOTHING RETURNING story_id`,[b.id,actor.id,b.reason]);return {submitted:r.rowCount>0};
  }
  if(['mod_remove','mod_restore'].includes(b.action)){
  if(!moderator(actor))throw fail('Moderator access required.',403);
@@ -84,14 +84,14 @@ export async function storyAction(pool,actor,b){
 }
 export async function readStory(pool,id,actor,range){
  if(!validId(id))throw fail('Story not found.',404);
- const clause='s.id=$1 AND s.expires_at>now() AND ((s.removed_at IS NULL AND a.suspended_at IS NULL) OR $2::boolean)';
- const q=await pool.query('SELECT octet_length(s.media) AS length,s.kind FROM stories s JOIN accounts a ON a.id=s.author WHERE '+clause,[id,moderator(actor)]);if(!q.rowCount)throw fail('Story expired or unavailable.',404);
+ const clause='s.id=$1 AND s.expires_at>now() AND ((s.removed_at IS NULL AND a.suspended_at IS NULL AND bc_can_view($5,s.author)) OR $2::boolean)';
+ const q=await pool.query('SELECT octet_length(s.media) AS length,s.kind FROM stories s JOIN accounts a ON a.id=s.author WHERE '+clause.replace('$5','$3'),[id,moderator(actor),actor.id]);if(!q.rowCount)throw fail('Story expired or unavailable.',404);
  const {length:total,kind}=q.rows[0];let start=0,end=total-1,partial=false;
  if(range!==undefined){
  const m=/^bytes=(\d{0,10})-(\d{0,10})$/.exec(range);if(!m||(!m[1]&&!m[2]))return {total,invalid:true};
  if(!m[1]){const n=Number(m[2]);if(!n)return {total,invalid:true};start=Math.max(0,total-n);}else{start=Number(m[1]);if(m[2])end=Math.min(end,Number(m[2]));}
  if(start>=total||start>end)return {total,invalid:true};partial=true;
  }
- const r=await pool.query('SELECT substring(s.media from $3::int for $4::int) AS bytes FROM stories s JOIN accounts a ON a.id=s.author WHERE '+clause,[id,moderator(actor),start+1,end-start+1]);if(!r.rowCount)throw fail('Story expired or unavailable.',404);
+ const r=await pool.query('SELECT substring(s.media from $3::int for $4::int) AS bytes FROM stories s JOIN accounts a ON a.id=s.author WHERE '+clause,[id,moderator(actor),start+1,end-start+1,actor.id]);if(!r.rowCount)throw fail('Story expired or unavailable.',404);
  return {bytes:r.rows[0].bytes,start,end,total,partial,kind};
 }

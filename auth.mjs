@@ -1,3 +1,4 @@
+import {initializePrivacy,privacyAction,contactAllowed} from './privacy.mjs';
 import {initializeStories,uploadStory,readStory,storyAction} from './stories.mjs';
 import {uploadClip,readClip} from './clips.mjs';
 import pg from 'pg';
@@ -23,6 +24,7 @@ console.info('Reserved red verification account present:',redGrant.rowCount===1)
 
 await initializeSocial(pool);
 await initializeStories(pool);
+await initializePrivacy(pool);
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
 await pool.query('CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (expires_at)');
 await pool.query("CREATE TABLE IF NOT EXISTS private_test_messages (id BIGSERIAL PRIMARY KEY, sender UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, recipient UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('text','call')), body TEXT NOT NULL CHECK (char_length(body) <= 2000), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), CHECK (sender <> recipient))");
@@ -57,15 +59,15 @@ const dmError=(message,status=400)=>Object.assign(Error(message),{status});
 export async function findContact(name,caller){
  const cleaned=typeof name==='string'?name.trim().toLowerCase():'';
  if(!/^[a-z0-9_]{3,32}$/.test(cleaned))throw dmError('Enter an exact username.');
- const r=await pool.query('SELECT id, username, message_key, red_verified FROM accounts WHERE username=$1 AND id<>$2 AND suspended_at IS NULL',[cleaned,caller.id]);
+ const r=await pool.query('SELECT id, username, message_key, red_verified FROM accounts WHERE username=$1 AND id<>$2 AND suspended_at IS NULL AND NOT bc_blocked($2,id)',[cleaned,caller.id]);
  if(!r.rowCount)throw dmError('No matching user.',404);
  return r.rows[0];
 }
 export async function sendPrivate(caller,target,kind,body){
  if(caller.id===target.id||!['text','call'].includes(kind))throw dmError('Invalid message.');
  if(typeof body!=='string'||!body.trim()||body.length>2000)throw dmError('Enter a message of 1–2,000 characters.');
- const r=await pool.query('INSERT INTO private_test_messages(sender,recipient,kind,body) VALUES($1,$2,$3,$4) RETURNING id,kind,body,created_at',[caller.id,target.id,kind,body]);
- return r.rows[0];
+ const r=await pool.query(`INSERT INTO private_test_messages(sender,recipient,kind,body) SELECT $1::uuid,$2::uuid,$3::text,$4::text WHERE bc_can_contact($1,$2,CASE WHEN $3='call' THEN 'call' ELSE 'dm' END) RETURNING id,kind,body,created_at`,[caller.id,target.id,kind,body]);
+ if(!r.rowCount)throw dmError('This account is not accepting contact.',403);return r.rows[0];
 }
 function validMessageKey(key){
  if(typeof key!=='string'||key.length>200||!/^[A-Za-z0-9+/]+={0,2}$/.test(key))return false;
@@ -84,7 +86,7 @@ export async function messages(caller,b){
  }
  if(b.action==='payload'){
   if(typeof b.id!=='string'||!/^([1-9][0-9]{0,18})$/.test(b.id)||BigInt(b.id)>9223372036854775807n)throw dmError('Invalid message.');
-  const r=await pool.query("SELECT encrypted_payload FROM private_test_messages WHERE id=$1 AND (sender=$2 OR recipient=$2) AND created_at>=now()-interval '7 days'",[b.id,caller.id]);
+  const r=await pool.query("SELECT encrypted_payload FROM private_test_messages WHERE id=$1 AND (sender=$2 OR recipient=$2) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days'",[b.id,caller.id]);
   if(!r.rows[0]?.encrypted_payload)throw dmError('Message unavailable.',404);
   return {payload:r.rows[0].encrypted_payload};
  }
@@ -92,19 +94,19 @@ export async function messages(caller,b){
  if(b.action==='list'){
   const r=await pool.query(`SELECT a.username,a.red_verified, max(m.created_at) AS latest, count(*) FILTER (WHERE m.recipient=$1 AND m.read_at IS NULL)::int AS unread FROM private_test_messages m
   JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
-  WHERE (m.sender=$1 OR m.recipient=$1) AND m.created_at>=now()-interval '7 days'
+  WHERE (m.sender=$1 OR m.recipient=$1) AND a.suspended_at IS NULL AND NOT bc_blocked(m.sender,m.recipient) AND m.created_at>=now()-interval '7 days'
   GROUP BY a.username,a.red_verified ORDER BY latest DESC LIMIT 50`,[caller.id]);return {contacts:r.rows};
  }
  if(b.action==='history'){
   const contact=await findContact(b.username,caller);
   const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at, encrypted_payload IS NOT NULL AS encrypted FROM private_test_messages
-  WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND created_at>=now()-interval '7 days' ORDER BY id DESC LIMIT 100`,[caller.id,contact.id]);
+  WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days' ORDER BY id DESC LIMIT 100`,[caller.id,contact.id]);
   return {messages:r.rows.reverse(),contact:{id:contact.id,username:contact.username,key:contact.message_key,red_verified:contact.red_verified}};
  }
  if(b.action==='seen'){
   const contact=await findContact(b.username,caller);
   if(!Array.isArray(b.ids)||b.ids.length<1||b.ids.length>100||b.ids.some(id=>typeof id!=='string'||!/^([1-9][0-9]{0,18})$/.test(id)||BigInt(id)>9223372036854775807n))throw dmError('Invalid receipt IDs.');
-  const r=await pool.query(`UPDATE private_test_messages SET read_at=now() WHERE sender=$1 AND recipient=$2 AND read_at IS NULL AND id=ANY($3::bigint[]) AND created_at>=now()-interval '7 days' RETURNING id`,[contact.id,caller.id,b.ids]);
+  const r=await pool.query(`UPDATE private_test_messages SET read_at=now() WHERE sender=$1 AND recipient=$2 AND read_at IS NULL AND id=ANY($3::bigint[]) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days' RETURNING id`,[contact.id,caller.id,b.ids]);
   return {updated:r.rows.map(x=>x.id)};
  }
  if(b.action==='send'){
@@ -117,8 +119,8 @@ export async function messages(caller,b){
    const quota=await pool.query("SELECT COALESCE(sum(octet_length(encrypted_payload)),0) AS bytes FROM private_test_messages WHERE sender=$1 AND created_at>=now()-interval '7 days'",[caller.id]);
    if(Number(quota.rows[0].bytes)+b.encrypted.length>6000000)throw dmError('Voice storage limit reached. Try again when old messages expire.',429);
   }
-  const r=await pool.query("INSERT INTO private_test_messages(sender,recipient,kind,body,encrypted_payload) VALUES($1,$2,'text','[Encrypted message]',$3) RETURNING id,created_at",[caller.id,contact.id,b.encrypted]);
-  return {message:r.rows[0]};
+  const r=await pool.query("INSERT INTO private_test_messages(sender,recipient,kind,body,encrypted_payload) SELECT $1::uuid,$2::uuid,'text','[Encrypted message]',$3::text WHERE bc_can_contact($1,$2,'dm') RETURNING id,created_at",[caller.id,contact.id,b.encrypted]);
+  if(!r.rowCount)throw dmError('This account is not accepting messages.',403);return {message:r.rows[0]};
  }
  throw dmError('Invalid messaging action.');
 }
@@ -127,7 +129,7 @@ export async function messages(caller,b){
 export const socialAction=(caller,body)=>social(pool,caller,body);
 
 
-export const avatarImage=(name,version)=>readAvatar(pool,name,version);
+export const avatarImage=(name,version,actor)=>readAvatar(pool,name,version,actor);
 
 
 
@@ -140,3 +142,6 @@ export const clipRead=(id,actor,range)=>readClip(pool,id,actor,range);
 export const storiesAction=(actor,b)=>storyAction(pool,actor,b);
 export const storyUpload=(actor,kind,caption,bytes)=>uploadStory(pool,actor,kind,caption,bytes);
 export const storyRead=(id,actor,range)=>readStory(pool,id,actor,range);
+
+export const accountPrivacy=(actor,b)=>privacyAction(pool,actor,b);
+export const canContact=(sender,recipient,channel)=>contactAllowed(pool,sender,recipient,channel);
