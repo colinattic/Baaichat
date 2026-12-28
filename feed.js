@@ -3,9 +3,10 @@ const $=id=>document.getElementById(id);
 let me=null,posts=[],busy=false,more=false;
 const params=new URLSearchParams(location.search);
 const profileUser=params.get('profile');
-const mode=profileUser?'profile':['following','saved'].includes(params.get('view'))?params.get('view'):'all';
+const postId=params.get('post');
+const mode=postId?'post':profileUser?'profile':['following','saved'].includes(params.get('view'))?params.get('view'):'all';
 const profileHref=name=>'/feed?profile='+encodeURIComponent(name);
-let profile=null;
+let profile=null,notificationBusy=false,notificationTimer=null;
 const el=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=value;return n;};
 const btn=(label,cls='action')=>{const b=el('button',cls,label);b.type='button';return b;};
 const initial=name=>name.slice(0,2).toUpperCase();
@@ -52,15 +53,49 @@ const displayTime=t=>new Date(t).toLocaleString(undefined,{month:'short',day:'nu
 const privateLink=(name,label='Message')=>{const a=el('a','action messageLink',label);a.href='/messages?to='+encodeURIComponent(name);return a;};
 async function request(path,action,extra={}){const r=await fetch(path,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});const j=await r.json();if(!r.ok)throw Error(j.error||'Request failed.');return j;}
 const api=(action,extra)=>request('/api/social',action,extra);
+function notificationBadge(total){
+ for(const id of ['bellCount','sideCount']){const n=$(id);n.hidden=total===0;n.textContent=total>99?'99+':String(total);}
+ $('notificationBell').setAttribute('aria-label',total?'Notifications, '+total+' unread':'Notifications');
+ $('sidebarNotifications').setAttribute('aria-label',total?'Notifications, '+total+' unread':'Notifications');
+}
+function renderNotifications(r){
+ $('notificationMessages').hidden=!r.messages;
+ $('unreadMessageText').textContent=r.messages+' unread message'+(r.messages===1?'':'s');
+ $('markNotifications').disabled=!r.unread;
+ const list=$('notificationList');list.replaceChildren();
+ if(!r.items.length){list.append(el('div','notificationEmpty','No social notifications yet.'));return;}
+ for(const item of r.items){
+  const row=el('a','notificationRow'+(item.read_at?'':' isUnread'));row.href=item.kind==='follow'?profileHref(item.username):'/feed?post='+encodeURIComponent(item.post_id);
+  const description=el('div','notificationDescription'),name=el('strong','',item.display_name||item.username);
+  const action=item.kind==='like'?' liked your post.':item.kind==='comment'?' commented on your post.':' followed you.';
+  description.append(name,document.createTextNode(action),el('small','',displayTime(item.created_at)));
+  row.append(avatar(item.username,item.avatar_version),description);
+  if(!item.read_at){const dot=el('span','notificationDot');dot.setAttribute('aria-label','Unread');row.append(dot);}
+  row.onclick=async e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||item.read_at)return;e.preventDefault();try{await api('notification_read',{id:item.id});}catch{}location.href=row.href;};
+  list.append(row);
+ }
+}
+async function refreshNotifications(force=false){
+ if(!me||notificationBusy||document.hidden&&!force)return;
+ notificationBusy=true;const open=$('notificationsDialog').open;
+ try{const r=await api('notifications',{list:open});notificationBadge(Number(r.unread)+Number(r.messages));if(open&&$('notificationsDialog').open)renderNotifications(r);$('notificationStatus').textContent='';}
+ catch(e){if(open)$('notificationStatus').textContent=e.message;}finally{notificationBusy=false;if(!open&&$('notificationsDialog').open)void refreshNotifications(true);}
+}
+function openNotifications(){const dialog=$('notificationsDialog');if(!dialog.open){$('notificationStatus').textContent='Loading…';dialog.showModal();}void refreshNotifications(true);}
+$('notificationBell').onclick=$('sidebarNotifications').onclick=openNotifications;
+$('closeNotifications').onclick=()=>$('notificationsDialog').close();
+$('markNotifications').onclick=async()=>{const button=$('markNotifications');button.disabled=true;try{await api('notification_read',{all:true});void refreshNotifications(true);}catch(e){$('notificationStatus').textContent=e.message;button.disabled=false;}};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshNotifications();});
+
 function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden=!me;$('topUser').hidden=!me;if(!me)return;$('identity').textContent='@'+me.username;$('myName').textContent=me.username;ownBadge(me.red_verified);$('myHandle').textContent='@'+me.username;$('myAvatar').textContent=$('composeAvatar').textContent=initial(me.username);
  $('myProfile').href=$('myProfileButton').href=$('mobileProfile').href=profileHref(me.username);
  for(const link of document.querySelectorAll('[data-nav],[data-mobile]'))if((link.dataset.nav||link.dataset.mobile)===mode)link.setAttribute('aria-current','page');
  if(mode==='profile'&&profileUser===me.username){$('myProfileButton').setAttribute('aria-current','page');$('mobileProfile').setAttribute('aria-current','page');}
- $('feedTabs').hidden=mode==='profile';
+ $('feedTabs').hidden=mode==='profile'||mode==='post';
  for(const link of $('feedTabs').querySelectorAll('a'))if(link.dataset.view===mode)link.setAttribute('aria-current','page');
- $('composerCard').hidden=mode==='saved'||mode==='profile'&&profileUser!==me.username;
- if(mode==='profile'){$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
- void loadFeed();void loadMyAvatar();if(location.hash==='#compose')focusComposer();}
+ $('composerCard').hidden=mode==='saved'||mode==='post'||mode==='profile'&&profileUser!==me.username;
+ if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
+ void loadFeed();void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},12000);if(location.hash==='#compose')focusComposer();}
 $('auth').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(!button)return;button.disabled=true;$('authStatus').textContent='';try{const r=await request('/api/account',button.value,{username:$('username').value,password:$('password').value});$('password').value='';signedIn(r.user);}catch(e){$('authStatus').textContent=e.message;}finally{button.disabled=false;}};
 function focusComposer(){if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
 $('newPost').onclick=$('mobilePost').onclick=focusComposer;
@@ -95,9 +130,9 @@ $('removePostPhoto').onclick=()=>{if(!publishing)clearPostPhoto();};
 $('postBody').oninput=()=>{$('counter').textContent=$('postBody').value.length+'/1000';};
 $('postForm').onsubmit=async e=>{e.preventDefault();if(publishing||postPhotoBusy)return;const body=$('postBody').value.trim();if(!body&&!postPhotoDraft){$('postPhotoStatus').textContent='Write a message or add a photo.';return;}publishing=true;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=true;setStatus('');$('postPhotoStatus').textContent=postPhotoDraft?'Uploading photo…':'';try{await api('post',{body,...(postPhotoDraft?{photo:postPhotoDraft,alt:$('postPhotoAlt').value}:{})});$('postBody').value='';$('counter').textContent='0/1000';clearPostPhoto();await loadFeed();if(mode==='profile')void loadProfile();}catch(e){$('postPhotoStatus').textContent=e.message;}finally{publishing=false;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=false;}};
 $('peopleForm').onsubmit=async e=>{e.preventDefault();const box=$('peopleResult');box.textContent='Searching…';try{const {people}=await api('people',{username:$('findName').value.trim().replace(/^@/,'')});box.replaceChildren();if(!people.length){box.textContent='No matching user.';return;}for(const p of people){const row=el('div','person');row.append(avatar(p.username,p.avatar_version),profileLink(p.username));addBadge(row,p.red_verified);if(!p.mine)row.append(privateLink(p.username));box.append(row);}}catch(e){box.textContent=e.message;}};
-async function loadFeed(append=false){if(busy)return;busy=true;$('refresh').disabled=$('more').disabled=true;setStatus('');try{const r=await api('feed',{mode,...(mode==='profile'?{username:profileUser}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;}catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
+async function loadFeed(append=false){if(busy)return;busy=true;$('refresh').disabled=$('more').disabled=true;setStatus('');try{const r=await api('feed',{mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;}catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
 $('refresh').onclick=()=>loadFeed();$('more').onclick=()=>loadFeed(true);
-function render(){const box=$('posts');box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
+function render(){const box=$('posts');box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
 function renderPost(p){
  const article=el('article','card post'),head=el('div','postTop'),meta=el('div','meta');
  const nameRow=el('span','nameRow');nameRow.append(profileLink(p.username,p.display_name||p.username));addBadge(nameRow,p.red_verified);meta.append(nameRow,el('small','','@'+p.username+' · '+displayTime(p.created_at)));head.append(avatar(p.username,p.avatar_version),meta);
@@ -135,6 +170,7 @@ async function loadProfile(){
 $('cancelEdit').onclick=()=>{resetPicture();$('profileEdit').hidden=true;};
 $('profileEdit').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(button?.disabled||imageBusy)return;if(button)button.disabled=true;$('picture').disabled=$('removePicture').disabled=$('cancelEdit').disabled=true;try{await api('edit_profile',{displayName:$('displayName').value,bio:$('bio').value,...(avatarDraft!==undefined?{avatar:avatarDraft}:{})});$('profileEdit').hidden=true;await loadProfile();resetPicture();await loadMyAvatar();await loadFeed();}catch(e){setStatus(e.message);}finally{if(button)button.disabled=false;$('picture').disabled=$('cancelEdit').disabled=false;$('removePicture').disabled=avatarDraft===null||avatarDraft===undefined&&!profile?.avatar_version;}};
 (async()=>{try{const r=await request('/api/account','me');signedIn(r.user);}catch(e){$('signedOut').hidden=false;$('authStatus').textContent=e.message;}})();
+
 
 
 

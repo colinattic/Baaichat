@@ -56,7 +56,7 @@ if(path==='/api/account'){try{return json(res,200,await account(req,res,b));}cat
 if(!available)return json(res,503,{error:'Account service unavailable'});let caller=null;try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:path==='/api/messages'?'Sign in to view messages':path==='/api/social'?'Sign in to view the feed':'Sign in to make a call'});
 const now=Date.now();prune();
 if(path==='/api/social'){
- const actions=['feed','post','people','delete','like','comments','comment','delete_comment','profile','edit_profile','follow','save'];
+ const actions=['feed','post','people','delete','like','comments','comment','delete_comment','profile','edit_profile','follow','save','notifications','notification_read'];
  if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
  const max=b.action==='post'?8:b.action==='comment'?15:b.action==='people'?15:b.action==='edit_profile'?8:60;
  if(!takeLimit('social:'+caller.id+':'+b.action,max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
@@ -98,6 +98,7 @@ return json(res,400,{error:'Invalid signal'});
 });
 server.requestTimeout=15000;server.headersTimeout=10000;server.listen(Number(process.env.PORT||3000),'0.0.0.0');
 process.on('SIGTERM',()=>server.close(()=>process.exit(0)));
+
 
 
 
