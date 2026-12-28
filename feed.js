@@ -69,14 +69,17 @@ function renderNotifications(r){
  $('unreadMessageText').textContent=r.messages+' unread message'+(r.messages===1?'':'s');
  $('markNotifications').disabled=!r.unread;
  const list=$('notificationList');list.replaceChildren();
- if(!r.items.length){list.append(el('div','notificationEmpty','No social notifications yet.'));return;}
+ if(!r.items.length){list.append(el('div','notificationEmpty','You’re all caught up.'));return;}
  for(const item of r.items){
   const row=el('a','notificationRow'+(item.read_at?'':' isUnread'));
-  row.href=item.kind==='follow'?profileHref(item.username):'/feed?post='+encodeURIComponent(item.post_id);
+  const system=item.kind==='review';
+  row.href=system?'/feed?view=verification':item.kind==='missed'?'/messages?to='+encodeURIComponent(item.username):item.kind==='follow'?profileHref(item.username):'/feed?post='+encodeURIComponent(item.post_id);
   if(item.comment_id)row.href=commentHref(item.post_id,item.comment_id);
   const description=el('div','notificationDescription'),name=el('strong','',item.display_name||item.username);
   let action;
-  if(item.event==='commentlike')action=' liked your comment.';
+  if(system)action=' · Your verification application was '+item.event+'.';
+  else if(item.kind==='missed')action=' · Missed video call';
+  else if(item.event==='commentlike')action=' liked your comment.';
   else if(item.event==='commentpin')action=' pinned your comment.';
   else if(item.is_reply)action=' replied to your comment.';
   else if(item.kind==='like')action=' liked your post.';
@@ -85,7 +88,7 @@ function renderNotifications(r){
   description.append(name,document.createTextNode(action));
   if(item.excerpt)description.append(el('span','notificationExcerpt',item.excerpt));
   description.append(el('small','',displayTime(item.created_at)));
-  row.append(avatar(item.username,item.avatar_version),description);
+  row.append(system?el('span','avatar','B'):avatar(item.username,item.avatar_version),description);
   if(!item.read_at){const dot=el('span','notificationDot');dot.setAttribute('aria-label','Unread');row.append(dot);}
   row.onclick=async e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||item.read_at)return;e.preventDefault();try{await api('notification_read',{id:item.id});}catch{}location.href=row.href;};
   list.append(row);
@@ -163,7 +166,7 @@ function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden
  const moderator=me.is_moderator===true&&me.red_verified===true;$('adminNav').hidden=$('adminTop').hidden=!moderator;
  if(mode==='moderation'){$('pageTitle').textContent='Moderation';$('pageSubtitle').textContent='Review reports and manage platform safety.';$('modPanel').hidden=false;$('modControls').hidden=!moderator;$('posts').hidden=true;if(moderator)void loadModeration();else $('modStatus').textContent='Moderator access required.';}
  else if(mode==='verification'){$('pageTitle').textContent='Verification';$('pageSubtitle').textContent='Build trust with your community.';$('verificationPanel').hidden=false;$('posts').hidden=true;void loadVerification().then(async()=>{if(params.get('billing')==='returned'&&verifyState?.application){try{await verifyApi('refresh');await loadVerification();void loadMyAvatar();}catch(e){$('verificationStatus').textContent=e.message;}}});}else if(mode==='privacy'){$('pageTitle').textContent='Privacy & safety';$('pageSubtitle').textContent='Manage who can see your content and contact you.';$('privacyPanel').hidden=false;$('posts').hidden=true;void loadPrivacy();}else if(mode==='clips'){document.body.classList.add('clipsMode');$('pageTitle').textContent='B-Clips';$('pageSubtitle').textContent='Short videos. Real moments.';$('clipTools').hidden=false;$('newPost').textContent='Create clip ＋';}else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){document.body.classList.add('profileMode');$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
- if(mode==='all'||mode==='following'){$('storyShelf').hidden=false;void loadStories();}if(mode!=='moderation'&&mode!=='privacy'&&mode!=='verification')void loadFeed();void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},12000);if(location.hash==='#compose')focusComposer();}
+ if(mode==='all'||mode==='following'){$('storyShelf').hidden=false;void loadStories();}if(mode!=='moderation'&&mode!=='privacy'&&mode!=='verification')void loadFeed();void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},6000);if(location.hash==='#compose')focusComposer();if(location.hash==='#real-time')openNotifications();}
 $('auth').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(!button)return;button.disabled=true;$('authStatus').textContent='';try{const r=await request('/api/account',button.value,{username:$('username').value,password:$('password').value});$('password').value='';signedIn(r.user);}catch(e){$('authStatus').textContent=e.message;}finally{button.disabled=false;}};
 function focusComposer(){if(mode==='clips'){openClipUpload();return;}if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
 $('newPost').onclick=$('mobilePost').onclick=focusComposer;

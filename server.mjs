@@ -3,9 +3,9 @@ import {MAX_CLIP} from './clips.mjs';
 import http from 'node:http';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,commentMedia,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook} from './auth.mjs';
+import {missedCall,account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,commentMedia,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook} from './auth.mjs';
 await initialize();
-const assets = new Map(await Promise.all([['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
+const assets = new Map(await Promise.all([['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
 const typingKey=(sender,recipient)=>sender+':'+recipient;
 const turnKey=process.env.TURN_KEY_ID?.trim(), turnSecret=process.env.TURN_KEY_API_TOKEN?.trim();
@@ -27,7 +27,12 @@ async function iceServers(req,res,caller,now){
 const token=()=>randomBytes(24).toString('base64url');
 const valid=x=>typeof x==='string' && /^[A-Za-z0-9_-]{32}$/.test(x);
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
-function prune(){const now=Date.now(); for(const [id,r] of rooms)if(r.expires<now||now-r.last>10*60e3)rooms.delete(id);for(const [id,l] of limits)if(l.until<now)limits.delete(id);for(const [id,expires] of typing)if(expires<=now)typing.delete(id);}
+function closeRoom(r){
+ if(r.closed)return;
+ r.closed=true;
+ if(r.target&&!r.keys[1])void missedCall(r.users[0],r.target).catch(()=>console.warn('Missed call alert unavailable'));
+}
+function prune(){const now=Date.now(); for(const [id,r] of rooms)if(r.expires<now||now-r.last>10*60e3){closeRoom(r);rooms.delete(id);}for(const [id,l] of limits)if(l.until<now)limits.delete(id);for(const [id,expires] of typing)if(expires<=now)typing.delete(id);}
 setInterval(prune,60000).unref();
 async function body(req,max=65536){let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>max)throw Error('large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
 let clipUploadBusy=0,clipReadBusy=0;
@@ -167,7 +172,7 @@ if(!r.closed&&r.users[1]&&(now-(r.privacyChecked||0)>3000)){
  try{if(!await canContact(r.users[0],r.users[1],'call')||(!r.target&&!await canContact(r.users[1],r.users[0],'call'))){r.closed=true;r.queues[0]=[{kind:'bye'}];r.queues[1]=[{kind:'bye'}];}r.privacyChecked=now;}catch{return json(res,503,{error:'Call privacy check unavailable'});}
 }
 if(b.action==='poll'){return json(res,200,{events:r.queues[role].splice(0),closed:r.closed});}
-if(b.action==='leave'){r.closed=true;r.queues[1-role].push({kind:'bye'});return json(res,200,{ok:true});}
+if(b.action==='leave'){closeRoom(r);r.queues[1-role].push({kind:'bye'});return json(res,200,{ok:true});}
 if(r.closed)return json(res,410,{error:'Call ended'});
 if(b.action==='signal'&&r.keys[1-role]&&['offer','answer','ice'].includes(b.kind)&&b.payload&&typeof b.payload==='object'){
 const q=r.queues[1-role];if(q.length>=80)return json(res,429,{error:'Signal queue full'});q.push({kind:b.kind,payload:b.payload});return json(res,200,{ok:true});}

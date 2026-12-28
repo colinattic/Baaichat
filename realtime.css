@@ -1,0 +1,35 @@
+body{background:white;color:#202031;font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--purple:#6854df;--line:#e9e9ef;--muted:#777786}
+.layout.rtLayout{grid-template-columns:235px minmax(0,1fr)}
+.rtLayout main{min-width:0;width:100%;margin:0;padding:20px 0}
+.rtLayout .left{overflow-y:auto;min-height:0;scrollbar-width:thin}
+.rtLayout .sectionNav{align-items:stretch}
+.sectionNav span,.mobileNav span{color:inherit;font:inherit}
+.sectionNav .notificationCount{font-size:11px;color:white}
+.brand{letter-spacing:-1.9px;color:#202031}
+.workspace{height:calc(100dvh - 108px);min-height:430px;border-radius:22px;box-shadow:0 6px 26px #20104a08}
+.inbox-heading{display:grid;grid-template-columns:1fr auto;align-items:center}
+.inbox-heading h1,.callTitle h1{font-size:25px;letter-spacing:-1px;margin:0}
+.quickCall{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:#efebff;color:var(--purple)}
+#sidebarStatus{grid-column:1/-1}
+.notice{color:#67657b;font-size:12px}
+.notice summary{font-weight:600;cursor:pointer}
+#history{background:linear-gradient(#fbfaff,white)}
+.threadHeader{background:white}
+#composer{padding-block:12px}
+#contacts{min-height:0;overflow:auto}
+.message-row.mine .bubble{background:linear-gradient(125deg,#724ee2,#5b4cd7);color:white}
+.conversation #empty{padding:24px}
+@media(max-width:1100px){.layout.rtLayout{grid-template-columns:180px minmax(0,1fr)}}
+@media(max-width:900px){.layout.rtLayout{grid-template-columns:72px minmax(0,1fr)}.workspace{grid-template-columns:240px minmax(0,1fr)}}
+@media(max-width:680px){
+ .rtLayout main{padding:0}
+ .layout.rtLayout{margin-bottom:0}
+ .workspace{height:calc(100dvh - 115px - max(9px,env(safe-area-inset-bottom)));min-height:0;grid-template-columns:minmax(0,1fr);border-radius:0}
+ .callPage main{padding:0 12px 85px}
+ .mobileNav a{gap:4px}
+ .mobileNav span{font-size:10px}
+ .messagesPage .top .brand{font-size:24px}
+ #composer{padding-block:8px}
+}
+.top .brand span{background:none;color:var(--purple)}
+.stage #status{color:white;padding:0;min-width:0}

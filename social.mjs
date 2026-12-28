@@ -148,6 +148,13 @@ export async function initializeSocial(pool){
  await pool.query('CREATE INDEX IF NOT EXISTS social_notifications_recipient ON social_notifications(recipient,id DESC)');
  await pool.query('CREATE INDEX IF NOT EXISTS social_notifications_unread ON social_notifications(recipient,id DESC) WHERE read_at IS NULL');
  await pool.query("DELETE FROM social_notifications WHERE created_at<now()-interval '30 days'");
+ await pool.query(`CREATE TABLE IF NOT EXISTS realtime_alerts (
+   id BIGSERIAL PRIMARY KEY,recipient UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+   caller UUID REFERENCES accounts(id) ON DELETE CASCADE,event TEXT NOT NULL CHECK(event IN ('approved','declined','revoked','missed')),
+   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),read_at TIMESTAMPTZ)`);
+ await pool.query('CREATE INDEX IF NOT EXISTS realtime_inbox ON realtime_alerts(recipient,id DESC)');
+ const expireAlerts=()=>pool.query("DELETE FROM realtime_alerts WHERE created_at<now()-interval '30 days'");
+ await expireAlerts();setInterval(()=>expireAlerts().catch(()=>{}),3600000).unref();
  await initializeModeration(pool);
  await initializeClips(pool);
  setInterval(()=>pool.query("DELETE FROM social_notifications WHERE created_at<now()-interval '30 days'").catch(()=>{}),3600000).unref();
@@ -170,8 +177,11 @@ export async function social(pool,caller,b){
       AND (n.event_key NOT LIKE 'commentlike:%' OR c.creator_liked)
       AND (n.event_key NOT LIKE 'commentpin:%' OR EXISTS(
         SELECT 1 FROM social_comment_pins pin WHERE pin.post_id=n.post_id AND pin.comment_id=n.comment_id))`;
+  const accountAlerts=`FROM realtime_alerts t LEFT JOIN accounts u ON u.id=t.caller
+    WHERE t.recipient=$1 AND t.created_at>=now()-interval '30 days'
+    AND (t.caller IS NULL OR (u.suspended_at IS NULL AND NOT bc_blocked($1,t.caller)))`;
   const counts=await pool.query(`SELECT
-   (SELECT count(*)::int ${visibleNotices} AND n.read_at IS NULL) AS unread,
+   (SELECT count(*)::int ${visibleNotices} AND n.read_at IS NULL)+(SELECT count(*)::int ${accountAlerts} AND t.read_at IS NULL) AS unread,
    (SELECT count(*)::int FROM private_test_messages WHERE recipient=$1 AND NOT bc_blocked(sender,recipient) AND read_at IS NULL AND created_at>=now()-interval '7 days') AS messages`,[id]);
   let items=[];
   if(b.list===true){
@@ -180,14 +190,21 @@ export async function social(pool,caller,b){
      n.created_at,n.read_at,a.username,a.red_verified,bc_badge(a.id) AS verification,
      pr.avatar_version,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name
      ${visibleNotices} ORDER BY n.id DESC LIMIT 50`,[id]);
-   items=r.rows;
+   const extra=await pool.query(`SELECT 'rt-'||t.id AS id,t.event,t.created_at,t.read_at,
+    CASE WHEN t.caller IS NULL THEN 'review' ELSE 'missed' END AS kind,
+    COALESCE(u.username,'BaaiChat') AS username ${accountAlerts} ORDER BY t.id DESC LIMIT 50`,[id]);
+   items=[...extra.rows,...r.rows].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)).slice(0,50);
   }
   return {...counts.rows[0],items};
  }
  if(b.action==='notification_read'){
   if(b.all===true){
+   await pool.query("UPDATE realtime_alerts SET read_at=now() WHERE recipient=$1 AND read_at IS NULL",[id]);
    await pool.query("UPDATE social_notifications SET read_at=now() WHERE recipient=$1 AND read_at IS NULL AND created_at>=now()-interval '30 days'",[id]);
   }else{
+   if(typeof b.id==='string'&&b.id.startsWith('rt-')&&validId(b.id.slice(3))){
+    await pool.query('UPDATE realtime_alerts SET read_at=now() WHERE id=$1 AND recipient=$2 AND read_at IS NULL',[b.id.slice(3),id]);return {ok:true};
+   }
    if(!validId(b.id))throw fail('Invalid notification.');
    await pool.query('UPDATE social_notifications SET read_at=now() WHERE id=$1 AND recipient=$2 AND read_at IS NULL',[b.id,id]);
   }

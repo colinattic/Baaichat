@@ -162,3 +162,8 @@ export const canContact=(sender,recipient,channel)=>contactAllowed(pool,sender,r
 
 export const accountVerification=(actor,b)=>verificationAction(pool,actor,b);
 export const stripeWebhook=(raw,signature)=>handleStripeWebhook(pool,raw,signature);
+
+export async function missedCall(caller,recipient){
+ await pool.query(`INSERT INTO realtime_alerts(caller,recipient,event)
+ SELECT $1::uuid,$2::uuid,'missed' WHERE bc_can_contact($1,$2,'call')`,[caller,recipient]);
+}

@@ -1,5 +1,52 @@
-*{box-sizing:border-box}body{margin:0;background:#f4f7fc;color:#12243a;font:16px system-ui,sans-serif}header,footer{max-width:1120px;margin:auto;padding:22px 4%;display:flex;align-items:center;justify-content:space-between}.brand{font-size:30px;font-weight:850;letter-spacing:-1.6px}.brand span{color:#177ce1}.version,footer{color:#64748b;font-size:13px}main{max-width:980px;margin:20px auto;padding:0 24px}.intro h1{font-size:clamp(34px,6vw,58px);letter-spacing:-.05em;margin:0}.intro p{color:#53647a;margin:8px 0 25px}.stage{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:12px}.video{aspect-ratio:4/3;background:#15243a;border-radius:20px;position:relative;overflow:hidden}.video video{width:100%;height:100%;object-fit:cover}.video span{position:absolute;bottom:12px;left:12px;background:#0b1528cc;color:white;padding:6px 12px;border-radius:10px;font-size:13px}.local video{transform:scaleX(-1)}#status{font-weight:600;min-height:24px}.controls,.share{display:flex;gap:10px;flex-wrap:wrap}button{border:none;border-radius:12px;background:#1468d2;color:white;padding:13px 19px;font-weight:700;cursor:pointer}button:disabled{opacity:.42;cursor:not-allowed}button.end{background:#bd343f}#invite{margin-top:24px}label{display:block;font-weight:700;margin-bottom:8px}input{flex:1;min-width:0;background:#fff;border:1px solid #aebcd0;border-radius:10px;padding:12px;font:inherit}.note{font-size:13px;color:#65758a;line-height:1.55}.controls button:focus-visible,input:focus-visible{outline:3px solid #70b6fc;outline-offset:3px}@media(max-width:600px){main{padding:0 16px}.stage{grid-template-columns:1fr}.local{position:absolute;right:10px;bottom:10px;width:32%;border:2px solid #d6e5f7;border-radius:12px}.video span{font-size:11px}.controls button{flex:1 1 43%}}
-
-#accountPanel{padding:20px;margin-bottom:24px;border:1px solid #d5deeb;border-radius:16px;background:white}#accountPanel h2{margin:0 0 16px;font-size:20px}#accountForm{display:grid;gap:8px;max-width:440px}#accountForm label{margin:0}#signedIn{margin-bottom:20px}#signedIn button{margin-left:10px}#accountStatus{font-size:14px;color:#42526a}
-
-.stage{display:block;background:#15243a;border-radius:20px;overflow:hidden}.remote{aspect-ratio:16/9;min-height:320px}.local{position:absolute;right:16px;bottom:16px;width:24%;max-width:220px;border:2px solid #d6e5f7;border-radius:14px;box-shadow:0 4px 20px #0006}.stage .video video{display:block}@media(max-width:600px){.remote{aspect-ratio:3/4;min-height:0}.local{width:30%;right:10px;bottom:10px}}
+.callTitle,.share,.controls,.dock,.callPill{display:flex;align-items:center;gap:12px}
+.callTitle{justify-content:space-between;margin:10px 0 20px}
+.callTitle a{color:var(--purple);font-size:14px;font-weight:650}
+#accountPanel{max-width:430px;padding:26px;margin:7vh auto;border-radius:24px;border:1px solid var(--line);box-shadow:0 18px 60px #3724630b}
+#accountPanel h2{margin-top:0;letter-spacing:-.7px}
+.callPage main label{display:block;font-size:14px;font-weight:650;margin:16px 0 7px}
+.callPage main input:not([type=checkbox]){min-width:0;width:100%;border-radius:12px;padding:13px;border:1px solid #dedde9;font-size:16px;background:#fafaff}
+.controls{margin-top:20px;flex-wrap:wrap}
+#register{background:#eeeaff;color:var(--purpleDark)}
+.stage{isolation:isolate;position:relative;background:radial-gradient(ellipse at 75% 15%,#4a4179,transparent 58%),radial-gradient(ellipse at 13% 85%,#322653,transparent 60%),#131126;color:white;height:clamp(400px,66dvh,780px);border-radius:26px;overflow:hidden}
+.stage video{width:100%;height:100%;display:block}
+#remote{position:absolute;inset:0;object-fit:contain;background:#100e18}
+.stage:not(.connected) #remote,.connected #waiting{display:none}
+.selfView{position:absolute;top:18px;right:18px;width:clamp(90px,21%,184px);height:30%;border-radius:18px;background:#282638;overflow:hidden;box-shadow:0 6px 20px #0004;border:1px solid #ffffff47}
+#local{transform:scaleX(-1);object-fit:cover}
+.selfView span{position:absolute;bottom:7px;left:8px;background:#17152c99;border-radius:12px;padding:3px 8px;font-size:11px}
+#waiting{position:absolute;inset:12% 6% 20%;display:grid;place-content:center;text-align:center;pointer-events:none}
+#monogram{background:linear-gradient(140deg,#b399ff,#6448e3);box-shadow:0 0 0 12px #c4b8ff0d,0 0 0 26px #c4b8ff08;display:grid;place-items:center;font-size:42px;width:96px;height:96px;border-radius:50%;margin:0 auto 15px;font-weight:700}
+#monogram i{transform:scale(1.8)}
+#guestName{margin:18px 0 0;font-size:clamp(22px,3vw,32px);letter-spacing:-.8px;overflow-wrap:anywhere}
+#callHint{color:#d4cee9;margin:8px auto;font-size:14px}
+.callPill,.dock{position:absolute;border-radius:30px;background:#151326b8;backdrop-filter:blur(16px);border:1px solid #ffffff24}
+.callPill{padding:9px 14px;left:18px;top:18px;font-size:13px;max-width:60%;overflow-wrap:anywhere}
+.connected .callPill:before{content:'';background:#5eefb3;width:8px;height:8px;border-radius:100%}
+#elapsed{font-variant-numeric:tabular-nums}
+.dock{bottom:22px;left:50%;transform:translateX(-50%);padding:8px;gap:10px;justify-content:center;border-radius:42px}
+.dock button{border-radius:38px;display:flex;gap:10px;align-items:center;justify-content:center;background:#ffffff28;white-space:nowrap;height:54px;width:54px;padding:0;font-size:0}
+.dock button:before{content:'';width:24px;height:24px;background:currentColor;mask:var(--glyph) center/contain no-repeat}
+.dock #start{font-size:16px;width:auto;padding:0 24px;background:#7853ee}
+.dock #end{background:#ed3954;--glyph:url("/hangup.svg")}
+.dock #cam,.dock #start{--glyph:url("/camera.svg")}
+.dock #mic{--glyph:url("/mic.svg")}
+.dock button[aria-pressed=true]{background:white;color:#39334b;position:relative}
+.dock button[aria-pressed=true]:after{content:'';width:30px;height:3px;background:#cf1640;transform:rotate(45deg);position:absolute}
+.dock button:hover{filter:brightness(1.2)}
+.inCall .dock #start,.stage:not(.inCall) .dock button:not(#start){display:none}
+.share button{white-space:nowrap}
+.note,#callSecurity{font-size:13px;color:#676378;line-height:1.55;margin-top:14px}
+#callSecurity summary{cursor:pointer;color:var(--purpleDark);font-weight:650}
+#callSecurity p{overflow-wrap:anywhere}
+@media(max-width:680px){
+ .callTitle{margin:14px 4px}
+ .stage{height:clamp(375px,calc(100dvh - 330px),680px);border-radius:20px}
+ .callPill{top:12px;left:12px;max-width:58%;font-size:12px}
+ .selfView{right:12px;top:12px;height:25%}
+ .inCall #monogram{width:62px;height:62px;font-size:26px;margin-bottom:4px}
+ .inCall #waiting{inset:26% 5% 23%}
+ .dock{bottom:14px}
+ .share{gap:6px}
+ .share button{padding:12px;font-size:14px}
+ #accountPanel{margin:16px auto;padding:18px}
+}

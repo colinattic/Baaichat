@@ -97,7 +97,8 @@ export async function verificationAction(pool,actor,b){
  if(b.action==='admin_review'){
   if(!isAdmin(actor))throw fail('Moderator access required.',403);
   const reason=textField(b.reason,200);if(!uuid(b.id)||!['approved','declined','revoked'].includes(b.decision)||!reason||reason.length<3)throw fail('Choose a decision and reason (3–200 characters).');
-  const r=await pool.query(`WITH changed AS (UPDATE verification_applications v SET status=$2,review_reason=$3,reviewed_by=$4,reviewed_at=now() FROM accounts a WHERE v.id=$1 AND v.stripe_attempt::text=$5 AND a.id=v.account_id AND NOT a.red_verified AND NOT a.is_moderator AND ((v.status='pending' AND $2 IN ('approved','declined')) OR (v.status='approved' AND $2='revoked')) RETURNING v.id)
+  const r=await pool.query(`WITH changed AS (UPDATE verification_applications v SET status=$2,review_reason=$3,reviewed_by=$4,reviewed_at=now() FROM accounts a WHERE v.id=$1 AND v.stripe_attempt::text=$5 AND a.id=v.account_id AND NOT a.red_verified AND NOT a.is_moderator AND ((v.status='pending' AND $2 IN ('approved','declined')) OR (v.status='approved' AND $2='revoked')) RETURNING v.id,v.account_id),
+  notified AS (INSERT INTO realtime_alerts(recipient,event) SELECT account_id,$2 FROM changed)
   INSERT INTO verification_audit(application_id,moderator,action,reason) SELECT id,$4,$2,$3 FROM changed RETURNING id`,[b.id,b.decision,reason,actor.id,b.revision||'']);
   if(!r.rowCount)throw fail('Application changed. Refresh the review list and check the latest details.',409);return {ok:true};
  }
