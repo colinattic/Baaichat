@@ -578,7 +578,7 @@ if(mode==='profile'){
 const compactCount=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
 async function loadProfile(){
  try{
-  const result=await api('profile',{username:profileUser});profile=result.profile;
+  const result=await api('profile',{username:profileUser});profile=result.profile;void loadHighlights();
   $('profileCard').hidden=false;renderAvatar($('profileAvatar'),profile.username,profile.avatar_version);
   $('profileName').textContent=profile.display_name;addBadge($('profileName'),profile.red_verified,profile.verification);$('profileHandle').textContent='@'+profile.username;
   $('profileBio').textContent=profile.bio;
@@ -651,7 +651,26 @@ $('clipForm').onsubmit=async e=>{
 // Stories: expiry-aware gallery and viewer; media never appears in the main post feed.
 let storyRows=[],storyQueue=[],storyIndex=0,storyBusy=false,storyClock=0,storyElapsed=0,storyLast=0,storyPaused=false,storyLoaded=false,storySession=0;
 const storyCurrent=()=>storyQueue[storyIndex];
-const liveStory=s=>new Date(s.expires_at).getTime()>Date.now();
+let highlightRequest=0;
+async function loadHighlights(){
+ const requestId=++highlightRequest,section=$('profileHighlights'),rail=$('highlightRail');
+ section.hidden=true;rail.replaceChildren();
+ try{
+  const {stories}=await storyApi('highlights',{username:profile.username});
+  if(requestId!==highlightRequest)return;
+  stories.forEach((s,i)=>{
+   const label=s.caption||new Date(s.created_at).toLocaleDateString(undefined,{month:'short',day:'numeric'});
+   const button=btn('','highlightTile'),photo=s.kind==='image/jpeg',media=el(photo?'img':'video');
+   button.setAttribute('aria-label','View Highlight: '+label);
+   if(photo){media.alt='';media.loading='lazy';}
+   else{media.muted=true;media.playsInline=true;media.preload='metadata';}
+   media.src='/story-media?id='+encodeURIComponent(s.id)+(photo?'':'#t=0.1');
+   button.append(media,el('span','',label));button.onclick=()=>openStory(stories,i);rail.append(button);
+  });
+  section.hidden=!stories.length;
+ }catch{if(requestId===highlightRequest)section.hidden=true;}
+}
+const liveStory=s=>s.is_highlight||new Date(s.expires_at).getTime()>Date.now();
 function renderStories(){
  const rail=$('storyTiles');rail.replaceChildren();let groups=new Map();
  for(const s of storyRows.filter(liveStory)){if(!groups.has(s.username))groups.set(s.username,[]);groups.get(s.username).push(s);}
@@ -667,10 +686,10 @@ $('refreshStories').onclick=loadStories;
 setInterval(()=>{if(me&&!$('storyShelf').hidden&&!document.hidden)void loadStories();},60000);
 function stopStoryMedia(){clearInterval(storyClock);storyClock=0;const v=$('storyStage').querySelector('video');if(v){v.pause();v.removeAttribute('src');v.load();}$('storyStage').replaceChildren();}
 function closeStory(){if($('storyViewer').open)$('storyViewer').close();}
-function openStory(rows){
+function openStory(rows,start=0){
  for(const v of document.querySelectorAll('.clipVideo'))v.pause();
- const ordered=storyRows.filter(x=>liveStory(x)&&x.username!==rows[0].username),groups=new Map();for(const x of ordered){if(!groups.has(x.username))groups.set(x.username,[]);groups.get(x.username).push(x);}
- storyQueue=[...rows,...[...groups.values()].flatMap(x=>x.sort((a,b)=>new Date(a.created_at)-new Date(b.created_at)))];storyIndex=0;
+ const ordered=rows[0].is_highlight?[]:storyRows.filter(x=>liveStory(x)&&x.username!==rows[0].username),groups=new Map();for(const x of ordered){if(!groups.has(x.username))groups.set(x.username,[]);groups.get(x.username).push(x);}
+ storyQueue=[...rows,...[...groups.values()].flatMap(x=>x.sort((a,b)=>new Date(a.created_at)-new Date(b.created_at)))];storyIndex=start;
  if(!$('storyViewer').open)$('storyViewer').showModal();showStory();
 }
 function moveStory(delta){storyIndex+=delta;if(storyIndex<0)storyIndex=0;if(storyIndex>=storyQueue.length){closeStory();return;}showStory();}
@@ -709,7 +728,7 @@ const reactionButtons=Object.entries(storyEmotions).map(([key,[emoji,label]])=>{
 });
 reactionBar.append(reactionHint);
 function updateReactionBar(story){
- reactionBar.hidden=story.mine||story.removed||!storyLoaded;
+ reactionBar.hidden=story.is_highlight||story.mine||story.removed||!storyLoaded;
  $('storyReply').hidden=reactionBar.hidden||!story.can_reply;
  $('storyReply').disabled=!story.reply_ready;
  $('storyReply').textContent=story.reply_ready?'Reply privately':'Creator hasn’t enabled Messages yet';
@@ -791,19 +810,21 @@ $('storyReplyForm').onsubmit=async e=>{
 function showStory(){
  stopStoryMedia();const session=++storySession,s=storyCurrent();if(!s){closeStory();return;}if(!liveStory(s)){moveStory(1);return;}
  storyPaused=false;storyElapsed=0;storyLast=performance.now();storyLoaded=false;updateReactionBar(s);$('storyViewers').setAttribute('aria-expanded','false');$('storyPause').textContent='Ⅱ';$('storyPause').setAttribute('aria-label','Pause story');
- $('storyViewerStatus').textContent='';$('storyViewerList').hidden=true;$('storyViewerList').replaceChildren();$('storyText').textContent=s.caption;$('storyAge').textContent='Expires '+new Date(s.expires_at).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
- $('storyDelete').hidden=!s.mine;$('storyViewers').hidden=!s.mine||s.removed;$('storyViewers').textContent=(s.views??0)+(s.views===1?' view':' views');$('storyReport').hidden=s.mine||s.removed;$('storyPrev').disabled=storyIndex===0;
+ $('storyViewerStatus').textContent='';$('storyViewerList').hidden=true;$('storyViewerList').replaceChildren();$('storyText').textContent=s.caption;$('storyAge').textContent=s.is_highlight?'Highlight':'Expires '+new Date(s.expires_at).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+ $('highlightStory').hidden=!s.mine||s.removed;
+ $('highlightStory').textContent=s.highlighted?'Remove highlight':'Highlight';
+ $('storyDelete').hidden=!s.mine||s.is_highlight;$('storyViewers').hidden=s.is_highlight||!s.mine||s.removed;$('storyViewers').textContent=(s.views??0)+(s.views===1?' view':' views');$('storyReport').hidden=s.mine||s.removed;$('storyPrev').disabled=storyIndex===0;
  const author=$('storyAuthor'),label=el('span','storyAuthorName',s.display_name);author.replaceChildren(avatar(s.username,s.avatar_version),label);{const kind=badgeKind(s.red_verified,s.verification);if(kind)label.append(redBadge(kind));}
  const progress=$('storyProgress');progress.replaceChildren();const group=storyQueue.filter(x=>x.username===s.username),segmentIndex=group.findIndex(x=>x.id===s.id);let meter;
  for(let i=0;i<group.length;i++){const p=el('progress');p.max=1;p.value=i<segmentIndex?1:0;p.setAttribute('aria-label','Story '+(i+1)+' of '+group.length);progress.append(p);if(i===segmentIndex)meter=p;}
- function loaded(){if(session!==storySession||!$('storyViewer').open||storyLoaded)return;storyLoaded=true;updateReactionBar(s);storyLast=performance.now();if(!s.mine){s.seen=true;void storyApi('seen',{id:s.id}).catch(()=>{});}}
+ function loaded(){if(session!==storySession||!$('storyViewer').open||storyLoaded)return;storyLoaded=true;updateReactionBar(s);storyLast=performance.now();if(!s.mine&&!s.is_highlight){s.seen=true;void storyApi('seen',{id:s.id}).catch(()=>{});}}
  function failed(){if(session===storySession){$('storyViewerStatus').textContent='Story unavailable. Choose the next story.';toggleStoryPause(true);}}
  if(s.removed){$('storyStage').append(el('p','storyNotice','This content has been removed by BaaiChat moderation.'));toggleStoryPause(true);}
  else if(s.kind==='image/jpeg'){const img=el('img');img.alt=s.caption||'Story photo by @'+s.username;img.onload=loaded;img.onerror=failed;img.src='/story-media?id='+encodeURIComponent(s.id);$('storyStage').append(img);}
  else{const v=el('video');v.playsInline=true;v.controls=true;v.muted=true;v.preload='metadata';v.onloadeddata=()=>{loaded();if(!storyPaused)v.play().catch(()=>{});};v.onerror=failed;v.onended=()=>{if(session===storySession&&!replyDialog.open)moveStory(1);};v.src='/story-media?id='+encodeURIComponent(s.id);$('storyStage').append(v);}
  storyClock=setInterval(()=>{if(session!==storySession||!$('storyViewer').open)return;if(!liveStory(s)){if(replyDialog.open)return;moveStory(1);return;}const now=performance.now(),delta=Math.min(250,now-storyLast);storyLast=now;if(document.hidden||storyPaused||!storyLoaded)return;const v=$('storyStage').querySelector('video');if(v){if(meter&&Number.isFinite(v.duration)&&v.duration>0)meter.value=Math.min(1,v.currentTime/v.duration);}else{storyElapsed+=delta;if(meter)meter.value=Math.min(1,storyElapsed/(s.seconds*1000));if(storyElapsed>=s.seconds*1000)moveStory(1);}},100);
 }
-$('storyViewer').addEventListener('close',()=>{storySession++;stopStoryMedia();void loadStories();});
+$('storyViewer').addEventListener('close',()=>{storySession++;stopStoryMedia();if(mode==='profile')void loadHighlights();else void loadStories();});
 $('closeStory').onclick=closeStory;$('storyPrev').onclick=()=>moveStory(-1);$('storyNext').onclick=()=>moveStory(1);$('storyPause').onclick=()=>toggleStoryPause();
 $('storyViewer').addEventListener('keydown',e=>{if(e.target.tagName==='VIDEO')return;if(e.key==='ArrowRight'){e.preventDefault();moveStory(1);}if(e.key==='ArrowLeft'){e.preventDefault();moveStory(-1);}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&$('storyViewer').open)toggleStoryPause(true);});
@@ -847,7 +868,27 @@ $('storyViewers').onclick=()=>{
  more.onclick=load;
  void load();
 };
-$('storyDelete').onclick=async()=>{const s=storyCurrent();if(!s?.mine)return;toggleStoryPause(true);if(!confirm('Delete this story now?'))return;$('storyDelete').disabled=true;try{await storyApi('delete',{id:s.id});storyRows=storyRows.filter(x=>x.id!==s.id);storyQueue=storyQueue.filter(x=>x.id!==s.id);showStory();void loadStories();}catch(e){$('storyViewerStatus').textContent=e.message;}finally{$('storyDelete').disabled=false;}};
+$('highlightStory').onclick=async()=>{
+ const s=storyCurrent(),session=storySession,button=$('highlightStory');
+ if(!s?.mine||s.removed)return;
+ const active=!s.highlighted,paused=storyPaused;
+ toggleStoryPause(true);
+ if(!confirm(active?'Keep this Story on your profile until you remove it? Anyone who can see your posts can see it.':'Remove this Highlight? If the original Story has expired, it will be deleted.')){
+  toggleStoryPause(paused);return;
+ }
+ button.disabled=true;
+ try{
+  const result=await storyApi('highlight',{id:s.id,active});
+  s.highlighted=result.highlighted;
+  if(session!==storySession){if(mode==='profile')void loadHighlights();else void loadStories();return;}
+  if(s.is_highlight){closeStory();return;}
+  button.textContent=s.highlighted?'Remove highlight':'Highlight';
+  $('storyViewerStatus').textContent=s.highlighted?'Saved to your profile':'Removed from Highlights';
+  toggleStoryPause(paused);
+ }catch(e){if(session===storySession)$('storyViewerStatus').textContent=e.message;}
+ finally{button.disabled=false;}
+};
+$('storyDelete').onclick=async()=>{const s=storyCurrent();if(!s?.mine)return;toggleStoryPause(true);if(!confirm(s.highlighted?'Delete this Story and its profile Highlight?':'Delete this story now?'))return;$('storyDelete').disabled=true;try{await storyApi('delete',{id:s.id});storyRows=storyRows.filter(x=>x.id!==s.id);storyQueue=storyQueue.filter(x=>x.id!==s.id);showStory();void loadStories();}catch(e){$('storyViewerStatus').textContent=e.message;}finally{$('storyDelete').disabled=false;}};
 let reportStoryId=null,storyReporting=false;$('storyReport').onclick=()=>{const s=storyCurrent();if(!s||s.mine)return;toggleStoryPause(true);reportStoryId=s.id;$('storyReportReason').value='';$('storyReportStatus').textContent='';$('storyReportDialog').showModal();};
 $('cancelStoryReport').onclick=()=>{if(!storyReporting)$('storyReportDialog').close();};
 $('storyReportDialog').addEventListener('cancel',e=>{if(storyReporting)e.preventDefault();});

@@ -309,3 +309,12 @@ html { scroll-padding-block: 78px 12px; }
 #storyReplyError { color:#b02045; }
 #storyReplyDialog button { min-height:44px; flex:1; }
 .storyFooter:has(#storyReply:not([hidden])) { max-height:55%; }
+
+#profileHighlights{grid-column:1/-1;min-width:0;max-width:100%;margin-top:14px}
+#profileHighlights h3{margin:0 0 8px;font-size:14px}
+#highlightRail{display:flex;gap:12px;overflow-x:auto;padding:4px 2px;scroll-snap-type:x proximity}
+.highlightTile{background:transparent;color:inherit;padding:0;flex:0 0 72px;min-width:0;scroll-snap-align:start}
+.highlightTile :is(img,video){display:block;width:64px;height:64px;margin:auto;border-radius:50%;object-fit:cover;padding:3px;border:2px solid #916dee;background:#eee9fb;background-clip:content-box;pointer-events:none}
+.highlightTile span{display:block;width:72px;margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.storyControls #highlightStory{background:#e8ddff;color:#391577;font-weight:650}
+@media(max-width:440px){.storyControls #storyAge{flex-basis:100%}.storyControls button{padding:8px}.storyControls{gap:4px}}
