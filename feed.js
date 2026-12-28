@@ -130,7 +130,7 @@ function showModeration(){
    const row=el('article','modItem'),head=el('div','modItemHead');head.append(profileLink(a.username),el('small','',a.status));row.append(head,el('p','modPostText',badgeInfo[a.kind][0]+' · '+a.label));
    if(a.reference_url){const ref=el('a','modPhotoLink',a.reference_url);ref.href=a.reference_url;ref.target='_blank';ref.rel='noopener noreferrer';row.append(ref);}
    if(a.review_reason)row.append(el('p','privacyNote',a.review_reason));if(a.billing_status)row.append(el('p','privacyNote','Stripe test status: '+a.billing_status));
-   const buttons=el('div','modItemActions');if(a.status==='pending'){buttons.append(modButton('Approve','verify_review',{verificationId:a.id,decision:'approved'},'Approve this application only after checking its public reference. Blue and Gold still require test payment.'),modButton('Decline','verify_review',{verificationId:a.id,decision:'declined'},'Decline the request with a reason visible to the applicant.'));}else if(a.status==='approved')buttons.append(modButton('Revoke badge','verify_review',{verificationId:a.id,decision:'revoked'},'Remove the badge. This does not cancel a Stripe test subscription; the account can manage billing separately.'));row.append(buttons);box.append(row);
+   const buttons=el('div','modItemActions');if(a.status==='pending'){buttons.append(modButton('Approve','verify_review',{verificationId:a.id,revision:a.revision,decision:'approved'},'Approve this application only after checking its public reference. Blue and Gold still require test payment.'),modButton('Decline','verify_review',{verificationId:a.id,revision:a.revision,decision:'declined'},'Decline the request with a reason visible to the applicant.'));}else if(a.status==='approved')buttons.append(modButton('Revoke badge','verify_review',{verificationId:a.id,revision:a.revision,decision:'revoked'},'Remove the badge. This does not cancel a Stripe test subscription; the account can manage billing separately.'));row.append(buttons);box.append(row);
   }
  }else if(modTab==='accounts'){
   if(!modData.accounts.length){box.append(el('div','empty','No matching accounts.'));return;}
@@ -141,7 +141,7 @@ function showModeration(){
  }
 }
 $('cancelModAction').onclick=()=>{if(!actionBusy)$('modActionDialog').close();};
-$('modActionForm').onsubmit=async e=>{e.preventDefault();if(!actionDraft||actionBusy)return;actionBusy=true;$('confirmModAction').disabled=$('cancelModAction').disabled=true;try{const {action,...target}=actionDraft;if(target.verificationId)await verifyApi('admin_review',{id:target.verificationId,decision:target.decision,reason:$('modReason').value});else if(target.storyId)await storyApi(action,{id:target.storyId,reason:$('modReason').value});else await api(action,{...target,reason:$('modReason').value});$('modActionDialog').close();await loadModeration();}catch(e){$('modActionStatus').textContent=e.message;}finally{actionBusy=false;$('confirmModAction').disabled=$('cancelModAction').disabled=false;}};
+$('modActionForm').onsubmit=async e=>{e.preventDefault();if(!actionDraft||actionBusy)return;actionBusy=true;$('confirmModAction').disabled=$('cancelModAction').disabled=true;try{const {action,...target}=actionDraft;if(target.verificationId)await verifyApi('admin_review',{id:target.verificationId,revision:target.revision,decision:target.decision,reason:$('modReason').value});else if(target.storyId)await storyApi(action,{id:target.storyId,reason:$('modReason').value});else await api(action,{...target,reason:$('modReason').value});$('modActionDialog').close();await loadModeration();}catch(e){$('modActionStatus').textContent=e.message;}finally{actionBusy=false;$('confirmModAction').disabled=$('cancelModAction').disabled=false;}};
 function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden=!me;$('topUser').hidden=!me;if(!me)return;$('identity').textContent='@'+me.username;$('myName').textContent=me.username;ownBadge(me.red_verified,me.verification);$('myHandle').textContent='@'+me.username;$('myAvatar').textContent=$('composeAvatar').textContent=initial(me.username);
  $('myProfile').href=$('myProfileButton').href=$('mobileProfile').href=profileHref(me.username);
  for(const link of document.querySelectorAll('[data-nav],[data-mobile]'))if((link.dataset.nav||link.dataset.mobile)===mode)link.setAttribute('aria-current','page');
@@ -348,13 +348,18 @@ async function loadPrivacy(){
 }
 $('privacyForm').onsubmit=async e=>{e.preventDefault();if(privacyBusy)return;$('savePrivacy').disabled=true;try{await privacyApi('save',{privateProfile:$('privateProfile').checked,dmPolicy:$('dmPolicy').value,callPolicy:$('callPolicy').value});$('privacyStatus').textContent='Privacy settings saved.';}catch(e){$('privacyStatus').textContent=e.message;}finally{$('savePrivacy').disabled=false;}};
 $('blockForm').onsubmit=async e=>{e.preventDefault();const name=$('blockName').value.trim().replace(/^@/,'');if(!confirm('Block @'+name+'? This removes both follow connections.'))return;const b=e.submitter;b.disabled=true;try{await privacyApi('block',{username:name});$('blockName').value='';$('blockStatus').textContent='Account blocked.';await loadPrivacy();}catch(e){$('blockStatus').textContent=e.message;}finally{b.disabled=false;}};
-let verifyLoading=false,verifyState=null,verifyDraft=null,verifySubmitting=false;
+let verifyLoading=false,verifyState=null,verifyDraft=null,verifySource=null,verifySubmitting=false;
 function renderVerification(r){
  verifyState=r;const a=r.application,box=$('verificationResult');box.replaceChildren();
  const retryable=a&&['declined','revoked'].includes(a.status);
  const linked=a&&(a.has_checkout||a.has_customer)&&!['canceled','incomplete_expired'].includes(a.billing_status);
+ const alternate=a?.kind==='blue'?'gold':'blue';
+ const canSwitch=a&&a.kind!=='gray'&&!r.badge&&!me.is_moderator&&!me.red_verified&&(!a.billing_status||['canceled','incomplete_expired'].includes(a.billing_status));
  for(const button of document.querySelectorAll('[data-verify]')){
   const same=a?.kind===button.dataset.verify;
+  if(canSwitch&&button.dataset.verify===alternate){
+   button.disabled=false;button.textContent=alternate==='gold'?'Switch to Gold':'Switch to Blue';continue;
+  }
   button.disabled=!!me.red_verified||!!me.is_moderator||!!a&&(!retryable||!same&&linked&&a.has_customer);
   button.textContent=(same&&retryable?'Reapply for ':'Apply for ')+badgeInfo[button.dataset.verify][0].replace(/ Verified$/,'');
  }
@@ -362,13 +367,19 @@ function renderVerification(r){
  if(!a){box.append(el('p','privacyNote','No application submitted yet. Select a verification type above.'));return;}
  const title=el('div','verificationStateTitle');title.append(redBadge(a.kind,false),el('strong','',badgeInfo[a.kind][0]),el('span','verificationStatePill',a.status==='approved'?'Approved':a.status==='pending'?'Under review':a.status==='declined'?'Declined':'Revoked'));box.append(title);
  if(a.review_reason)box.append(el('p','privacyNote','Review: '+a.review_reason));
+ if(canSwitch){
+  const options=el('div','verificationActions');
+  const switchButton=btn(alternate==='gold'?'Switch to Gold':'Switch to Blue','secondary');
+  switchButton.onclick=()=>openVerificationForm(alternate);
+  options.append(switchButton);box.append(options);
+ }
  if(retryable&&!me.is_moderator){
   const actions=el('div','verificationActions');
   const retry=btn('Reapply for '+badgeInfo[a.kind][0],'verificationPay');
   retry.onclick=()=>openVerificationForm(a.kind);
   actions.append(retry);
   box.append(el('p','privacyNote','Update your details and submit again for review.'),actions);
-  if(linked)box.append(el('p','privacyNote','Reapplying for the same badge keeps your billing history. You can switch badges once the checkout expires or your subscription ends.'));
+  if(linked&&!canSwitch)box.append(el('p','privacyNote','Reapplying for the same badge keeps your billing history. You can switch badges once the checkout expires or your subscription ends.'));
   if(!a.has_customer)return;
  }
  if(a.status==='pending')box.append(el('p','privacyNote','Your application is under review. No further action is needed.'));
@@ -389,6 +400,7 @@ async function verificationBilling(action,button){const original=button.textCont
 function openVerificationForm(kind){
  const previous=verifyState?.application;
  const retry=previous&&['declined','revoked'].includes(previous.status)&&previous.kind===kind;
+ verifySource=previous&&previous.kind!==kind?{switchFrom:previous.kind,previousStatus:previous.status,revision:previous.revision}:{};
  verifyDraft=kind;
  $('verificationTitle').textContent=(retry?'Reapply for ':'Apply for ')+badgeInfo[kind][0];
  $('verificationLabel').value=retry?previous.label:'';
@@ -396,11 +408,16 @@ function openVerificationForm(kind){
  $('verificationReference').required=kind!=='blue';
  $('submitVerification').textContent=retry?'Resubmit for review':'Submit application';
  $('verificationFormStatus').textContent=retry&&previous.review_reason?'Previous review: '+previous.review_reason:'';
+ if(verifySource.switchFrom){
+  $('verificationTitle').textContent='Switch to '+badgeInfo[kind][0];
+  $('submitVerification').textContent='Switch and submit for review';
+  $('verificationFormStatus').textContent='Submitting replaces your previous application and closes any unpaid checkout. Your new badge needs a fresh review. No payment is taken now.';
+ }
  $('verificationDialog').showModal();
 }
 for(const b of document.querySelectorAll('[data-verify]'))b.onclick=()=>openVerificationForm(b.dataset.verify);
 $('cancelVerification').onclick=()=>{if(!verifySubmitting)$('verificationDialog').close();};$('verificationDialog').addEventListener('cancel',e=>{if(verifySubmitting)e.preventDefault();});
-$('verificationForm').onsubmit=async e=>{e.preventDefault();if(!verifyDraft||verifySubmitting)return;verifySubmitting=true;$('submitVerification').disabled=true;try{await verifyApi('apply',{kind:verifyDraft,label:$('verificationLabel').value,reference:$('verificationReference').value});$('verificationDialog').close();await loadVerification();$('verificationStatus').textContent='Application submitted for review.';}catch(e){$('verificationFormStatus').textContent=e.message;}finally{verifySubmitting=false;$('submitVerification').disabled=false;}};
+$('verificationForm').onsubmit=async e=>{e.preventDefault();if(!verifyDraft||verifySubmitting)return;verifySubmitting=true;$('submitVerification').disabled=true;try{await verifyApi('apply',{...verifySource,kind:verifyDraft,label:$('verificationLabel').value,reference:$('verificationReference').value});$('verificationDialog').close();await loadVerification();$('verificationStatus').textContent='Application submitted for review.';}catch(e){$('verificationFormStatus').textContent=e.message;}finally{verifySubmitting=false;$('submitVerification').disabled=false;}};
 (async()=>{try{const r=await request('/api/account','me');signedIn(r.user);}catch(e){$('signedOut').hidden=false;$('authStatus').textContent=e.message;}})();
 
 
