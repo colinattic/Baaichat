@@ -1,7 +1,8 @@
+import {MAX_CLIP} from './clips.mjs';
 import http from 'node:http';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto} from './auth.mjs';
+import {account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,clipUpload,clipRead} from './auth.mjs';
 await initialize();
 const assets = new Map(await Promise.all([['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
@@ -28,10 +29,24 @@ const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application
 function prune(){const now=Date.now(); for(const [id,r] of rooms)if(r.expires<now||now-r.last>10*60e3)rooms.delete(id);for(const [id,l] of limits)if(l.until<now)limits.delete(id);for(const [id,expires] of typing)if(expires<=now)typing.delete(id);}
 setInterval(prune,60000).unref();
 async function body(req,max=65536){let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>max)throw Error('large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
+let clipUploadBusy=0,clipReadBusy=0;
 const server=http.createServer(async(req,res)=>{
 res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Cache-Control','no-store');res.setHeader('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 const path=req.url.split('?')[0];
 if(req.method==='GET'||req.method==='HEAD'){
+if(path==='/clip-video'){
+ if(req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'Cross-origin request denied'});
+ res.setHeader('Cross-Origin-Resource-Policy','same-origin');
+ if(clipReadBusy>=4)return json(res,503,{error:'Video service busy. Try again.'});clipReadBusy++;
+ try{const actor=available?await user(req):null;if(!actor)return json(res,401,{error:'Sign in required'});
+ if(!takeLimit('clip-read:'+actor.id,180,Date.now()))return json(res,429,{error:'Too many video requests'});
+ const id=new URL(req.url,'http://localhost').searchParams.get('id');const v=await clipRead(id,actor,req.headers.range);
+ if(v.invalid){res.writeHead(416,{'Content-Range':'bytes */'+v.total});return res.end();}
+ const headers={'Content-Type':'video/mp4','Accept-Ranges':'bytes','Content-Length':v.bytes.length};
+ if(v.partial)headers['Content-Range']='bytes '+v.start+'-'+v.end+'/'+v.total;
+ res.writeHead(v.partial?206:200,headers);return res.end(req.method==='HEAD'?undefined:v.bytes);
+ }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Video unavailable'});}finally{clipReadBusy--;}
+}
 if(path==='/avatar'||path==='/post-photo'){
  if(req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'Cross-origin request denied'});
  res.setHeader('Cross-Origin-Resource-Policy','same-origin');
@@ -47,6 +62,19 @@ if(path==='/avatar'||path==='/post-photo'){
 if(path==='/healthz')return json(res,200,{status:'ok'});
 const a=assets.get(path);if(!a)return json(res,404,{error:'Not found'});
 res.writeHead(200,{'Content-Type':a[1]+'; charset=utf-8'});return res.end(req.method==='HEAD'?undefined:a[0]);}
+if(req.method==='POST'&&path==='/api/clip-upload'){
+ if(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
+ if(req.headers['content-type']!=='video/mp4')return json(res,415,{error:'MP4 video required'});
+ if(Number(req.headers['content-length'])>MAX_CLIP)return json(res,413,{error:'Video exceeds 6 MB'});
+ if(clipUploadBusy>=2)return json(res,503,{error:'Upload service busy. Try again.'});clipUploadBusy++;
+ try{const actor=available?await user(req):null;if(!actor)return json(res,401,{error:'Sign in required'});
+ if(!takeLimit('clip-upload:'+actor.id,3,Date.now()))return json(res,429,{error:'Try again in a minute.'});
+ let caption;try{caption=decodeURIComponent(req.headers['x-clip-caption']||'');}catch{return json(res,400,{error:'Invalid caption'});}
+ if(!caption.trim()||Array.from(caption.trim()).length>300)return json(res,400,{error:'Enter a caption (1–300 characters).'});
+ let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>MAX_CLIP){json(res,413,{error:'Video exceeds 6 MB'});return;}chunks.push(chunk);}
+ return json(res,201,await clipUpload(actor,caption,Buffer.concat(chunks)));
+ }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Upload unavailable'});}finally{clipUploadBusy--;}
+}
 if(req.method!=='POST'||!['/api/call','/api/account','/api/messages','/api/social'].includes(path))return json(res,404,{error:'Not found'});
 if(req.headers['sec-fetch-site'] && req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
 if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});

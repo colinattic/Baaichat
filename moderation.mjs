@@ -20,7 +20,7 @@ export async function moderation(pool,caller,b){
  if(b.action==='mod_list'){
   const name=typeof b.username==='string'?b.username.trim().toLowerCase():'';
   if(name&&!/^[a-z0-9_]{3,32}$/.test(name))throw fail('Enter an exact username.');
-  const result=await pool.query(`SELECT p.id,p.body,p.photo_jpeg IS NOT NULL AS has_photo,p.created_at,p.removed_at,a.username,a.red_verified,a.is_moderator,
+  const result=await pool.query(`SELECT p.id,p.body,p.photo_jpeg IS NOT NULL AS has_photo,p.clip_mp4 IS NOT NULL AS has_clip,p.created_at,p.removed_at,a.username,a.red_verified,a.is_moderator,
    (SELECT count(*)::int FROM social_reports r WHERE r.post_id=p.id AND r.resolved_at IS NULL) AS reports,
    ARRAY(SELECT DISTINCT r.reason FROM social_reports r WHERE r.post_id=p.id AND r.resolved_at IS NULL ORDER BY r.reason) AS reasons
    FROM social_posts p JOIN accounts a ON a.id=p.author WHERE ($1='' OR a.username=$1) AND ($2::boolean=false OR EXISTS(SELECT 1 FROM social_reports r WHERE r.post_id=p.id AND r.resolved_at IS NULL))

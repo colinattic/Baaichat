@@ -1,3 +1,4 @@
+import {initializeClips} from './clips.mjs';
 import {initializeModeration,moderation} from './moderation.mjs';
 import {randomUUID} from 'node:crypto';
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
@@ -69,6 +70,7 @@ export async function initializeSocial(pool){
  await pool.query('CREATE INDEX IF NOT EXISTS social_notifications_unread ON social_notifications(recipient,id DESC) WHERE read_at IS NULL');
  await pool.query("DELETE FROM social_notifications WHERE created_at<now()-interval '30 days'");
  await initializeModeration(pool);
+ await initializeClips(pool);
  setInterval(()=>pool.query("DELETE FROM social_notifications WHERE created_at<now()-interval '30 days'").catch(()=>{}),3600000).unref();
 
 }
@@ -98,16 +100,17 @@ export async function social(pool,caller,b){
  }
  if(b.action==='feed'){
   const before=b.before??null;if(before!==null&&!validId(before))throw fail('Invalid page.');
-  const mode=b.mode??'all';if(!['all','following','saved','profile','post'].includes(mode))throw fail('Invalid feed.');
+  const mode=b.mode??'all';if(!['all','following','saved','profile','post','clips'].includes(mode))throw fail('Invalid feed.');
   const name=mode==='profile'?username(b.username):null;const postId=mode==='post'?b.postId:null;if(mode==='post'&&!validId(postId))throw fail('Invalid post.');
-  const result=await pool.query(`SELECT p.id,CASE WHEN p.removed_at IS NULL THEN p.body ELSE '' END AS body,p.created_at,(p.removed_at IS NULL AND p.photo_jpeg IS NOT NULL) AS has_photo,CASE WHEN p.removed_at IS NULL THEN p.photo_alt ELSE '' END AS photo_alt,p.removed_at IS NOT NULL AS removed,a.username,a.red_verified,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
+  const result=await pool.query(`SELECT p.id,CASE WHEN p.removed_at IS NULL THEN p.body ELSE '' END AS body,p.created_at,(p.removed_at IS NULL AND p.photo_jpeg IS NOT NULL) AS has_photo,CASE WHEN p.removed_at IS NULL THEN p.photo_alt ELSE '' END AS photo_alt,p.removed_at IS NOT NULL AS removed,(p.removed_at IS NULL AND p.clip_mp4 IS NOT NULL) AS has_clip,p.clip_seconds,a.username,a.red_verified,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
    EXISTS(SELECT 1 FROM social_saved sv WHERE sv.post_id=p.id AND sv.account_id=$1) AS saved,
+   EXISTS(SELECT 1 FROM social_follows f WHERE f.follower=$1 AND f.followed=p.author) AS followed,
    (SELECT count(*)::int FROM social_likes l WHERE l.post_id=p.id) AS likes,
    EXISTS(SELECT 1 FROM social_likes l WHERE l.post_id=p.id AND l.account_id=$1) AS liked,
    (SELECT count(*)::int FROM social_comments c WHERE c.post_id=p.id) AS comments
    FROM social_posts p JOIN accounts a ON p.author=a.id LEFT JOIN social_profiles pr ON pr.account_id=a.id
    WHERE ($2::bigint IS NULL OR p.id<$2) AND a.suspended_at IS NULL AND (p.removed_at IS NULL OR p.author=$1)
-   AND ($3::text='all' OR ($3='following' AND (p.author=$1 OR EXISTS(SELECT 1 FROM social_follows f WHERE f.follower=$1 AND f.followed=p.author)))
+   AND ($3::text='all' OR ($3='clips' AND p.clip_mp4 IS NOT NULL AND p.removed_at IS NULL) OR ($3='following' AND (p.author=$1 OR EXISTS(SELECT 1 FROM social_follows f WHERE f.follower=$1 AND f.followed=p.author)))
     OR ($3='saved' AND EXISTS(SELECT 1 FROM social_saved sv WHERE sv.account_id=$1 AND sv.post_id=p.id))
     OR ($3='profile' AND a.username=$4::text) OR ($3='post' AND p.id=$5::bigint))
    ORDER BY p.id DESC LIMIT 21`,[id,before,mode,name,postId]);

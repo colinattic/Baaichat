@@ -4,7 +4,7 @@ let me=null,posts=[],busy=false,more=false;
 const params=new URLSearchParams(location.search);
 const profileUser=params.get('profile');
 const postId=params.get('post');
-const mode=postId?'post':profileUser?'profile':['following','saved','moderation'].includes(params.get('view'))?params.get('view'):'all';
+const mode=postId?'post':profileUser?'profile':['following','saved','moderation','clips'].includes(params.get('view'))?params.get('view'):'all';
 const profileHref=name=>'/feed?profile='+encodeURIComponent(name);
 let profile=null,notificationBusy=false,notificationTimer=null;
 const el=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=value;return n;};
@@ -104,6 +104,7 @@ function showModeration(){
   if(!modData.posts.length){box.append(el('div','empty','No matching posts.'));return;}
   for(const p of modData.posts){
    const row=el('article','modItem'),head=el('div','modItemHead');head.append(profileLink(p.username),el('small','',p.removed_at?'Removed':'Visible'));row.append(head,el('p','modPostText',p.body||'Photo post'));
+   if(p.has_clip){const a=el('a','modPhotoLink','Watch clip');a.href='/clip-video?id='+encodeURIComponent(p.id);a.target='_blank';a.rel='noopener';row.append(a);}
    if(p.has_photo){const a=el('a','modPhotoLink','View photo');a.href='/post-photo?id='+encodeURIComponent(p.id);a.target='_blank';a.rel='noopener';row.append(a);}
    if(p.reports)row.append(el('p','modReportCount',p.reports+' report(s): '+p.reasons.join(', ')));
    const buttons=el('div','modItemActions');if(p.red_verified||p.is_moderator)buttons.append(el('span','modProtected','Protected verification'));else buttons.append(modButton(p.removed_at?'Restore post':'Remove post',p.removed_at?'mod_restore':'mod_remove',{postId:p.id},p.removed_at?'Restore this post to the social feed.':'Hide this post from other users. The author sees a neutral removal notice.'));
@@ -124,15 +125,15 @@ function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden
  $('myProfile').href=$('myProfileButton').href=$('mobileProfile').href=profileHref(me.username);
  for(const link of document.querySelectorAll('[data-nav],[data-mobile]'))if((link.dataset.nav||link.dataset.mobile)===mode)link.setAttribute('aria-current','page');
  if(mode==='profile'&&profileUser===me.username){$('myProfileButton').setAttribute('aria-current','page');$('mobileProfile').setAttribute('aria-current','page');}
- $('feedTabs').hidden=mode==='profile'||mode==='post'||mode==='moderation';
+ $('feedTabs').hidden=mode==='profile'||mode==='post'||mode==='moderation'||mode==='clips';
  for(const link of $('feedTabs').querySelectorAll('a'))if(link.dataset.view===mode)link.setAttribute('aria-current','page');
- $('composerCard').hidden=mode==='saved'||mode==='post'||mode==='moderation'||mode==='profile'&&profileUser!==me.username;
+ $('composerCard').hidden=mode==='saved'||mode==='post'||mode==='moderation'||mode==='clips'||mode==='profile'&&profileUser!==me.username;
  const moderator=me.is_moderator===true&&me.red_verified===true;$('adminNav').hidden=$('adminTop').hidden=!moderator;
  if(mode==='moderation'){$('pageTitle').textContent='Moderation';$('pageSubtitle').textContent='Review reports and manage platform safety.';$('modPanel').hidden=false;$('modControls').hidden=!moderator;$('posts').hidden=true;if(moderator)void loadModeration();else $('modStatus').textContent='Moderator access required.';}
- else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
+ else if(mode==='clips'){document.body.classList.add('clipsMode');$('pageTitle').textContent='B-Clips';$('pageSubtitle').textContent='Short videos. Real moments.';$('clipTools').hidden=false;$('newPost').textContent='Create clip ＋';}else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
  if(mode!=='moderation')void loadFeed();void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},12000);if(location.hash==='#compose')focusComposer();}
 $('auth').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(!button)return;button.disabled=true;$('authStatus').textContent='';try{const r=await request('/api/account',button.value,{username:$('username').value,password:$('password').value});$('password').value='';signedIn(r.user);}catch(e){$('authStatus').textContent=e.message;}finally{button.disabled=false;}};
-function focusComposer(){if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
+function focusComposer(){if(mode==='clips'){openClipUpload();return;}if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
 $('newPost').onclick=$('mobilePost').onclick=focusComposer;
 $('logout').onclick=async()=>{try{await request('/api/account','logout');location.reload();}catch(e){setStatus(e.message);}};
 let postPhotoDraft=null,postPhotoUrl='',postPhotoTask=0,postPhotoBusy=false,publishing=false;
@@ -167,9 +168,9 @@ $('postForm').onsubmit=async e=>{e.preventDefault();if(publishing||postPhotoBusy
 $('peopleForm').onsubmit=async e=>{e.preventDefault();const box=$('peopleResult');box.textContent='Searching…';try{const {people}=await api('people',{username:$('findName').value.trim().replace(/^@/,'')});box.replaceChildren();if(!people.length){box.textContent='No matching user.';return;}for(const p of people){const row=el('div','person');row.append(avatar(p.username,p.avatar_version),profileLink(p.username));addBadge(row,p.red_verified);if(!p.mine)row.append(privateLink(p.username));box.append(row);}}catch(e){box.textContent=e.message;}};
 async function loadFeed(append=false){if(busy)return;busy=true;$('refresh').disabled=$('more').disabled=true;setStatus('');try{const r=await api('feed',{mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;}catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
 $('refresh').onclick=()=>mode==='moderation'?loadModeration():loadFeed();$('more').onclick=()=>loadFeed(true);
-function render(){const box=$('posts');box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
+function render(){const box=$('posts');clipObserver?.disconnect();box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='clips'?'No B-Clips yet. Create the first one.':mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
 function renderPost(p){
- const article=el('article','card post'),head=el('div','postTop'),meta=el('div','meta');
+ const article=el('article','card post'+(p.has_clip?' clipPost':'')),head=el('div','postTop'),meta=el('div','meta');
  const nameRow=el('span','nameRow');nameRow.append(profileLink(p.username,p.display_name||p.username));addBadge(nameRow,p.red_verified);meta.append(nameRow,el('small','','@'+p.username+' · '+displayTime(p.created_at)));head.append(avatar(p.username,p.avatar_version),meta);
  if(p.mine){const remove=btn('Delete','quiet');remove.onclick=async()=>{if(!confirm('Delete this post and its replies?'))return;remove.disabled=true;try{await api('delete',{postId:p.id});posts=posts.filter(x=>x.id!==p.id);article.remove();if(!posts.length)render();if(mode==='profile')void loadProfile();}catch(e){setStatus(e.message);}finally{remove.disabled=false;}};head.append(remove);}
  if(p.removed){article.append(head,el('p','postText removedNotice','This content has been removed by BaaiChat moderation.'));return article;}
@@ -186,7 +187,18 @@ function renderPost(p){
  actions.append(comment,like,save);if(!p.mine){actions.append(privateLink(p.username));const report=btn('Report','action reportAction');report.onclick=()=>openReport(p.id);actions.append(report);}article.append(head);if(p.body)article.append(el('p','postText',p.body));if(p.has_photo){
  const link=el('a','postMedia');link.href='/post-photo?id='+encodeURIComponent(p.id);link.target='_blank';link.rel='noopener';link.setAttribute('aria-label','Open photo in full size');
  const image=el('img','postImage');image.src=link.href;image.alt=p.photo_alt||'Photo shared by @'+p.username;image.loading='lazy';image.decoding='async';image.onerror=()=>{link.replaceChildren(el('span','photoUnavailable','Photo unavailable'));link.removeAttribute('href');};link.append(image);article.append(link);
- }article.append(actions,panel);return article;
+ }
+ if(p.has_clip){
+  const media=el('div','clipMedia'),video=el('video','clipVideo');video.controls=true;video.playsInline=true;video.preload='none';video.loop=mode==='clips';video.muted=mode==='clips';video.src='/clip-video?id='+encodeURIComponent(p.id);
+  video.setAttribute('aria-label','B-Clip by @'+p.username);media.append(video);article.insertBefore(media,article.children[1]||null);
+  video.addEventListener('play',()=>{for(const other of document.querySelectorAll('.clipVideo'))if(other!==video)other.pause();});
+  video.addEventListener('error',()=>{if(!media.querySelector('.clipError'))media.append(el('div','clipError','Video unavailable or unsupported by this browser.'));});
+  const tag=el('span','clipTag','B-CLIP · '+p.clip_seconds+'s');head.append(tag);
+  const share=btn('Share','action');share.onclick=async()=>{const url=location.origin+'/feed?post='+encodeURIComponent(p.id);try{if(navigator.share){await navigator.share({title:'B-Clip by @'+p.username,url});}else{await navigator.clipboard.writeText(url);share.textContent='Copied';setTimeout(()=>{share.textContent='Share';},1800);}}catch(e){if(e.name!=='AbortError')window.prompt('Copy this link',url);}};actions.append(share);
+  if(!p.mine){const follow=btn(p.followed?'Following':'Follow','clipFollow');follow.onclick=async()=>{follow.disabled=true;try{const active=!p.followed;await api('follow',{username:p.username,active});for(const item of posts)if(item.username===p.username)item.followed=active;p.followed=active;for(const x of document.querySelectorAll('.clipFollow'))if(x.dataset.username===p.username)x.textContent=active?'Following':'Follow';}catch(e){setStatus(e.message);}finally{follow.disabled=false;}};follow.dataset.username=p.username;head.append(follow);}
+  if(mode==='clips')clipObserver?.observe(article);
+ }
+ article.append(actions,panel);return article;
 }
 async function loadProfile(){
  try{
@@ -205,6 +217,35 @@ async function loadProfile(){
 }
 $('cancelEdit').onclick=()=>{resetPicture();$('profileEdit').hidden=true;};
 $('profileEdit').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(button?.disabled||imageBusy)return;if(button)button.disabled=true;$('picture').disabled=$('removePicture').disabled=$('cancelEdit').disabled=true;try{await api('edit_profile',{displayName:$('displayName').value,bio:$('bio').value,...(avatarDraft!==undefined?{avatar:avatarDraft}:{})});$('profileEdit').hidden=true;await loadProfile();resetPicture();await loadMyAvatar();await loadFeed();}catch(e){setStatus(e.message);}finally{if(button)button.disabled=false;$('picture').disabled=$('cancelEdit').disabled=false;$('removePicture').disabled=avatarDraft===null||avatarDraft===undefined&&!profile?.avatar_version;}};
+// Only the visible clip plays. Native controls allow pause, sound, seeking and fullscreen.
+const clipObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
+ for(const entry of entries){const v=entry.target.querySelector('video');if(!v)continue;if(entry.isIntersecting&&entry.intersectionRatio>=.65&&!document.hidden){v.play().catch(()=>{});}else v.pause();}
+},{threshold:[0,.65]}):null;
+document.addEventListener('visibilitychange',()=>{if(document.hidden)for(const v of document.querySelectorAll('.clipVideo'))v.pause();});
+let clipPreviewUrl='',clipReady=false,clipUploading=false,clipTask=0;
+function resetClip(){
+ clipTask++;clipReady=false;$('publishClip').disabled=true;$('clipFile').value='';$('clipCaption').value='';$('clipUploadStatus').textContent='';
+ const v=$('clipPreview');v.pause();v.removeAttribute('src');v.load();v.hidden=true;if(clipPreviewUrl)URL.revokeObjectURL(clipPreviewUrl);clipPreviewUrl='';
+}
+function openClipUpload(){for(const v of document.querySelectorAll('.clipVideo'))v.pause();resetClip();$('clipUploadDialog').showModal();}
+$('uploadClip').onclick=openClipUpload;$('cancelClip').onclick=()=>$('clipUploadDialog').close();
+$('clipUploadDialog').addEventListener('cancel',e=>{if(clipUploading)e.preventDefault();});
+$('clipUploadDialog').addEventListener('close',resetClip);
+$('clipFile').onchange=()=>{
+ const task=++clipTask,file=$('clipFile').files[0],v=$('clipPreview');clipReady=false;$('publishClip').disabled=true;v.pause();v.removeAttribute('src');v.hidden=true;
+ if(clipPreviewUrl)URL.revokeObjectURL(clipPreviewUrl);clipPreviewUrl='';
+ if(!file)return;
+ if(file.size>6000000||!file.name.toLowerCase().endsWith('.mp4')){$('clipUploadStatus').textContent='Choose an MP4 file up to 6 MB.';return;}
+ $('clipUploadStatus').textContent='Checking video…';clipPreviewUrl=URL.createObjectURL(file);
+ v.onloadedmetadata=()=>{if(task!==clipTask)return;if(!Number.isFinite(v.duration)||v.duration<=0||v.duration>180||!v.videoWidth){$('clipUploadStatus').textContent='Choose a video no longer than 3 minutes.';return;}clipReady=true;v.hidden=false;$('publishClip').disabled=false;$('clipUploadStatus').textContent=Math.ceil(v.duration)+' seconds · '+(file.size/1000000).toFixed(2)+' MB';};
+ v.onerror=()=>{if(task===clipTask){clipReady=false;$('publishClip').disabled=true;$('clipUploadStatus').textContent='This video cannot be played. Try a standard H.264 MP4.';}};
+ v.src=clipPreviewUrl;v.load();
+};
+$('clipForm').onsubmit=async e=>{
+ e.preventDefault();if(!clipReady||clipUploading)return;clipUploading=true;const file=$('clipFile').files[0];$('publishClip').disabled=$('cancelClip').disabled=$('clipFile').disabled=$('clipCaption').disabled=true;$('clipUploadStatus').textContent='Uploading video…';
+ try{const r=await fetch('/api/clip-upload',{method:'POST',headers:{'Content-Type':'video/mp4','X-Clip-Caption':encodeURIComponent($('clipCaption').value.trim())},body:file});const j=await r.json();if(!r.ok)throw Error(j.error||'Upload failed');$('clipUploadDialog').close();await loadFeed();window.scrollTo({top:0,behavior:'smooth'});}
+ catch(e){$('clipUploadStatus').textContent=e.message;}finally{clipUploading=false;$('publishClip').disabled=!clipReady;$('cancelClip').disabled=$('clipFile').disabled=$('clipCaption').disabled=false;}
+};
 (async()=>{try{const r=await request('/api/account','me');signedIn(r.user);}catch(e){$('signedOut').hidden=false;$('authStatus').textContent=e.message;}})();
 
 

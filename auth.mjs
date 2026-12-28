@@ -1,3 +1,4 @@
+import {uploadClip,readClip} from './clips.mjs';
 import pg from 'pg';
 import {initializeSocial,social,readAvatar,readPostPhoto} from './social.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual,createPublicKey} from 'node:crypto';
@@ -130,3 +131,6 @@ export const avatarImage=(name,version)=>readAvatar(pool,name,version);
 
 export const postPhoto=(id,actor)=>readPostPhoto(pool,id,actor);
 
+
+export const clipUpload=(actor,caption,bytes)=>uploadClip(pool,actor,caption,bytes);
+export const clipRead=(id,actor,range)=>readClip(pool,id,actor,range);
