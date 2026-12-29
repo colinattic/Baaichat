@@ -5,7 +5,7 @@ import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {groups,managePush,sendCallPush,callFace,missedHistory,missedCall,account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,commentMedia,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook} from './auth.mjs';
 await initialize();
-const assets = new Map(await Promise.all([['/attachments.js','attachments.js','text/javascript'],['/attachments.css','attachments.css','text/css'],['/groups.js','groups.js','text/javascript'],['/groups.css','groups.css','text/css'],['/app.webmanifest','app.webmanifest','application/manifest+json'],['/app-icon.svg','app-icon.svg','image/svg+xml'],['/call-alerts.js','call-alerts.js','text/javascript'],['/phone.svg','phone.svg','image/svg+xml'],['/ring.css','ring.css','text/css'],['/ring.js','ring.js','text/javascript'],['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
+const assets = new Map(await Promise.all([['/discovery.css','discovery.css','text/css'],['/attachments.js','attachments.js','text/javascript'],['/attachments.css','attachments.css','text/css'],['/groups.js','groups.js','text/javascript'],['/groups.css','groups.css','text/css'],['/app.webmanifest','app.webmanifest','application/manifest+json'],['/app-icon.svg','app-icon.svg','image/svg+xml'],['/call-alerts.js','call-alerts.js','text/javascript'],['/phone.svg','phone.svg','image/svg+xml'],['/ring.css','ring.css','text/css'],['/ring.js','ring.js','text/javascript'],['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
 const typingKey=(sender,recipient)=>sender+':'+recipient;
 const turnKey=process.env.TURN_KEY_ID?.trim(), turnSecret=process.env.TURN_KEY_API_TOKEN?.trim();
@@ -59,7 +59,7 @@ function closeRoom(r,reason){
 function prune(){const now=Date.now(); for(const [id,r] of rooms)if(!r.closed&&r.target&&!r.keys[1]&&r.until<=now)closeRoom(r,"unanswered");else if(r.expires<now||now-r.last>10*60e3){closeRoom(r);rooms.delete(id);}for(const [id,l] of limits)if(l.until<now)limits.delete(id);for(const [id,expires] of typing)if(expires<=now)typing.delete(id);}
 setInterval(prune,60000).unref();
 async function body(req,max=65536){let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>max)throw Error('large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
-let clipUploadBusy=0,clipReadBusy=0,largeMessageBusy=0;
+let clipUploadBusy=0,clipReadBusy=0,largeMessageBusy=0,discoveryBusy=0;
 const server=http.createServer(async(req,res)=>{
 res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Cache-Control','no-store');res.setHeader('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 const path=req.url.split('?')[0];
@@ -175,11 +175,13 @@ if(path==='/api/stories'){
 }
 if(path==='/api/social'){
  if(b.media!==undefined)return json(res,400,{error:'Use the comment upload form.'});
- const actions=['feed','post','people','delete','like','comments','comment','edit_comment','delete_comment','like_comment','pin_comment','profile','edit_profile','follow','save','notifications','notification_read','report','mod_list','mod_remove','mod_restore','mod_dismiss','mod_suspend','mod_unsuspend'];
+ const actions=['discover_feed','discover_summary','feed','post','people','delete','like','comments','comment','edit_comment','delete_comment','like_comment','pin_comment','profile','edit_profile','follow','save','notifications','notification_read','report','mod_list','mod_remove','mod_restore','mod_dismiss','mod_suspend','mod_unsuspend'];
  if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
- const max=b.action.startsWith('mod_')?20:b.action==='report'?8:b.action==='post'?8:['comment','edit_comment'].includes(b.action)?15:b.action==='people'?15:b.action==='edit_profile'?8:60;
+ const max=b.action.startsWith('mod_')?20:b.action==='report'?8:b.action==='post'?8:['comment','edit_comment'].includes(b.action)?15:['people','discover_feed','discover_summary'].includes(b.action)?15:b.action==='edit_profile'?8:60;
  if(!takeLimit('social:'+caller.id+':'+b.action,max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
- try{return json(res,200,await socialAction(caller,b));}catch(e){if(!e.status)console.warn('Social action failed:',e.code||'unknown');return json(res,e.status||503,{error:e.status?e.message:'Social feed temporarily unavailable'});}
+ const discovery=b.action.startsWith('discover_');
+ if(discovery){if(discoveryBusy>=4)return json(res,429,{error:'Discovery is busy. Try again shortly.'});discoveryBusy++;}
+ try{return json(res,200,await socialAction(caller,b));}catch(e){if(!e.status)console.warn('Social action failed:',e.code||'unknown');return json(res,e.status||503,{error:e.status?e.message:'Social feed temporarily unavailable'});}finally{if(discovery)discoveryBusy--;}
 }
 if(path==='/api/messages'){
  const max=b.action==='send'?20:b.action==='find'?15:b.action==='typing'?60:b.action==='payload'?180:b.action==='key_register'?8:100;

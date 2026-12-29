@@ -4,7 +4,10 @@ let me=null,posts=[],busy=false,more=false;
 const params=new URLSearchParams(location.search);
 const profileUser=params.get('profile');
 const postId=params.get('post');
-const mode=postId?'post':profileUser?'profile':['following','saved','moderation','clips','privacy','verification'].includes(params.get('view'))?params.get('view'):'all';
+const mode=postId?'post':profileUser?'profile':['latest','explore','following','saved','moderation','clips','privacy','verification'].includes(params.get('view'))?params.get('view'):'all';
+const exploreQuery=(params.get('q')||'').trim().slice(0,80);
+const exploreFilter=['popular','latest','clips'].includes(params.get('filter'))?params.get('filter'):exploreQuery?'latest':'popular';
+const exploreHref=(q='',filter='popular')=>'/feed?'+new URLSearchParams({view:'explore',...(q?{q}:{}),filter});
 const profileHref=name=>'/feed?profile='+encodeURIComponent(name);
 let profile=null,notificationBusy=false,notificationTimer=null;
 const el=(tag,cls,value)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=value;return n;};
@@ -158,15 +161,15 @@ $('cancelModAction').onclick=()=>{if(!actionBusy)$('modActionDialog').close();};
 $('modActionForm').onsubmit=async e=>{e.preventDefault();if(!actionDraft||actionBusy)return;actionBusy=true;$('confirmModAction').disabled=$('cancelModAction').disabled=true;try{const {action,...target}=actionDraft;if(target.verificationId)await verifyApi('admin_review',{id:target.verificationId,revision:target.revision,decision:target.decision,reason:$('modReason').value});else if(target.storyId)await storyApi(action,{id:target.storyId,reason:$('modReason').value});else await api(action,{...target,reason:$('modReason').value});$('modActionDialog').close();await loadModeration();}catch(e){$('modActionStatus').textContent=e.message;}finally{actionBusy=false;$('confirmModAction').disabled=$('cancelModAction').disabled=false;}};
 function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden=!me;$('topUser').hidden=!me;if(!me)return;$('identity').textContent='@'+me.username;$('myName').textContent=me.username;ownBadge(me.red_verified,me.verification);$('myHandle').textContent='@'+me.username;$('myAvatar').textContent=$('composeAvatar').textContent=initial(me.username);
  $('myProfile').href=$('myProfileButton').href=$('mobileProfile').href=profileHref(me.username);
- for(const link of document.querySelectorAll('[data-nav],[data-mobile]'))if((link.dataset.nav||link.dataset.mobile)===mode)link.setAttribute('aria-current','page');
+ for(const link of document.querySelectorAll('[data-nav],[data-mobile]'))if((link.dataset.nav||link.dataset.mobile)===(mode==='latest'?'all':mode))link.setAttribute('aria-current','page');
  if(mode==='profile'&&profileUser===me.username){$('myProfileButton').setAttribute('aria-current','page');$('mobileProfile').setAttribute('aria-current','page');}
- $('feedTabs').hidden=mode==='profile'||mode==='post'||mode==='moderation'||mode==='clips'||mode==='privacy'||mode==='verification';
+ $('feedTabs').hidden=mode==='explore'||mode==='profile'||mode==='post'||mode==='moderation'||mode==='clips'||mode==='privacy'||mode==='verification';
  for(const link of $('feedTabs').querySelectorAll('a'))if(link.dataset.view===mode)link.setAttribute('aria-current','page');
- $('composerCard').hidden=mode==='saved'||mode==='post'||mode==='moderation'||mode==='clips'||mode==='privacy'||mode==='verification'||mode==='profile'&&profileUser!==me.username;
+ $('composerCard').hidden=mode==='explore'||mode==='saved'||mode==='post'||mode==='moderation'||mode==='clips'||mode==='privacy'||mode==='verification'||mode==='profile'&&profileUser!==me.username;
  const moderator=me.is_moderator===true&&me.red_verified===true;$('adminNav').hidden=$('adminTop').hidden=!moderator;
  if(mode==='moderation'){$('pageTitle').textContent='Moderation';$('pageSubtitle').textContent='Review reports and manage platform safety.';$('modPanel').hidden=false;$('modControls').hidden=!moderator;$('posts').hidden=true;if(moderator)void loadModeration();else $('modStatus').textContent='Moderator access required.';}
- else if(mode==='verification'){$('pageTitle').textContent='Verification';$('pageSubtitle').textContent='Build trust with your community.';$('verificationPanel').hidden=false;$('posts').hidden=true;void loadVerification().then(async()=>{if(params.get('billing')==='returned'&&verifyState?.application){try{await verifyApi('refresh');await loadVerification();void loadMyAvatar();}catch(e){$('verificationStatus').textContent=e.message;}}});}else if(mode==='privacy'){$('pageTitle').textContent='Privacy & safety';$('pageSubtitle').textContent='Manage who can see your content and contact you.';$('privacyPanel').hidden=false;$('posts').hidden=true;void loadPrivacy();}else if(mode==='clips'){document.body.classList.add('clipsMode');$('pageTitle').textContent='B-Clips';$('pageSubtitle').textContent='Short videos. Real moments.';$('clipTools').hidden=false;$('newPost').textContent='Create clip ＋';}else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){document.body.classList.add('profileMode');$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
- if(mode==='all'||mode==='following'){$('storyShelf').hidden=false;void loadStories();}if(mode!=='moderation'&&mode!=='privacy'&&mode!=='verification')void loadFeed();void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},6000);if(location.hash==='#compose')focusComposer();if(location.hash==='#real-time')openNotifications();}
+ else if(mode==='verification'){$('pageTitle').textContent='Verification';$('pageSubtitle').textContent='Build trust with your community.';$('verificationPanel').hidden=false;$('posts').hidden=true;void loadVerification().then(async()=>{if(params.get('billing')==='returned'&&verifyState?.application){try{await verifyApi('refresh');await loadVerification();void loadMyAvatar();}catch(e){$('verificationStatus').textContent=e.message;}}});}else if(mode==='privacy'){$('pageTitle').textContent='Privacy & safety';$('pageSubtitle').textContent='Manage who can see your content and contact you.';$('privacyPanel').hidden=false;$('posts').hidden=true;void loadPrivacy();}else if(mode==='clips'){document.body.classList.add('clipsMode');$('pageTitle').textContent='B-Clips';$('pageSubtitle').textContent='Short videos. Real moments.';$('clipTools').hidden=false;$('newPost').textContent='Create clip ＋';}else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){document.body.classList.add('profileMode');$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='explore'){document.body.classList.add('exploreMode');$('pageTitle').textContent='Explore';$('pageSubtitle').textContent='Find people, topics and new perspectives.';initExplore();}else if(mode==='latest'){$('pageTitle').textContent='Latest';$('pageSubtitle').textContent='Newest posts first.';}else if(mode==='all'){$('pageSubtitle').textContent='Recommended based on follows, likes and saves.';}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
+ if(mode==='all'||mode==='latest'||mode==='following'){$('storyShelf').hidden=false;void loadStories();}if(mode!=='moderation'&&mode!=='privacy'&&mode!=='verification')void loadFeed();void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},6000);if(location.hash==='#compose')focusComposer();if(location.hash==='#real-time')openNotifications();}
 $('auth').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(!button)return;button.disabled=true;$('authStatus').textContent='';try{const r=await request('/api/account',button.value,{username:$('username').value,password:$('password').value});$('password').value='';signedIn(r.user);}catch(e){$('authStatus').textContent=e.message;}finally{button.disabled=false;}};
 function focusComposer(){if(mode==='clips'){openClipUpload();return;}if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
 $('newPost').onclick=$('mobilePost').onclick=focusComposer;
@@ -201,9 +204,65 @@ $('removePostPhoto').onclick=()=>{if(!publishing)clearPostPhoto();};
 $('postBody').oninput=()=>{$('counter').textContent=$('postBody').value.length+'/1000';};
 $('postForm').onsubmit=async e=>{e.preventDefault();if(publishing||postPhotoBusy)return;const body=$('postBody').value.trim();if(!body&&!postPhotoDraft){$('postPhotoStatus').textContent='Write a message or add a photo.';return;}publishing=true;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=true;setStatus('');$('postPhotoStatus').textContent=postPhotoDraft?'Uploading photo…':'';try{await api('post',{body,...(postPhotoDraft?{photo:postPhotoDraft,alt:$('postPhotoAlt').value}:{})});$('postBody').value='';$('counter').textContent='0/1000';clearPostPhoto();await loadFeed();if(mode==='profile')void loadProfile();}catch(e){$('postPhotoStatus').textContent=e.message;}finally{publishing=false;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=false;}};
 $('peopleForm').onsubmit=async e=>{e.preventDefault();const box=$('peopleResult');box.textContent='Searching…';try{const {people}=await api('people',{username:$('findName').value.trim().replace(/^@/,'')});box.replaceChildren();if(!people.length){box.textContent='No matching user.';return;}for(const p of people){const row=el('div','person');row.append(avatar(p.username,p.avatar_version),profileLink(p.username));addBadge(row,p.red_verified,p.verification);if(!p.mine)row.append(privateLink(p.username));box.append(row);}}catch(e){box.textContent=e.message;}};
-async function loadFeed(append=false){if(busy)return;busy=true;$('refresh').disabled=$('more').disabled=true;setStatus('');try{const r=await api('feed',{mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;}catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
-$('refresh').onclick=()=>{if(mode==='moderation')return loadModeration();if(mode==='privacy')return loadPrivacy();if(mode==='verification')return loadVerification();if(mode==='all'||mode==='following')void loadStories();return loadFeed();};$('more').onclick=()=>loadFeed(true);
-function render(){const box=$('posts');clipObserver?.disconnect();box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='clips'?'No B-Clips yet. Create the first one.':mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
+// Explore uses real public activity; no synthetic trends or creators.
+let discoveryLoading=false;
+function initExplore(){
+ $('discoveryPanel').hidden=false;
+ $('discoveryQuery').value=exploreQuery;
+ $('topicSection').hidden=!!exploreQuery;
+ $('creatorTitle').textContent=exploreQuery?'People':'Creators to discover';
+ $('exploreResultsTitle').textContent=exploreQuery?'Results for '+exploreQuery:'Discover posts';
+ if(exploreQuery.startsWith('@')){$('exploreResultsTitle').parentElement.hidden=true;$('posts').hidden=true;}
+ for(const link of $('exploreFilters').querySelectorAll('a')){
+   link.href=exploreHref(exploreQuery,link.dataset.filter);
+   if(link.dataset.filter===exploreFilter)link.setAttribute('aria-current','page');
+ }
+ void loadDiscovery();
+}
+async function loadDiscovery(){
+ if(discoveryLoading)return;discoveryLoading=true;$('discoveryStatus').textContent='';
+ try{
+   const {people,topics}=await api('discover_summary',{q:exploreQuery});
+   const tags=$('discoveryTopics');tags.replaceChildren();
+   for(const t of topics){
+     const link=el('a','topicChip');link.href=exploreHref('#'+t.tag,'latest');
+     const glyph=el('span','topicGlyph','#');glyph.setAttribute('aria-hidden','true');
+     const info=el('span','topicMeta');info.append(el('strong','','#'+t.tag),el('small','',t.posts+' '+(t.posts===1?'post':'posts')));
+     link.append(glyph,info);tags.append(link);
+   }
+   if(!topics.length&&!exploreQuery){const empty=el('p','discoveryEmpty','Trending topics appear as people share hashtags.');tags.replaceChildren(empty);empty.classList.add('topicEmpty');}
+   const creators=$('discoveryCreators');creators.replaceChildren();creators.classList.toggle('noCreators',!people.length);
+   for(const p of people){
+     const card=el('article','creatorCard'),picture=avatar(p.username,p.avatar_version),title=el('span','nameRow');
+     title.append(profileLink(p.username,p.display_name));addBadge(title,p.red_verified,p.verification);
+     const photoLink=profileLink(p.username,'','creatorPhotoLink');photoLink.setAttribute('aria-label','View @'+p.username);photoLink.append(picture);
+     card.append(photoLink,title,el('small','','@'+p.username));
+     if(!p.mine){
+       const follow=btn('Follow','creatorFollow');
+       const update=()=>{follow.textContent=p.followed?'Following':p.requested?'Requested':p.private_profile?'Request to follow':'Follow';follow.setAttribute('aria-pressed',String(!!(p.followed||p.requested)));};
+       update();follow.onclick=async()=>{follow.disabled=true;try{const r=await api('follow',{username:p.username,active:!p.followed&&!p.requested});p.followed=r.followed;p.requested=r.requested;update();}catch(e){$('discoveryStatus').textContent=e.message;}finally{follow.disabled=false;}};
+       card.append(follow);
+     }
+     creators.append(card);
+   }
+   if(!people.length)creators.append(el('p','discoveryEmpty',exploreQuery?'No matching people.':'New public creators will appear here as they share posts.'));
+ }catch(e){$('discoveryStatus').textContent=e.message;}
+ finally{discoveryLoading=false;}
+}
+function postTextWithTags(text){
+ const p=el('p','postText'),pattern=/(^|[^a-z0-9_])(#([a-z0-9_]{2,32}))(?![a-z0-9_])/gi;
+ let last=0;
+ for(const m of text.matchAll(pattern)){
+   const at=m.index+m[1].length;
+   p.append(document.createTextNode(text.slice(last,at)));
+   const a=el('a','postHashtag',m[2]);a.href=exploreHref(m[2].toLowerCase(),'latest');p.append(a);last=at+m[2].length;
+ }
+ p.append(document.createTextNode(text.slice(last)));return p;
+}
+async function loadFeed(append=false){if(busy||mode==='explore'&&exploreQuery.startsWith('@'))return;busy=true;$('refresh').disabled=$('more').disabled=true;setStatus('');try{const ranked=mode==='all'||mode==='explore';
+const r=ranked?await api('discover_feed',{kind:mode==='all'?'recommended':exploreFilter,q:mode==='explore'?exploreQuery:'',exclude:append?posts.map(p=>String(p.id)):[]}):await api('feed',{mode:mode==='latest'?'all':mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;}catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
+$('refresh').onclick=()=>{if(mode==='explore')void loadDiscovery();if(mode==='moderation')return loadModeration();if(mode==='privacy')return loadPrivacy();if(mode==='verification')return loadVerification();if(mode==='all'||mode==='latest'||mode==='following')void loadStories();return loadFeed();};$('more').onclick=()=>loadFeed(true);
+function render(){const box=$('posts');clipObserver?.disconnect();box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='explore'?(exploreQuery?'No matching public posts.':exploreFilter==='popular'?'No popular posts this week. Try Latest.':exploreFilter==='clips'?'No public B-Clips yet.':'No public posts yet.'):mode==='clips'?'No B-Clips yet. Create the first one.':mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
 function attachComments(post,panel,toggle,updateCount){
  const list=el('div','commentList'),form=el('form','commentForm'),input=el('input');
  const send=el('button','','Send'),older=btn('Show older comments','quiet olderComments');
@@ -545,7 +604,7 @@ function renderPost(p){
  });
  const save=btn('');const saveIcon=el('i','toolIcon saveIcon');saveIcon.setAttribute('aria-hidden','true');save.append(saveIcon);const updateSave=()=>{save.setAttribute('aria-label',p.saved?'Remove from saved posts':'Save post');save.title=p.saved?'Remove from saved posts':'Save post';save.classList.toggle('saved',!!p.saved);save.setAttribute('aria-pressed',String(!!p.saved));};updateSave();
  save.onclick=async()=>{if(save.disabled)return;save.disabled=true;try{const r=await api('save',{postId:p.id,active:!p.saved});p.saved=r.saved;updateSave();if(mode==='saved'&&!p.saved){posts=posts.filter(x=>x.id!==p.id);article.remove();if(!posts.length)render();}}catch(e){setStatus(e.message);}finally{save.disabled=false;}};
- actions.append(comment,like,save);if(!p.mine){actions.append(privateLink(p.username));const report=btn('Report','action reportAction');report.onclick=()=>openReport(p.id);actions.append(report);}article.append(head);if(p.body)article.append(el('p','postText',p.body));if(p.has_photo){
+ actions.append(comment,like,save);if(!p.mine){actions.append(privateLink(p.username));const report=btn('Report','action reportAction');report.onclick=()=>openReport(p.id);actions.append(report);}article.append(head);if(p.body)article.append(postTextWithTags(p.body));if(p.has_photo){
  const link=el('a','postMedia');link.href='/post-photo?id='+encodeURIComponent(p.id);link.target='_blank';link.rel='noopener';link.setAttribute('aria-label','Open photo in full size');
  const image=el('img','postImage');image.src=link.href;image.alt=p.photo_alt||'Photo shared by @'+p.username;image.loading='lazy';image.decoding='async';image.onerror=()=>{link.replaceChildren(el('span','photoUnavailable','Photo unavailable'));link.removeAttribute('href');};link.append(image);article.append(link);
  }
