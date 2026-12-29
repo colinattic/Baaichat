@@ -1,3 +1,4 @@
+import {withMediaQuota} from './media-quota.mjs';
 import {randomUUID} from 'node:crypto';
 const calls=new Map();
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status})};
@@ -81,20 +82,28 @@ export async function groupAction(pool,user,b,validEncrypted,getIce){
    ORDER BY a.id`,[uid,id]);
  if(!members.length){live(id)?.delete(uid);fail('Group unavailable.',403);}
  if(action==='history'){
-  const result=await pool.query(`SELECT t.id,t.sender,t.created_at,t.envelopes->>$1::text AS payload
+  const result=await pool.query(`SELECT t.id,t.sender,t.created_at,CASE WHEN octet_length(t.envelopes->>$1::text)<=9000 THEN t.envelopes->>$1::text END AS payload
    FROM bc_group_text t WHERE t.gid=$2 AND t.envelopes ? $1::text AND t.created_at>=now()-interval '7 days'
    AND NOT bc_blocked($1::uuid,t.sender) ORDER BY t.id DESC LIMIT 60`,[uid,id]);
   const rows=result.rows;
   if(rows.length&&b.read===true)await pool.query('UPDATE bc_members SET seen=GREATEST(seen,$3) WHERE gid=$1 AND uid=$2 AND seen<$3',[id,uid,rows[0].id]);
   return {members,items:rows.reverse(),online:live(id)?.size||0};
  }
+ if(action==='payload'){
+  if(typeof b.messageId!=='string'||!/^[1-9][0-9]{0,18}$/.test(b.messageId)||BigInt(b.messageId)>9223372036854775807n)fail('Invalid message.');
+  const result=await pool.query(`SELECT t.envelopes->>$1::text AS payload FROM bc_group_text t JOIN bc_members m ON m.gid=t.gid AND m.uid=$1::uuid AND m.joined IS NOT NULL
+    JOIN accounts a ON a.id=t.sender WHERE t.gid=$2 AND t.id=$3 AND t.envelopes ? $1::text AND t.created_at>=now()-interval '7 days' AND a.suspended_at IS NULL AND NOT bc_blocked($1::uuid,t.sender)`,[uid,id,b.messageId]);
+  if(!result.rows[0]?.payload)fail('Attachment unavailable.',404);
+  return result.rows[0];
+ }
  if(action==='send'){
   if(members.length<2||!b.copies||Object.keys(b.copies).length!==members.length||
-   members.some(m=>!m.key||!validEncrypted(b.copies[m.id])||b.copies[m.id].length>9000))fail('Members changed. Refresh and try again.');
-  const result=await pool.query(`INSERT INTO bc_group_text(gid,sender,envelopes)
+   members.some(m=>!m.key||!validEncrypted(b.copies[m.id])||b.copies[m.id].length>960000))fail('Members changed. Refresh and try again.');
+  const serialized=JSON.stringify(b.copies);
+  const result=await withMediaQuota(pool,uid,Buffer.byteLength(serialized)+100,db=>db.query(`INSERT INTO bc_group_text(gid,sender,envelopes)
    SELECT $1,$2,$3::jsonb WHERE NOT EXISTS(SELECT 1 FROM bc_members m WHERE m.gid=$1 AND m.joined IS NOT NULL
     AND m.uid<>$2 AND NOT bc_can_contact($2,m.uid,'dm'))
-   AND (SELECT array_agg(uid ORDER BY uid) FROM bc_members WHERE gid=$1 AND joined IS NOT NULL)=$4::uuid[] RETURNING id`,[id,uid,JSON.stringify(b.copies),members.map(m=>m.id)]);
+   AND (SELECT array_agg(uid ORDER BY uid) FROM bc_members WHERE gid=$1 AND joined IS NOT NULL)=$4::uuid[] RETURNING id`,[id,uid,serialized,members.map(m=>m.id)]));
   if(!result.rowCount)fail('Group membership or privacy changed.',403);
   return {ok:true};
  }

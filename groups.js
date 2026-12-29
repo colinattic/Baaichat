@@ -3,7 +3,8 @@
  const el=(tag,text,cls='')=>{const node=document.createElement(tag);node.className=cls;node.textContent=text;return node};
  const status=text=>$('gStatus').textContent=text;
  let readVersion=0,current=null,members=[],last='',call=null,starting=false,version=0,loading=false,listSig='';
- const keys=new Map();
+ const keys=new Map(),fileUrls=new Set();
+ const releaseFiles=()=>{for(const u of fileUrls)URL.revokeObjectURL(u);fileUrls.clear();};
  function action(text,run,cls){
   const btn=el('button',text,cls);
   btn.onclick=async()=>{btn.disabled=true;try{await run();}catch(e){status(e.message);}finally{btn.disabled=false;}};
@@ -55,17 +56,27 @@
    $('gJoin').disabled=starting||members.length<2;
    const sig=r.items.map(m=>m.id).join(',')+JSON.stringify(members);
    if(last===sig)return;
-   const log=$('gLog'),frag=document.createDocumentFragment();
+   const log=$('gLog'),frag=document.createDocumentFragment();BaaiFiles.release(log,fileUrls);
    if(!r.items.length)frag.append(el('small',members.length<2?'Waiting for someone to accept.':'Send the first message. Only current members receive it.'));
    for(const item of r.items){
     const m=members.find(x=>x.id===item.sender);
     const bubble=el('article','',item.sender===me.id?'mine':'');
     bubble.append(el('small',(m?'@'+m.username:'Former member')+' · '+new Date(item.created_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})));
-    try{
-     const v=await C.open(await key(m),item.sender,'group:'+id+':'+me.id,item.payload);
-     if(typeof v.text!=='string')throw Error();
-     bubble.append(document.createTextNode(v.text));
-    }catch{bubble.append('Encrypted message unavailable');}
+    const show=async payload=>{
+     const v=await C.open(await key(m),item.sender,'group:'+id+':'+me.id,payload);
+     if(n!==version)return;
+     if(typeof v.text==='string')bubble.append(document.createTextNode(v.text));
+     else BaaiFiles.render(v,bubble,fileUrls,BaaiFiles.groupLimit);
+    };
+    if(item.payload){
+     try{await show(item.payload);}catch{bubble.append('Encrypted message unavailable');}
+    }else{
+     const button=action('Open encrypted attachment',async()=>{
+      const result=await api('payload',{id,messageId:String(item.id)});
+      if(n!==version||!bubble.isConnected)return;
+      await show(result.payload);button.remove();
+     },'fileLoad');bubble.append(button);
+    }
     frag.append(bubble);
    }
    if(n!==version||read!==readVersion)return;
@@ -173,7 +184,7 @@
   $(id).onclick=()=>{const t=call?.media.getTracks().find(t=>t.kind===type);if(t){t.enabled=!t.enabled;$(id).setAttribute('aria-pressed',String(!t.enabled));$(id).textContent=t.enabled?yes:no;}};
  }
  function back(){
-  version++;end();current=null;members=[];last='';$('gText').value='';$('gLog').replaceChildren();status('');
+  version++;groupFileUI.clear();releaseFiles();end();current=null;members=[];last='';$('gText').value='';$('gLog').replaceChildren();status('');
   $('groupTitle').textContent='Groups';$('groupBack').hidden=true;$('gHome').hidden=false;$('gRoom').hidden=true;void refresh();
  }
  $('gLeave').onclick=async()=>{
@@ -182,6 +193,17 @@
  };
  $('groupOpen').onclick=()=>{dlg.showModal();void refresh();};
  $('groupBack').onclick=back;$('groupClose').onclick=()=>dlg.close();dlg.onclose=back;
- window.addEventListener('pagehide',()=>{version++;end();});
+ window.addEventListener('pagehide',()=>{version++;releaseFiles();end();});
+ const groupFileUI=BaaiFiles.setup({
+  button:$('groupFileAttach'),input:$('groupFileInput'),panel:$('groupFilePanel'),caption:$('groupFileCaption'),send:$('groupFileSend'),cancel:$('groupFileCancel'),
+  max:BaaiFiles.groupLimit,scope:()=>version,canSend:()=>!!current&&!!ownKey&&members.length>=2,
+  report:status,
+  submit:async value=>{
+   const g=current,copies={};
+   for(const m of members)copies[m.id]=await C.seal(await key(m),me.id,'group:'+g.id+':'+m.id,value);
+   if(current!==g)return;
+   await api('send',{id:g.id,copies});if(current===g)await history();
+  }
+ });
  setInterval(()=>{if(!document.hidden&&me){if(current)void history();else void refresh();}},3200);
 })();

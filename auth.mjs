@@ -1,3 +1,4 @@
+import {withMediaQuota} from './media-quota.mjs';
 import {initGroups,groupAction} from './groups.mjs';
 import {createCallPush} from './push.mjs';
 let push;
@@ -83,7 +84,7 @@ function validMessageKey(key){
  try{const der=Buffer.from(key,'base64');if(der.toString('base64')!==key)return false;const pub=createPublicKey({key:der,format:'der',type:'spki'});return pub.asymmetricKeyType==='ec'&&pub.asymmetricKeyDetails?.namedCurve==='prime256v1'&&pub.export({type:'spki',format:'der'}).equals(der);}catch{return false;}
 }
 function validEncrypted(payload){
- if(typeof payload!=='string'||payload.length>700000)return false;
+ if(typeof payload!=='string'||payload.length>3800000)return false;
  try{const e=JSON.parse(payload);return e.v===1&&typeof e.s==='string'&&/^[A-Za-z0-9+/]{43}=$/.test(e.s)&&typeof e.i==='string'&&/^[A-Za-z0-9+/]{16}$/.test(e.i)&&typeof e.c==='string'&&e.c.length>=24&&e.c.length%4===0&&/^[A-Za-z0-9+/]+={0,2}$/.test(e.c)&&Object.keys(e).sort().join(',')==='c,i,s,v';}catch{return false;}
 }
 export async function messages(caller,b){
@@ -95,7 +96,7 @@ export async function messages(caller,b){
  }
  if(b.action==='payload'){
   if(typeof b.id!=='string'||!/^([1-9][0-9]{0,18})$/.test(b.id)||BigInt(b.id)>9223372036854775807n)throw dmError('Invalid message.');
-  const r=await pool.query("SELECT encrypted_payload FROM private_test_messages WHERE id=$1 AND (sender=$2 OR recipient=$2) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days'",[b.id,caller.id]);
+  const r=await pool.query("SELECT encrypted_payload FROM private_test_messages WHERE id=$1 AND (sender=$2 OR recipient=$2) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=sender AND a.suspended_at IS NULL) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=recipient AND a.suspended_at IS NULL) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days'",[b.id,caller.id]);
   if(!r.rows[0]?.encrypted_payload)throw dmError('Message unavailable.',404);
   return {payload:r.rows[0].encrypted_payload};
  }
@@ -108,7 +109,7 @@ export async function messages(caller,b){
  }
  if(b.action==='history'){
   const contact=await findContact(b.username,caller);
-  const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at, encrypted_payload IS NOT NULL AS encrypted FROM private_test_messages
+  const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at, encrypted_payload IS NOT NULL AS encrypted,COALESCE(octet_length(encrypted_payload)>700000,false) AS large FROM private_test_messages
   WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days' ORDER BY id DESC LIMIT 100`,[caller.id,contact.id]);
   return {messages:r.rows.reverse(),contact:{id:contact.id,username:contact.username,key:contact.message_key,red_verified:contact.red_verified,verification:contact.verification}};
  }
@@ -124,21 +125,17 @@ export async function messages(caller,b){
   const own=await pool.query('SELECT message_key FROM accounts WHERE id=$1',[caller.id]);
   if(!own.rows[0]?.message_key||!contact.message_key)throw dmError('Both participants must enable encryption first.',409);
   if(b.senderId!==caller.id||b.recipientId!==contact.id||b.senderKey!==own.rows[0].message_key||b.recipientKey!==contact.message_key)throw dmError('Encryption session changed. Refresh and try again.',409);
-  if(b.encrypted.length>16000){
-   const quota=await pool.query("SELECT COALESCE(sum(octet_length(encrypted_payload)),0) AS bytes FROM private_test_messages WHERE sender=$1 AND created_at>=now()-interval '7 days'",[caller.id]);
-   if(Number(quota.rows[0].bytes)+b.encrypted.length>6000000)throw dmError('Voice storage limit reached. Try again when old messages expire.',429);
-  }
   const storyId=b.storyId??null;
   if(storyId!==null&&(typeof storyId!=='string'||!/^[1-9][0-9]{0,18}$/.test(storyId)||BigInt(storyId)>9223372036854775807n))
     throw dmError('Invalid story.');
   // Check access and the intended author at send time, even if the story was opened earlier.
-  const r=await pool.query(`
+  const r=await withMediaQuota(pool,caller.id,b.encrypted.length,db=>db.query(`
     INSERT INTO private_test_messages(sender,recipient,kind,body,encrypted_payload)
     SELECT $1::uuid,$2::uuid,'text','[Encrypted message]',$3::text
     WHERE bc_can_contact($1,$2,'dm') AND ($4::bigint IS NULL OR EXISTS(
       SELECT 1 FROM stories s WHERE s.id=$4 AND s.author=$2 AND s.removed_at IS NULL
         AND s.expires_at>now() AND bc_can_view($1,s.author)))
-    RETURNING id,created_at`,[caller.id,contact.id,b.encrypted,storyId]);
+    RETURNING id,created_at`,[caller.id,contact.id,b.encrypted,storyId]));
   if(!r.rowCount)throw dmError(storyId?'Story unavailable or private replies are off.':'This account is not accepting messages.',403);
   return {message:r.rows[0]};
  }

@@ -5,7 +5,7 @@ import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {groups,managePush,sendCallPush,callFace,missedHistory,missedCall,account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,commentMedia,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook} from './auth.mjs';
 await initialize();
-const assets = new Map(await Promise.all([['/groups.js','groups.js','text/javascript'],['/groups.css','groups.css','text/css'],['/app.webmanifest','app.webmanifest','application/manifest+json'],['/app-icon.svg','app-icon.svg','image/svg+xml'],['/call-alerts.js','call-alerts.js','text/javascript'],['/phone.svg','phone.svg','image/svg+xml'],['/ring.css','ring.css','text/css'],['/ring.js','ring.js','text/javascript'],['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
+const assets = new Map(await Promise.all([['/attachments.js','attachments.js','text/javascript'],['/attachments.css','attachments.css','text/css'],['/groups.js','groups.js','text/javascript'],['/groups.css','groups.css','text/css'],['/app.webmanifest','app.webmanifest','application/manifest+json'],['/app-icon.svg','app-icon.svg','image/svg+xml'],['/call-alerts.js','call-alerts.js','text/javascript'],['/phone.svg','phone.svg','image/svg+xml'],['/ring.css','ring.css','text/css'],['/ring.js','ring.js','text/javascript'],['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
 const typingKey=(sender,recipient)=>sender+':'+recipient;
 const turnKey=process.env.TURN_KEY_ID?.trim(), turnSecret=process.env.TURN_KEY_API_TOKEN?.trim();
@@ -59,7 +59,7 @@ function closeRoom(r,reason){
 function prune(){const now=Date.now(); for(const [id,r] of rooms)if(!r.closed&&r.target&&!r.keys[1]&&r.until<=now)closeRoom(r,"unanswered");else if(r.expires<now||now-r.last>10*60e3){closeRoom(r);rooms.delete(id);}for(const [id,l] of limits)if(l.until<now)limits.delete(id);for(const [id,expires] of typing)if(expires<=now)typing.delete(id);}
 setInterval(prune,60000).unref();
 async function body(req,max=65536){let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>max)throw Error('large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString());}
-let clipUploadBusy=0,clipReadBusy=0;
+let clipUploadBusy=0,clipReadBusy=0,largeMessageBusy=0;
 const server=http.createServer(async(req,res)=>{
 res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Cache-Control','no-store');res.setHeader('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 const path=req.url.split('?')[0];
@@ -139,13 +139,20 @@ if(req.method==='POST'&&path==='/api/comment-upload'){
 if(req.method!=='POST'||!['/api/groups','/api/call','/api/account','/api/messages','/api/social','/api/stories','/api/privacy','/api/verification'].includes(path))return json(res,404,{error:'Not found'});
 if(req.headers['sec-fetch-site'] && req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
 if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
-let b;try{b=await body(req,path==='/api/groups'?45000:path==='/api/messages'?750000:path==='/api/social'?490000:65536);}catch{return json(res,400,{error:'Invalid request'});}
+const largeMessageRequest=['/api/groups','/api/messages'].includes(path)&&(!req.headers['content-length']||Number(req.headers['content-length'])>65536);
+if(largeMessageRequest){
+ if(!available||!await user(req).catch(()=>null))return json(res,401,{error:'Sign in required'});
+ if(Number(req.headers['content-length'])>4000000)return json(res,413,{error:'Attachment is too large'});
+ if(largeMessageBusy>=4)return json(res,429,{error:'Upload service busy. Try again shortly.'});
+ largeMessageBusy++;res.once('close',()=>largeMessageBusy--);
+}
+let b;try{b=await body(req,path==='/api/groups'?4000000:path==='/api/messages'?4000000:path==='/api/social'?490000:65536);}catch{return json(res,400,{error:'Invalid request'});}
 if(!b||typeof b!=='object')return json(res,400,{error:'Invalid request'});
 if(path==='/api/account'){try{return json(res,200,await account(req,res,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Account service unavailable'});}}
 if(!available)return json(res,503,{error:'Account service unavailable'});let caller=null;try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:path==='/api/messages'?'Sign in to view messages':path==='/api/social'?'Sign in to view the feed':'Sign in required'});
 const now=Date.now();prune();
 if(path==='/api/groups'){
- const cap={list:45,create:4,accept:20,leave:24,send:40,history:70,join:5,poll:180,signal:200,hangup:15};
+ const cap={list:45,create:4,accept:20,leave:24,send:40,history:70,payload:40,join:5,poll:180,signal:200,hangup:15};
  if(!Object.hasOwn(cap,b.action)||typeof b.action!=='string')return json(res,400,{error:'Unsupported action'});
  if(!takeLimit('group:'+caller.id+':'+b.action,cap[b.action],now))return json(res,429,{error:'Please try again shortly.'});
  try{const result=await groups(caller,b,()=>iceServers(req,res,caller,now));if(result)return json(res,200,result);return;}
