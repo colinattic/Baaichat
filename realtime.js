@@ -18,6 +18,7 @@
   account=user;
   get('topUser').hidden=!user;
   get('identity').textContent=user?'@'+user.username:'';
+  window.bcHeaderAccount(user);
   get('adminNav').hidden=get('adminTop').hidden=!(user?.is_moderator&&user.red_verified);
   for(const id of ['mobileProfile','myProfileButton'])get(id).href=user?'/feed?profile='+encodeURIComponent(user.username):'/feed';
   void update();

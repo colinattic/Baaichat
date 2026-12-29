@@ -324,13 +324,6 @@ html { scroll-padding-block: 78px 12px; }
 
 /* Shared black-and-gold brand surfaces. Gold text on white uses a darker accessible shade. */
 :root{--brand-gold:#d4af37;--brand-gold-light:#e9c667;--brand-black:#141414;color-scheme:light}
-body>header{background:var(--brand-black);color:#fff;border-bottom-color:#3c3321}
-body>header .top .brand{color:#fff;background:none;background-clip:initial}
-body>header .top .brand span{color:var(--brand-gold-light);background:none;background-clip:initial}
-body>header .topContext,body>header .user,body>header .quiet{color:#e2ddcf}
-body>header .quiet:hover{background:#373020;color:var(--brand-gold-light)}
-body>header .notificationBell{background:#23211c;border-color:#615132;color:var(--brand-gold-light)}
-body>header .notificationBell:hover{background:#382f20;color:#fff}
 .sectionNav a[aria-current=page]{background:#f7edd3;color:#72510b}
 .newPost,#publish,#mobilePost,#saveProfile,#savePrivacy,#uploadClip{background:var(--brand-gold);color:#171717}
 .newPost:hover,#publish:hover,#mobilePost:hover,#saveProfile:hover,#savePrivacy:hover,#uploadClip:hover{background:#e7c35e;color:#171717}
@@ -339,5 +332,61 @@ body>header .notificationBell:hover{background:#382f20;color:#fff}
 .storyRing.seen{background:#dedbd3}
 #storyReplyError{color:#fca5a5}
 
-/* Keep signed-in account name readable on the dark brand header. */
-body>header .user #identity{color:#e2ddcf}
+
+/* Shared app header: an unobtrusive utility bar, with one consistent account menu. */
+.appHeader{position:sticky;top:0;z-index:50;background:#151515;color:#f6f5f2;border-bottom:1px solid #373126;box-shadow:0 2px 12px #15151512}
+.appHeader .top{max-width:1280px;height:60px;min-height:60px;padding:0 24px;display:flex;justify-content:space-between;align-items:center;gap:14px}
+.appHeader .brand{display:inline-flex;align-items:center;gap:9px;flex:none;width:max-content;min-height:42px;text-decoration:none;letter-spacing:-.65px;font-size:22px;font-weight:730;line-height:1;color:#f6f5f2;background:none;background-clip:initial}
+.appHeader .brand .brandMark{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:9px;background:#211e18;border:1px solid #574627}
+.appHeader .brandMark img{display:block;width:25px;height:25px;border-radius:5px}
+.appHeader .brand .brandWord{color:#f6f5f2;background:none;background-clip:initial}
+.appHeader .brand .brandWord span{color:#e9c667;background:none;background-clip:initial}
+.appHeader .user{display:flex;justify-content:flex-end;align-items:center;gap:10px;max-width:none;min-width:0;font-size:13px;font-weight:550;color:#e7e5df}
+.appHeader .user span{max-width:none;overflow:visible}
+.appHeader .adminTop{display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:none;height:36px;padding:0 12px;border-radius:8px;border:1px solid #51462e;background:transparent;color:#e9c667;font-size:12px;line-height:1;font-weight:650;text-decoration:none}
+.appHeader .adminTop:hover{background:#28241c;border-color:#a98a42;color:#f6dfa0}
+.appHeader .adminTop .navIcon{width:18px;height:18px;transform:scale(.8);flex:none}
+.appHeader .notificationBell{width:38px;height:38px;flex:none;display:grid;place-items:center;padding:0;border:1px solid transparent;border-radius:9px;background:transparent;color:#dfddd5;position:relative}
+.appHeader .notificationBell:hover{background:#27251e;color:#e9c667;border-color:#51462e}
+.appHeader .notificationBell .navIcon{transform:scale(.86)}
+.appHeader .notificationBell .notificationCount{right:0;top:0;background:#e9c667;color:#171717;border:2px solid #151515;min-width:18px;height:18px;line-height:14px;padding:0 3px;font-size:10px;font-weight:750}
+.appHeader .accountMenu{position:relative;min-width:0;flex:none;max-width:min(285px,44vw);border-left:1px solid #38352e;padding-left:11px}
+.appHeader .accountMenu summary{display:flex;align-items:center;gap:9px;min-height:42px;padding:4px 7px;border:1px solid transparent;border-radius:10px;cursor:pointer;color:#f6f5f2;list-style:none;min-width:0;user-select:none}
+.appHeader .accountMenu summary::-webkit-details-marker{display:none}
+.appHeader .accountMenu[open] summary,.appHeader .accountMenu summary:hover{background:#23211c;border-color:#40372a}
+.appHeader .headerAvatar{display:grid;place-items:center;flex:none;background:#242118;border:1px solid #6d5932;color:#e9c667;width:31px;height:31px;border-radius:50%;font-size:11px;font-weight:750;line-height:1;letter-spacing:.2px}
+.appHeader .accountIdentity{display:flex;align-items:center;gap:5px;min-width:0;max-width:150px;color:#e7e5df;line-height:1.3;font-weight:600}
+.appHeader .headerUsername{overflow:hidden!important;text-overflow:ellipsis;white-space:nowrap;min-width:0;font-size:13px}
+.appHeader .accountIdentity .redBadge{width:13px;min-width:13px;height:13px;min-height:13px;flex:none;margin:0}
+.appHeader .accountChevron{width:7px;height:7px;flex:none;border-right:1.5px solid #aea99f;border-bottom:1.5px solid #aea99f;transform:rotate(45deg);margin:0 4px 3px 1px}
+.appHeader .accountMenu[open] .accountChevron{transform:rotate(225deg);margin-bottom:-3px}
+.appHeader .accountPopover{position:absolute;top:calc(100% + 10px);right:0;z-index:100;width:min(248px,calc(100vw - 24px));padding:6px;background:#fff;color:#171717;border:1px solid #e3dfd6;border-radius:12px;box-shadow:0 12px 40px #11111126}
+.appHeader .accountMenuHeading{display:flex;flex-direction:column;gap:4px;padding:12px 12px 13px;border-bottom:1px solid #eeeae3;margin-bottom:4px}
+.appHeader .accountMenuHeading span{font-size:11px;font-weight:500;color:#777;line-height:1.2}
+.appHeader .accountMenuHeading strong{font-size:13px;font-weight:700;color:#171717;overflow-wrap:anywhere;line-height:1.4}
+.appHeader .accountPopover a,.appHeader .accountPopover button{width:100%;display:flex;align-items:center;gap:10px;min-height:42px;padding:10px 12px;background:transparent;color:#242424;text-align:left;font-size:13px;font-weight:600;line-height:1.3;border-radius:7px;text-decoration:none}
+.appHeader .accountPopover a:hover,.appHeader .accountPopover button:hover{background:#f8efdb;color:#72510b}
+.appHeader .accountPopover .navIcon{width:18px;height:18px;flex:none;transform:scale(.85);color:#806329}
+.appHeader .accountPopover #logout{margin-top:4px;border-top:1px solid #eeeae3;border-radius:0 0 7px 7px;color:#79580f}
+.appHeader a:focus-visible,.appHeader button:focus-visible,.appHeader summary:focus-visible{outline:2px solid #e9c667;outline-offset:2px}
+@media(min-width:681px){.left{top:78px;height:calc(100vh - 98px)}.right{top:60px}}
+@media(max-width:900px){.appHeader .top{padding:0 17px}.appHeader .accountIdentity{max-width:120px}}
+@media(max-width:680px){
+ .appHeader .top{height:56px;min-height:56px;padding:0 12px;gap:8px}
+ .appHeader .brand{font-size:21px;gap:7px;min-height:44px}
+ .appHeader .brand .brandMark{width:29px;height:29px;border-radius:8px}
+ .appHeader .brandMark img{width:23px;height:23px}
+ .appHeader .user{gap:5px;max-width:none}
+ .appHeader .adminTop{width:40px;height:44px;padding:0}
+ .appHeader .adminTop span{display:none}
+ .appHeader .notificationBell{width:40px;height:44px}
+ .appHeader .accountMenu{max-width:none;padding-left:5px}
+ .appHeader .accountMenu summary{height:44px;padding:3px 5px;gap:6px}
+ .appHeader .accountMenu .accountIdentity{display:none}
+ .appHeader .headerAvatar{width:30px;height:30px}
+ .appHeader .accountChevron{margin-right:1px}
+}
+@media(max-width:360px){.appHeader .brand{font-size:19px;gap:5px}.appHeader .top{padding-inline:9px;gap:5px}.appHeader .user{gap:2px}.appHeader .adminTop,.appHeader .notificationBell{width:36px}}
+/* Keep the account name legible over the dark header even on message pages. */
+.appHeader #identity{color:#e7e5df}
+.appHeader .accountPopover{max-height:calc(100dvh - 74px);overflow-y:auto}

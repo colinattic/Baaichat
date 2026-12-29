@@ -35,3 +35,9 @@ body{background:white;color:#171717;font-family:Inter,ui-sans-serif,-apple-syste
 .stage #status{color:white;padding:0;min-width:0}
 
 .message-row.mine .bubble{background:#171717;color:#fff}
+
+/* Align the conversation workspace with the slimmer shared utility header. */
+@media(min-width:681px){.rtLayout main{padding-top:14px;padding-bottom:14px}.workspace{height:calc(100dvh - 89px)}}
+@media(max-width:680px){.workspace{height:calc(100dvh - 111px - max(9px,env(safe-area-inset-bottom)))}}
+@media(min-width:681px){.rtLayout .left{overflow:hidden}.rtLayout .sectionNav{min-height:0;overflow-y:auto;scrollbar-width:thin}.rtLayout .newPost{flex-shrink:0;margin-top:12px}}
+@media(min-width:681px){.rtLayout .left>.sectionNav{flex:0 1 auto}.rtLayout .sectionNav>a,.rtLayout .sectionNav>button{flex-shrink:0}}
