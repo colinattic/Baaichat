@@ -66,6 +66,6 @@ const fileUI=BaaiFiles.setup({
   finally{sendBusy=false;encryptionLabel();}
  }
 });
-(async()=>{try{const r=await request('/api/account','me');me=r.user;if(!me){$('loginNeeded').hidden=false;return;}window.rtAccount(me);redMark($('identity'),me.red_verified,me.verification);try{ownKey=await C.identity(me.id);await api('key_register',{key:ownKey.publicKey});}catch(e){ownKey=null;ownError=e.message;}$('workspace').hidden=false;renderContacts();await refresh();const requested=new URLSearchParams(location.search).get('to');if(requested&&/^[a-z0-9_]{3,32}$/.test(requested)){try{const result=await api('find',{username:requested});openThread(result.contact.username);}catch(e){$('sidebarStatus').textContent=e.message;}}setInterval(refresh,1600);}catch{$('loginNeeded').hidden=false;}})();
+(async()=>{try{const r=await request('/api/account','me');me=r.user;if(!me){$('loginNeeded').hidden=false;window.bcAuthNavigation.requireSignIn();return;}window.rtAccount(me);redMark($('identity'),me.red_verified,me.verification);try{ownKey=await C.identity(me.id);await api('key_register',{key:ownKey.publicKey});}catch(e){ownKey=null;ownError=e.message;}$('workspace').hidden=false;renderContacts();await refresh();const requested=new URLSearchParams(location.search).get('to');if(requested&&/^[a-z0-9_]{3,32}$/.test(requested)){try{const result=await api('find',{username:requested});openThread(result.contact.username);}catch(e){$('sidebarStatus').textContent=e.message;}}setInterval(refresh,1600);}catch{$('loginNeeded').hidden=false;}})();
 
 

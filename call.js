@@ -82,9 +82,10 @@ if(callTarget&&!inviteRoom){$('guestName').textContent='@'+callTarget;$('monogra
 if(inviteRoom){$('start').textContent=audioOnly?'Join audio call':'Join video call';$('guestName').textContent=audioOnly?'Private audio call':'Private video call';say('Private invitation');}
 
 async function accountApi(action,extra={}){const r=await fetch('/api/account',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});const j=await r.json();if(!r.ok)throw Error(j.error);return j;}
-function showAccount(u){$('accountPanel').hidden=!!u;$('signedIn').hidden=!u;window.rtAccount(u);$('start').disabled=!u;}
-async function bootAccount(){try{const r=await accountApi('me');showAccount(r.user);}catch(e){$('accountPanel').hidden=false;$('accountStatus').textContent='Account service is unavailable. Please refresh and try again.';for(const el of $('accountForm').elements)el.disabled=true;$('start').disabled=true;}}
-$('accountForm').addEventListener('submit',async e=>{e.preventDefault();const action=e.submitter?.id==='register'?'register':'login';$('accountStatus').textContent='Please wait…';try{const r=await accountApi(action,{username:$('username').value,password:$('password').value});$('password').value='';showAccount(r.user);$('accountStatus').textContent='';}catch(err){$('accountStatus').textContent=err.message;}});
+$('callSignIn').href=window.bcAuthNavigation.path('login',window.bcAuthNavigation.current());
+$('callCreateAccount').href=window.bcAuthNavigation.path('signup',window.bcAuthNavigation.current());
+function showAccount(u){$('accountPanel').hidden=!!u;$('signedIn').hidden=!u;window.rtAccount(u);$('start').disabled=!u;if(!u)window.bcAuthNavigation.requireSignIn();}
+async function bootAccount(){try{const r=await accountApi('me');showAccount(r.user);}catch(e){$('accountPanel').hidden=false;$('accountStatus').textContent='Account service is unavailable. Please refresh and try again.';$('start').disabled=true;}}
 $('logout').onclick=async()=>{await stop();try{await accountApi('logout');showAccount(null);}catch(e){say(e.message);}};
 bootAccount().then(async()=>{
  if($('signedIn').hidden)return;

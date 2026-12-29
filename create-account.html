@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#f7f7fc">
+<title>Create your account · BaaiChat</title>
+<link rel="icon" href="/app-icon.svg">
+<link rel="stylesheet" href="/auth-page.css">
+<script defer src="/auth-navigation.js"></script>
+<script defer src="/auth-page.js"></script>
+</head>
+<body class="auth-page registration-page">
+<div class="auth-layout">
+<aside class="brand-panel" aria-label="About BaaiChat">
+<a class="wordmark wordmark-light" href="/sign-in">baai<span>chat</span>.</a>
+<div class="brand-copy"><div class="brand-shape" aria-hidden="true"><i></i><b></b><span></span></div>
+<h2>Make it<br>your world.</h2>
+<p>Create a space for your conversations, connections and stories.</p>
+<div class="brand-features">
+ <div><span class="feature-symbol feature-profile" aria-hidden="true"></span><div><strong>A profile that’s yours</strong><small>Choose your display name and username</small></div></div>
+ <div><span class="feature-symbol feature-shield" aria-hidden="true"></span><div><strong>Privacy from the start</strong><small>Decide who sees your content and contacts you</small></div></div>
+ <div><span class="feature-symbol feature-call" aria-hidden="true"></span><div><strong>Stay connected</strong><small>Messages, calls, clips and Stories</small></div></div>
+</div></div>
+<div class="brand-footer">BaaiChat · BAAI MART LTD</div>
+</aside>
+<main class="auth-main">
+<header class="auth-header"><a class="wordmark wordmark-mobile" href="/sign-in">baai<span>chat</span>.</a><p>Already have an account? <a id="signinLink" href="/sign-in">Sign in</a></p></header>
+<div class="auth-form-wrap registration-wrap">
+<div class="form-heading"><h1>Create your account</h1><p>Set up your profile and security preferences. You can update them later.</p></div>
+<form id="authForm" data-mode="signup" data-policy-version="preview-2026-12-29" method="post" action="/create-account">
+<fieldset><legend>Profile details</legend>
+<div class="field-grid"><div class="field"><label for="displayName">Display name</label><input id="displayName" name="displayName" autocomplete="nickname" required maxlength="60" placeholder="Your display name" aria-describedby="displayHint"><small id="displayHint">Shown on your profile.</small></div>
+<div class="field"><label for="username">Username</label><div class="username-field"><span aria-hidden="true">@</span><input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9_]{3,32}" minlength="3" maxlength="32" required placeholder="your_username" aria-describedby="usernameHint"></div><small id="usernameHint">3–32 letters, numbers or underscores.</small></div></div>
+<div class="field"><label for="bio">Bio <span class="optional">(optional)</span></label><textarea id="bio" name="bio" rows="2" maxlength="180" placeholder="A little about yourself" aria-describedby="bioHint"></textarea><small id="bioHint">Up to 180 characters. Don’t include private contact information.</small></div>
+</fieldset>
+<fieldset><legend>Account security</legend>
+<div class="field-grid"><div class="field"><label for="password">Password</label><div class="password-field"><input id="password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required placeholder="Create a password" aria-describedby="passwordHint"><button type="button" class="password-toggle" data-password="password" aria-pressed="false" aria-label="Show password">Show</button></div><small id="passwordHint">At least 12 characters. Use a unique passphrase.</small><p id="passwordLength" class="field-feedback" aria-live="polite"></p></div>
+<div class="field"><label for="confirmPassword">Confirm password</label><div class="password-field"><input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required placeholder="Repeat password"><button type="button" class="password-toggle" data-password="confirmPassword" aria-pressed="false" aria-label="Show confirmed password">Show</button></div><small>Keep your password safe; recovery is not yet available.</small><p id="passwordMatch" class="field-feedback" aria-live="polite"></p></div></div>
+</fieldset>
+<fieldset><legend>Privacy preferences</legend>
+<label class="privacy-choice"><input type="radio" name="visibility" value="private" checked><span><strong>Private account</strong><small>Only approved followers can see your posts, clips and Stories. Your basic profile remains discoverable.</small></span></label>
+<label class="privacy-choice"><input type="radio" name="visibility" value="public"><span><strong>Public profile</strong><small>Signed-in BaaiChat members can view your public content.</small></span></label>
+<div class="field contact-field"><label for="contactPolicy">Who can message or call you?</label><select id="contactPolicy" name="contactPolicy"><option value="following">People I follow</option><option value="everyone">Everyone on BaaiChat</option><option value="nobody">Nobody</option></select><small>You can set separate message and call permissions later.</small></div>
+</fieldset>
+<label class="consent"><input type="checkbox" id="acceptedPolicies" required><span>I agree to the <a href="/terms" target="_blank" rel="noopener noreferrer">Terms of Service</a> and <a href="/community-guidelines" target="_blank" rel="noopener noreferrer">Community Guidelines</a>, and have read the <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Notice</a>.</span></label>
+<p class="form-error" id="authStatus" role="alert" aria-live="polite"></p>
+<button type="submit" class="primary-button" id="submitAuth">Create account</button>
+<noscript><p class="form-error">Enable JavaScript to create your account securely.</p></noscript>
+</form>
+</div>
+<footer class="auth-footer"><a href="/about">About</a><a href="/privacy-policy">Privacy</a><a href="/terms">Terms</a><a href="/support">Help &amp; safety</a><span>BaaiChat</span></footer>
+</main>
+</div>
+</body>
+</html>

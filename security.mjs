@@ -51,13 +51,14 @@ async function activeSession(c,id,sessionHash){
 }
 // Lock the account when issuing sessions so a password change cannot be raced by
 // a login which verified the previous password just before the change.
+export async function issueSessionInTransaction(c,id,credentials,tokenHash,label){
+ const actual=await lockedAccount(c,id);
+ if(!sameCredentials(actual,credentials))throw fail('Account credentials changed. Sign in again.',409);
+ await c.query("INSERT INTO sessions(token_hash,account_id,expires_at,signed_in_at,device_label) VALUES($1,$2,now()+interval '7 days',now(),$3)",[tokenHash,id,label]);
+ await event(c,id,'login',label);
+}
 export function issueSession(pool,id,credentials,tokenHash,label){
- return transaction(pool,async c=>{
-  const actual=await lockedAccount(c,id);
-  if(!sameCredentials(actual,credentials))throw fail('Account credentials changed. Sign in again.',409);
-  await c.query("INSERT INTO sessions(token_hash,account_id,expires_at,signed_in_at,device_label) VALUES($1,$2,now()+interval '7 days',now(),$3)",[tokenHash,id,label]);
-  await event(c,id,'login',label);
- });
+ return transaction(pool,c=>issueSessionInTransaction(c,id,credentials,tokenHash,label));
 }
 function samePassword(candidate,stored){
  return typeof stored==='string'&&/^[0-9a-f]{128}$/.test(stored)&&Buffer.isBuffer(candidate)&&candidate.length===64&&timingSafeEqual(candidate,Buffer.from(stored,'hex'));

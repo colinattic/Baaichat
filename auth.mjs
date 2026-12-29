@@ -1,3 +1,4 @@
+import {initializeOnboarding,validateRegistration,createAccount} from './onboarding.mjs';
 import {initializeSecurity,pruneSecurityEvents,deviceLabel,issueSession,securityAction} from './security.mjs';
 import {initializeSupport,supportAction} from './support.mjs';
 import {withMediaQuota} from './media-quota.mjs';
@@ -39,6 +40,7 @@ await initializeVerification(pool);
 await initializeSupport(pool);
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
 await initializeSecurity(pool);
+await initializeOnboarding(pool);
 push=await createCallPush(pool);
 await pool.query('CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (expires_at)');
 await pool.query("CREATE TABLE IF NOT EXISTS private_test_messages (id BIGSERIAL PRIMARY KEY, sender UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, recipient UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('text','call')), body TEXT NOT NULL CHECK (char_length(body) <= 2000), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), CHECK (sender <> recipient))");
@@ -60,13 +62,23 @@ if(b.action==='logout'){const t=selectCookie(req);if(t)await pool.query('DELETE 
 if(!['register','login'].includes(b.action))throw Object.assign(Error('Invalid action'),{status:400});
 const username=typeof b.username==='string'?b.username.trim().toLowerCase():'',password=b.password;
 if(!/^[a-z0-9_]{3,32}$/.test(username)||typeof password!=='string'||password.length<12||password.length>128)throw Object.assign(Error('Use a username of 3–32 letters, numbers or underscores and a password of 12–128 characters.'),{status:400});
-limit(req,username);let a,credentials;
+limit(req,username);
+const t=randomBytes(32).toString('hex'),tokenHash=hash(t),label=deviceLabel(req.headers['user-agent']);
+let a;
 if(b.action==='register'){
-if(username==='colinattic')throw Object.assign(Error('Username unavailable'),{status:409});
-const salt=randomBytes(16).toString('hex'),passwordHashHex=(await passwordHash(password,salt)).toString('hex');const r=await pool.query('INSERT INTO accounts(id,username,password_hash,salt) VALUES(gen_random_uuid(),$1,$2,$3) ON CONFLICT(username) DO NOTHING RETURNING id,username',[username,passwordHashHex,salt]);if(!r.rowCount)throw Object.assign(Error('Username unavailable'),{status:409});a=r.rows[0];credentials={password_hash:passwordHashHex,salt};
-}else{const r=await pool.query('SELECT id,username,password_hash,salt,red_verified,is_moderator,suspended_at,bc_badge(id) AS verification FROM accounts WHERE username=$1',[username]);a=r.rows[0];const candidate=await passwordHash(password,a?.salt||'dummy-fixed-salt');if(!a||!timingSafeEqual(candidate,Buffer.from(a.password_hash,'hex')))throw Object.assign(Error('Invalid username or password'),{status:401});credentials={password_hash:a.password_hash,salt:a.salt};}
-if(a.suspended_at)throw Object.assign(Error('This account has been suspended by BaaiChat moderation.'),{status:403});
-const t=randomBytes(32).toString('hex');await issueSession(pool,a.id,credentials,hash(t),deviceLabel(req.headers['user-agent']));cookie(res,t,604800);return {user:{id:a.id,username:a.username,red_verified:a.red_verified===true,is_moderator:a.is_moderator===true,verification:a.verification||null}};
+ if(username==='colinattic')throw Object.assign(Error('Username unavailable'),{status:409});
+ const registration=validateRegistration(b),salt=randomBytes(16).toString('hex');
+ const credentials={password_hash:(await passwordHash(password,salt)).toString('hex'),salt};
+ a=await createAccount(pool,username,credentials,registration,tokenHash,label);
+}else{
+ const r=await pool.query('SELECT id,username,password_hash,salt,red_verified,is_moderator,suspended_at,bc_badge(id) AS verification FROM accounts WHERE username=$1',[username]);
+ a=r.rows[0];const candidate=await passwordHash(password,a?.salt||'dummy-fixed-salt');
+ if(!a||!timingSafeEqual(candidate,Buffer.from(a.password_hash,'hex')))throw Object.assign(Error('Invalid username or password'),{status:401});
+ if(a.suspended_at)throw Object.assign(Error('This account has been suspended by BaaiChat moderation.'),{status:403});
+ await issueSession(pool,a.id,{password_hash:a.password_hash,salt:a.salt},tokenHash,label);
+}
+cookie(res,t,604800);
+return {user:{id:a.id,username:a.username,red_verified:a.red_verified===true,is_moderator:a.is_moderator===true,verification:a.verification||null}};
 }
 
 export async function accountSecurity(req,res,actor,b){
