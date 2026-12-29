@@ -3,9 +3,9 @@ import {MAX_CLIP} from './clips.mjs';
 import http from 'node:http';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {managePush,sendCallPush,callFace,missedHistory,missedCall,account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,commentMedia,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook} from './auth.mjs';
+import {groups,managePush,sendCallPush,callFace,missedHistory,missedCall,account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,commentMedia,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook} from './auth.mjs';
 await initialize();
-const assets = new Map(await Promise.all([['/app.webmanifest','app.webmanifest','application/manifest+json'],['/app-icon.svg','app-icon.svg','image/svg+xml'],['/call-alerts.js','call-alerts.js','text/javascript'],['/phone.svg','phone.svg','image/svg+xml'],['/ring.css','ring.css','text/css'],['/ring.js','ring.js','text/javascript'],['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
+const assets = new Map(await Promise.all([['/groups.js','groups.js','text/javascript'],['/groups.css','groups.css','text/css'],['/app.webmanifest','app.webmanifest','application/manifest+json'],['/app-icon.svg','app-icon.svg','image/svg+xml'],['/call-alerts.js','call-alerts.js','text/javascript'],['/phone.svg','phone.svg','image/svg+xml'],['/ring.css','ring.css','text/css'],['/ring.js','ring.js','text/javascript'],['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
 const typingKey=(sender,recipient)=>sender+':'+recipient;
 const turnKey=process.env.TURN_KEY_ID?.trim(), turnSecret=process.env.TURN_KEY_API_TOKEN?.trim();
@@ -136,14 +136,21 @@ if(req.method==='POST'&&path==='/api/comment-upload'){
    return json(res,201,await socialAction(actor,{...data,action:'comment'}));
  }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Upload unavailable'});}finally{clipUploadBusy--;}
 }
-if(req.method!=='POST'||!['/api/call','/api/account','/api/messages','/api/social','/api/stories','/api/privacy','/api/verification'].includes(path))return json(res,404,{error:'Not found'});
+if(req.method!=='POST'||!['/api/groups','/api/call','/api/account','/api/messages','/api/social','/api/stories','/api/privacy','/api/verification'].includes(path))return json(res,404,{error:'Not found'});
 if(req.headers['sec-fetch-site'] && req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
 if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'JSON required'});
-let b;try{b=await body(req,path==='/api/messages'?750000:path==='/api/social'?490000:65536);}catch{return json(res,400,{error:'Invalid request'});}
+let b;try{b=await body(req,path==='/api/groups'?45000:path==='/api/messages'?750000:path==='/api/social'?490000:65536);}catch{return json(res,400,{error:'Invalid request'});}
 if(!b||typeof b!=='object')return json(res,400,{error:'Invalid request'});
 if(path==='/api/account'){try{return json(res,200,await account(req,res,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Account service unavailable'});}}
 if(!available)return json(res,503,{error:'Account service unavailable'});let caller=null;try{caller=await user(req);}catch{return json(res,503,{error:'Account service unavailable'});}if(!caller)return json(res,401,{error:path==='/api/messages'?'Sign in to view messages':path==='/api/social'?'Sign in to view the feed':'Sign in required'});
 const now=Date.now();prune();
+if(path==='/api/groups'){
+ const cap={list:45,create:4,accept:20,leave:24,send:40,history:70,join:5,poll:180,signal:200,hangup:15};
+ if(!Object.hasOwn(cap,b.action)||typeof b.action!=='string')return json(res,400,{error:'Unsupported action'});
+ if(!takeLimit('group:'+caller.id+':'+b.action,cap[b.action],now))return json(res,429,{error:'Please try again shortly.'});
+ try{const result=await groups(caller,b,()=>iceServers(req,res,caller,now));if(result)return json(res,200,result);return;}
+ catch(e){return json(res,e.status||503,{error:e.status?e.message:'Group temporarily unavailable'});}
+}
 if(path==='/api/verification'){
  const actions=['get','apply','checkout','refresh','portal','admin_list','admin_review'];if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
  if(!takeLimit('verify:'+caller.id+':'+b.action,['checkout','refresh','portal','apply'].includes(b.action)?4:30,now))return json(res,429,{error:'Too many requests. Try again shortly.'});

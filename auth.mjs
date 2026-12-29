@@ -1,3 +1,4 @@
+import {initGroups,groupAction} from './groups.mjs';
 import {createCallPush} from './push.mjs';
 let push;
 export const managePush=(req,b)=>push.manage(hash(selectCookie(req)),b);
@@ -30,6 +31,7 @@ console.info('Reserved red verification account present:',redGrant.rowCount===1)
 await initializeSocial(pool);
 await initializeStories(pool);
 await initializePrivacy(pool);
+await initGroups(pool);
 await initializeVerification(pool);
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
 push=await createCallPush(pool);
@@ -184,3 +186,5 @@ export async function missedHistory(recipient){
 export async function callFace(id){
  return (await pool.query('SELECT avatar_version FROM social_profiles WHERE account_id=$1',[id])).rows[0]?.avatar_version||null;
 }
+
+export const groups=(actor,b,getIce)=>groupAction(pool,actor,b,validEncrypted,getIce);

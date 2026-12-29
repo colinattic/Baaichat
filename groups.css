@@ -1,0 +1,37 @@
+#groupOpen{display:flex;align-items:center;gap:10px;padding:11px 14px;margin:12px 0 0;background:#f3efff;color:#5942c1;border-radius:14px}
+#groupOpen span:last-child{margin-left:auto;font-size:20px}
+#groupBadge:not(:empty){background:#654ad9;color:white;border-radius:25px;padding:2px 7px;font-size:12px}
+#groups{padding:0;border:none;border-radius:24px;width:min(550px,96vw);height:min(740px,94dvh);max-height:96dvh;max-width:98vw;color:#211e36;box-shadow:0 20px 90px #1c0e4538;overflow:hidden}
+#groups[open]{display:flex;flex-direction:column}
+#groups::backdrop{background:#1c13385c;backdrop-filter:blur(5px)}
+#groups button{white-space:nowrap;font-size:13px;min-height:40px;padding:9px 14px}
+#groups input{border:1px solid #e4dff4;background:white;font-size:16px;padding:11px;border-radius:12px;width:100%;min-width:0;color:#211e36}
+#groups small{font-size:12px;line-height:1.5;color:#666178;display:block;overflow-wrap:anywhere}
+.gTop,.gActions,.gRow,#gSend,#gDock{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid #eeebf5}
+.gTop strong,.gRow>div,.gActions small{flex:1;min-width:0;overflow-wrap:anywhere}
+.gTop strong{font-size:20px;letter-spacing:-.6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#groups .gTop button{font-size:23px;padding:3px;width:40px;background:#f4f1fb;color:#544572}
+#gHome,#gLog{overflow-y:auto;flex:1}
+#gCreate{margin:15px;background:#f6f4ff;border-radius:18px;display:grid;gap:10px;padding:16px}
+#gCreate h2{font-size:16px;margin:0}
+#groups .gAlt,#groups #gLeave{color:#5d4e83;background:#f4f1fb}
+#gRoom{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto}
+#gLog{background:#fbfaff;padding:14px;min-height:60px}
+#gLog article{padding:10px 14px;margin:8px 0;background:#efedf6;border-radius:17px 17px 17px 5px;width:fit-content;max-width:88%;overflow-wrap:anywhere;white-space:pre-wrap}
+#gLog article.mine{margin-left:auto;background:#6854df;color:white;border-radius:17px 17px 5px 17px}
+#groups article.mine small{color:#eeeaff}
+#gSend{border:0;padding-bottom:6px}
+#gStatus{font-size:12px;color:#883654;padding:6px 16px 12px;overflow-wrap:anywhere}
+#gStage{background:#19152d;flex:none}
+#gVideos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:6px}
+#gVideos figure{margin:0;position:relative;background:#302b4c;border-radius:14px;height:min(18dvh,148px);overflow:hidden}
+#gVideos video{width:100%;height:100%;object-fit:cover}
+#gVideos figcaption{position:absolute;bottom:6px;left:6px;background:#111a;color:white;font-size:12px;padding:4px 8px;border-radius:18px}
+#gDock{justify-content:center;padding:6px;border:none}
+#groups #gDock button{background:#433960}
+#groups #gEnd{background:#ce2944}
+@media(max-width:560px){#groups{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;padding-bottom:env(safe-area-inset-bottom)}#groups button{padding:8px 10px}.gRow,.gActions{padding:10px}.gRow{flex-wrap:wrap}.gRow>div{min-width:110px}}
+#gVideos figure:only-child,#gVideos figure:nth-child(3):last-child{grid-column:1/-1}
+#gVideos figure:only-child{height:min(30dvh,225px)}
+#gVideos:has(figure:only-child)::after{content:'Waiting for others to join…';grid-column:1/-1;color:#f3efff;padding:6px;text-align:center;font-size:13px}
+#groups #gDock button[aria-pressed=true]{background:#fff;color:#722440}
