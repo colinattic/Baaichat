@@ -1,3 +1,4 @@
+import {initializeSupport,supportAction} from './support.mjs';
 import {withMediaQuota} from './media-quota.mjs';
 import {initGroups,groupAction} from './groups.mjs';
 import {createCallPush} from './push.mjs';
@@ -34,6 +35,7 @@ await initializeStories(pool);
 await initializePrivacy(pool);
 await initGroups(pool);
 await initializeVerification(pool);
+await initializeSupport(pool);
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
 push=await createCallPush(pool);
 await pool.query('CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (expires_at)');
@@ -185,3 +187,5 @@ export async function callFace(id){
 }
 
 export const groups=(actor,b,getIce)=>groupAction(pool,actor,b,validEncrypted,getIce);
+
+export const accountSupport=(actor,b)=>supportAction(pool,actor,b);
