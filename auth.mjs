@@ -1,3 +1,4 @@
+import {initializeSecurity,pruneSecurityEvents,deviceLabel,issueSession,securityAction} from './security.mjs';
 import {initializeSupport,supportAction} from './support.mjs';
 import {withMediaQuota} from './media-quota.mjs';
 import {initGroups,groupAction} from './groups.mjs';
@@ -37,6 +38,7 @@ await initGroups(pool);
 await initializeVerification(pool);
 await initializeSupport(pool);
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
+await initializeSecurity(pool);
 push=await createCallPush(pool);
 await pool.query('CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (expires_at)');
 await pool.query("CREATE TABLE IF NOT EXISTS private_test_messages (id BIGSERIAL PRIMARY KEY, sender UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, recipient UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('text','call')), body TEXT NOT NULL CHECK (char_length(body) <= 2000), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), CHECK (sender <> recipient))");
@@ -45,7 +47,7 @@ await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS enc
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_pair ON private_test_messages(sender,recipient,id DESC)");
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_recipient ON private_test_messages(recipient,id DESC)");
 await pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'");
-setInterval(()=>{pool.query('DELETE FROM sessions WHERE expires_at < now()').catch(()=>{});pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'").catch(()=>{});},3600000).unref();}
+setInterval(()=>{pool.query('DELETE FROM sessions WHERE expires_at < now()').catch(()=>{});pruneSecurityEvents(pool).catch(()=>{});pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'").catch(()=>{});},3600000).unref();}
 export async function user(req){if(!pool)return null;const t=selectCookie(req);if(!t||!/^[a-f0-9]{64}$/.test(t))return null;const r=await pool.query('SELECT a.id,a.username,a.red_verified,a.is_moderator,bc_badge(a.id) AS verification FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=$1 AND s.expires_at>now() AND a.suspended_at IS NULL',[hash(t)]);return r.rows[0]||null;}
 let concurrent=0;
 async function passwordHash(password,salt){if(concurrent>=4)throw Object.assign(Error('Try again shortly'),{status:429});concurrent++;try{return await derive(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});}finally{concurrent--;}}
@@ -58,13 +60,21 @@ if(b.action==='logout'){const t=selectCookie(req);if(t)await pool.query('DELETE 
 if(!['register','login'].includes(b.action))throw Object.assign(Error('Invalid action'),{status:400});
 const username=typeof b.username==='string'?b.username.trim().toLowerCase():'',password=b.password;
 if(!/^[a-z0-9_]{3,32}$/.test(username)||typeof password!=='string'||password.length<12||password.length>128)throw Object.assign(Error('Use a username of 3–32 letters, numbers or underscores and a password of 12–128 characters.'),{status:400});
-limit(req,username);let a;
+limit(req,username);let a,credentials;
 if(b.action==='register'){
 if(username==='colinattic')throw Object.assign(Error('Username unavailable'),{status:409});
-const salt=randomBytes(16).toString('hex'),passwordHashHex=(await passwordHash(password,salt)).toString('hex');const r=await pool.query('INSERT INTO accounts(id,username,password_hash,salt) VALUES(gen_random_uuid(),$1,$2,$3) ON CONFLICT(username) DO NOTHING RETURNING id,username',[username,passwordHashHex,salt]);if(!r.rowCount)throw Object.assign(Error('Username unavailable'),{status:409});a=r.rows[0];
-}else{const r=await pool.query('SELECT id,username,password_hash,salt,red_verified,is_moderator,suspended_at,bc_badge(id) AS verification FROM accounts WHERE username=$1',[username]);a=r.rows[0];const candidate=await passwordHash(password,a?.salt||'dummy-fixed-salt');if(!a||!timingSafeEqual(candidate,Buffer.from(a.password_hash,'hex')))throw Object.assign(Error('Invalid username or password'),{status:401});}
+const salt=randomBytes(16).toString('hex'),passwordHashHex=(await passwordHash(password,salt)).toString('hex');const r=await pool.query('INSERT INTO accounts(id,username,password_hash,salt) VALUES(gen_random_uuid(),$1,$2,$3) ON CONFLICT(username) DO NOTHING RETURNING id,username',[username,passwordHashHex,salt]);if(!r.rowCount)throw Object.assign(Error('Username unavailable'),{status:409});a=r.rows[0];credentials={password_hash:passwordHashHex,salt};
+}else{const r=await pool.query('SELECT id,username,password_hash,salt,red_verified,is_moderator,suspended_at,bc_badge(id) AS verification FROM accounts WHERE username=$1',[username]);a=r.rows[0];const candidate=await passwordHash(password,a?.salt||'dummy-fixed-salt');if(!a||!timingSafeEqual(candidate,Buffer.from(a.password_hash,'hex')))throw Object.assign(Error('Invalid username or password'),{status:401});credentials={password_hash:a.password_hash,salt:a.salt};}
 if(a.suspended_at)throw Object.assign(Error('This account has been suspended by BaaiChat moderation.'),{status:403});
-const t=randomBytes(32).toString('hex');await pool.query('INSERT INTO sessions(token_hash,account_id,expires_at) VALUES($1,$2,now()+interval \'7 days\')',[hash(t),a.id]);cookie(res,t,604800);return {user:{id:a.id,username:a.username,red_verified:a.red_verified===true,is_moderator:a.is_moderator===true,verification:a.verification||null}};
+const t=randomBytes(32).toString('hex');await issueSession(pool,a.id,credentials,hash(t),deviceLabel(req.headers['user-agent']));cookie(res,t,604800);return {user:{id:a.id,username:a.username,red_verified:a.red_verified===true,is_moderator:a.is_moderator===true,verification:a.verification||null}};
+}
+
+export async function accountSecurity(req,res,actor,b){
+ const t=selectCookie(req);
+ if(!t||!/^[a-f0-9]{64}$/.test(t))throw Object.assign(Error('Sign in required.'),{status:401});
+ const result=await securityAction(pool,actor,hash(t),b,passwordHash);
+ if(result.signInRequired)cookie(res,'',0);
+ return result;
 }
 
 const dmError=(message,status=400)=>Object.assign(Error(message),{status});

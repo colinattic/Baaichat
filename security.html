@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Account security · BaaiChat</title>
+<link rel="icon" href="/app-icon.svg">
+<link rel="stylesheet" href="/info.css">
+<link rel="stylesheet" href="/security.css">
+<script src="/security.js" defer></script>
+</head>
+<body>
+<header><div class="header-inner"><a class="brand" href="/feed">baai<span>chat</span>.</a><a class="return" href="/feed">Back to BaaiChat</a></div></header>
+<div class="layout security-layout">
+<aside><nav aria-label="Account settings"><a href="/feed?view=privacy">Privacy &amp; safety</a><a href="/security" aria-current="page">Account security</a><a href="/feed?view=verification">Verification</a><a href="/support">Help &amp; support</a></nav></aside>
+<main>
+<div class="intro security-intro"><div class="security-emblem" aria-hidden="true"><span></span></div><div><h1>Account security</h1><p>Manage your password, review sign-ins and control access to your account.</p></div></div>
+<div id="securityStatus" class="security-status" role="status" aria-live="polite">Checking your session…</div>
+<button id="retrySecurity" class="secondary security-retry" type="button" hidden>Try again</button>
+<section class="security-card" id="signInPanel" hidden><h2>Sign in to manage security</h2><p>Only you can review your account's active sessions and security activity.</p><a class="button" href="/feed">Sign in to BaaiChat</a></section>
+<div id="securityContent" hidden>
+<section class="security-card"><div class="security-section-head"><div><h2>Password</h2><p>Use a unique password with at least 12 characters.</p></div><span class="security-tag">Password authentication</span></div>
+<form id="changePassword" method="post" action="/security" autocomplete="on">
+<label for="currentPassword">Current password</label><input type="password" id="currentPassword" autocomplete="current-password" minlength="12" maxlength="128" required>
+<label for="newPassword">New password</label><input type="password" id="newPassword" autocomplete="new-password" minlength="12" maxlength="128" required>
+<label for="confirmPassword">Confirm new password</label><input type="password" id="confirmPassword" autocomplete="new-password" minlength="12" maxlength="128" required>
+<p class="security-note">Changing your password signs out every session, including this device. You may need to turn call notifications back on after signing in.</p>
+<button id="changeButton" type="submit">Change password</button><p class="security-form-status" id="passwordStatus" role="status"></p>
+</form></section>
+<section class="security-card"><div class="security-section-head"><div><h2>Where you're signed in</h2><p>Review the browser sessions with access to your account.</p></div><button id="refreshSecurity" class="secondary" type="button">Refresh</button></div>
+<div id="sessions" class="security-list"></div>
+<div class="security-list-footer"><button id="revokeOthers" type="button" class="security-danger">Sign out all other sessions</button><p class="security-note">If you don't recognize a session, sign it out and change your password. Active peer-to-peer calls may take time to end.</p></div>
+</section>
+<section class="security-card"><div class="security-section-head"><div><h2>Recent security activity</h2><p>Successful sign-ins and security changes from the last 30 days (up to 100 events).</p></div></div>
+<div id="activity" class="security-list"></div><p class="security-note">Device descriptions are approximate. This feature does not save precise locations, IP addresses or raw browser identifiers.</p></section>
+<section class="security-card security-help"><div><h2>Need help?</h2><p>If you think your account has been compromised, contact BaaiChat support. Never share your password.</p></div><a href="/support" class="button secondary">Contact support</a></section>
+</div>
+<footer>BaaiChat · <a href="/privacy-policy">Privacy notice</a> · <a href="/support">Help &amp; support</a></footer>
+</main>
+</div>
+<dialog id="revokeDialog" class="security-dialog" aria-labelledby="revokeTitle"><form id="revokeForm" method="post" action="/security">
+<h2 id="revokeTitle">Sign out session</h2><p id="revokeDescription">Confirm your current password to continue.</p><label for="revokePassword">Current password</label><input id="revokePassword" type="password" autocomplete="current-password" minlength="12" maxlength="128" required>
+<p id="revokeStatus" role="status" class="security-form-status"></p>
+<div class="dialog-actions"><button type="button" class="secondary" id="cancelRevoke">Cancel</button><button type="submit" class="security-danger" id="confirmRevoke">Sign out</button></div>
+</form></dialog>
+</body>
+</html>
