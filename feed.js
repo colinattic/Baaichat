@@ -260,7 +260,7 @@ function postTextWithTags(text){
  p.append(document.createTextNode(text.slice(last)));return p;
 }
 async function loadFeed(append=false){if(busy||mode==='explore'&&exploreQuery.startsWith('@'))return;busy=true;$('refresh').disabled=$('more').disabled=true;setStatus('');try{const ranked=mode==='all'||mode==='explore';
-const r=ranked?await api('discover_feed',{kind:mode==='all'?'recommended':exploreFilter,q:mode==='explore'?exploreQuery:'',exclude:append?posts.map(p=>String(p.id)):[]}):await api('feed',{mode:mode==='latest'?'all':mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;}catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
+const r=ranked?await api('discover_feed',{kind:mode==='all'?'recommended':exploreFilter,q:mode==='explore'?exploreQuery:'',exclude:append?posts.map(p=>String(p.id)):[]}):await api('feed',{mode:mode==='latest'?'all':mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(!append&&mode==='clips'&&params.has('published')&&posts.some(p=>String(p.id)===params.get('published')))setStatus('B-Clip published successfully.');if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;}catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
 $('refresh').onclick=()=>{if(mode==='explore')void loadDiscovery();if(mode==='moderation')return loadModeration();if(mode==='privacy')return loadPrivacy();if(mode==='verification')return loadVerification();if(mode==='all'||mode==='latest'||mode==='following')void loadStories();return loadFeed();};$('more').onclick=()=>loadFeed(true);
 function render(){const box=$('posts');clipObserver?.disconnect();box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='explore'?(exploreQuery?'No matching public posts.':exploreFilter==='popular'?'No popular posts this week. Try Latest.':exploreFilter==='clips'?'No public B-Clips yet.':'No public posts yet.'):mode==='clips'?'No B-Clips yet. Create the first one.':mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
 function attachComments(post,panel,toggle,updateCount){
@@ -612,11 +612,12 @@ function renderPost(p){
   const media=el('div','clipMedia'),video=el('video','clipVideo');video.controls=true;video.playsInline=true;video.preload='none';video.loop=mode==='clips';video.muted=mode==='clips';video.src='/clip-video?id='+encodeURIComponent(p.id);
   video.setAttribute('aria-label','B-Clip by @'+p.username);media.append(video);article.insertBefore(media,article.children[1]||null);
   video.addEventListener('play',()=>{for(const other of document.querySelectorAll('.clipVideo'))if(other!==video)other.pause();});
-  video.addEventListener('error',()=>{if(!media.querySelector('.clipError'))media.append(el('div','clipError','Video unavailable or unsupported by this browser.'));});
+  video.addEventListener('error',()=>{if(media.querySelector('.clipError'))return;const problem=el('div','clipError');problem.append(el('span','','Could not play this video.'),el('small','','Check your connection or try another browser.'));const retry=btn('Retry playback','clipRetry');retry.onclick=()=>{problem.remove();video.load();video.play().catch(()=>{});};problem.append(retry);media.append(problem);});
+  video.addEventListener('playing',()=>media.querySelector('.clipError')?.remove());
   const tag=el('span','clipTag','B-CLIP · '+p.clip_seconds+'s');head.append(tag);
   const share=btn('Share','action');share.onclick=async()=>{const url=location.origin+'/feed?post='+encodeURIComponent(p.id);try{if(navigator.share){await navigator.share({title:'B-Clip by @'+p.username,url});}else{await navigator.clipboard.writeText(url);share.textContent='Copied';setTimeout(()=>{share.textContent='Share';},1800);}}catch(e){if(e.name!=='AbortError')window.prompt('Copy this link',url);}};actions.append(share);
   if(!p.mine){const follow=btn(p.followed?'Following':'Follow','clipFollow');follow.onclick=async()=>{follow.disabled=true;try{const active=!p.followed;const r=await api('follow',{username:p.username,active});for(const item of posts)if(item.username===p.username)item.followed=r.followed;p.followed=r.followed;for(const x of document.querySelectorAll('.clipFollow'))if(x.dataset.username===p.username)x.textContent=r.followed?'Following':r.requested?'Requested':'Follow';}catch(e){setStatus(e.message);}finally{follow.disabled=false;}};follow.dataset.username=p.username;head.append(follow);}
-  if(mode==='clips')clipObserver?.observe(article);
+  if(mode==='clips')clipObserver?.observe(media);
  }
  article.append(actions,panel);return article;
 }
@@ -686,29 +687,92 @@ const clipObserver=typeof IntersectionObserver==='function'?new IntersectionObse
  for(const entry of entries){const v=entry.target.querySelector('video');if(!v)continue;if(entry.isIntersecting&&entry.intersectionRatio>=.65&&!document.hidden){v.play().catch(()=>{});}else v.pause();}
 },{threshold:[0,.65]}):null;
 document.addEventListener('visibilitychange',()=>{if(document.hidden)for(const v of document.querySelectorAll('.clipVideo'))v.pause();});
-let clipPreviewUrl='',clipReady=false,clipUploading=false,clipTask=0;
+// B-Clips studio: selection, validation and upload are separate, visible states.
+// The server verifies container metadata even when a browser cannot render a preview.
+let clipPreviewUrl='',clipReady=false,clipUploading=false,clipTask=0,clipDraft=null,clipTimer=null;
+const clipLimit=15000000;
+const clipSize=n=>n<1000000?Math.max(1,Math.ceil(n/1000))+' KB':(n/1000000).toFixed(2)+' MB';
+const clipType=file=>{const n=file.name.toLowerCase();if(n.endsWith('.webm')||file.type==='video/webm')return 'video/webm';if(n.endsWith('.mov')||file.type==='video/quicktime')return 'video/quicktime';if(/\.(mp4|m4v)$/.test(n)||file.type==='video/mp4')return 'video/mp4';return ''};
+function clipStatus(state,message){const box=$('clipUploadStatus');box.dataset.state=state;box.textContent=message;}
+function clipControls(enabled){
+ $('publishClip').disabled=!enabled||clipUploading;
+ $('clipFile').disabled=$('changeClip').disabled=$('cancelClip').disabled=$('closeClip').disabled=$('clipCaption').disabled=clipUploading;
+}
 function resetClip(){
- clipTask++;clipReady=false;$('publishClip').disabled=true;$('clipFile').value='';$('clipCaption').value='';$('clipUploadStatus').textContent='';
- const v=$('clipPreview');v.pause();v.removeAttribute('src');v.load();v.hidden=true;if(clipPreviewUrl)URL.revokeObjectURL(clipPreviewUrl);clipPreviewUrl='';
+ clipTask++;clearTimeout(clipTimer);clipDraft=null;clipReady=false;
+ $('clipFile').value='';$('clipCaption').value='';$('clipCounter').textContent='0/300';$('clipProgress').hidden=true;
+ $('clipSelected').hidden=true;$('clipPickLabel').hidden=false;$('clipPreviewFallback').hidden=true;
+ const v=$('clipPreview');v.onloadedmetadata=v.onerror=null;v.pause();v.removeAttribute('src');v.load();v.hidden=true;
+ if(clipPreviewUrl)URL.revokeObjectURL(clipPreviewUrl);clipPreviewUrl='';
+ clipStatus('empty','Choose a video to enable publishing.');clipControls(false);
 }
 function openClipUpload(){for(const v of document.querySelectorAll('.clipVideo'))v.pause();resetClip();$('clipUploadDialog').showModal();}
-$('uploadClip').onclick=openClipUpload;$('cancelClip').onclick=()=>$('clipUploadDialog').close();
+$('uploadClip').onclick=openClipUpload;
+$('cancelClip').onclick=$('closeClip').onclick=()=>{if(!clipUploading)$('clipUploadDialog').close();};
+$('changeClip').onclick=()=>{if(!clipUploading){$('clipFile').value='';$('clipFile').click();}};
 $('clipUploadDialog').addEventListener('cancel',e=>{if(clipUploading)e.preventDefault();});
 $('clipUploadDialog').addEventListener('close',resetClip);
-$('clipFile').onchange=()=>{
- const task=++clipTask,file=$('clipFile').files[0],v=$('clipPreview');clipReady=false;$('publishClip').disabled=true;v.pause();v.removeAttribute('src');v.hidden=true;
+$('clipCaption').oninput=()=>{$('clipCounter').textContent=$('clipCaption').value.length+'/300';};
+async function selectClip(file){
+ if(!file||clipUploading)return;
+ const task=++clipTask,v=$('clipPreview'),type=clipType(file);clipDraft=null;clipReady=false;clipControls(false);clearTimeout(clipTimer);
+ v.onloadedmetadata=v.onerror=null;v.pause();v.removeAttribute('src');v.load();v.hidden=true;$('clipPreviewFallback').hidden=true;
  if(clipPreviewUrl)URL.revokeObjectURL(clipPreviewUrl);clipPreviewUrl='';
- if(!file)return;
- if(file.size>6000000||!file.name.toLowerCase().endsWith('.mp4')){$('clipUploadStatus').textContent='Choose an MP4 file up to 6 MB.';return;}
- $('clipUploadStatus').textContent='Checking video…';clipPreviewUrl=URL.createObjectURL(file);
- v.onloadedmetadata=()=>{if(task!==clipTask)return;if(!Number.isFinite(v.duration)||v.duration<=0||v.duration>180||!v.videoWidth){$('clipUploadStatus').textContent='Choose a video no longer than 3 minutes.';return;}clipReady=true;v.hidden=false;$('publishClip').disabled=false;$('clipUploadStatus').textContent=Math.ceil(v.duration)+' seconds · '+(file.size/1000000).toFixed(2)+' MB';};
- v.onerror=()=>{if(task===clipTask){clipReady=false;$('publishClip').disabled=true;$('clipUploadStatus').textContent='This video cannot be played. Try a standard H.264 MP4.';}};
- v.src=clipPreviewUrl;v.load();
-};
+ $('clipSelected').hidden=true;$('clipPickLabel').hidden=false;
+ if(!type){clipStatus('error','Unsupported file. Choose an MP4, MOV or WebM video.');return;}
+ if(file.size>clipLimit){clipStatus('error',file.name+' is '+clipSize(file.size)+'. Export a smaller video (15 MB maximum).');return;}
+ if(file.size<128){clipStatus('error','This video file is empty or damaged. Choose another file.');return;}
+ clipStatus('checking','Checking video format and duration…');
+ try{
+  const bytes=new Uint8Array(await file.slice(0,64).arrayBuffer());
+  if(task!==clipTask||!$('clipUploadDialog').open)return;
+  const webm=bytes[0]===26&&bytes[1]===69&&bytes[2]===223&&bytes[3]===163;
+  const mp4=String.fromCharCode(...bytes.slice(4,8))==='ftyp'||['free','wide','moov','mdat'].includes(String.fromCharCode(...bytes.slice(4,8)));
+  if(type==='video/webm'?!webm:!mp4)throw Error('The video format does not match its file type. Export a regular video.');
+  clipDraft={file,type,uploadId:crypto.randomUUID()};
+  $('clipPickLabel').hidden=true;$('clipSelected').hidden=false;
+  $('clipFileName').textContent=file.name;$('clipFileDetails').textContent=clipSize(file.size)+' · '+(type==='video/quicktime'?'MOV':type.split('/')[1].toUpperCase());
+  let settled=false;
+  const fallback=()=>{
+   if(task!==clipTask||settled)return;settled=true;clearTimeout(clipTimer);
+   v.hidden=true;$('clipPreviewFallback').hidden=false;clipReady=true;clipControls(true);
+   clipStatus('warning','Preview unavailable on this device. You can still publish; the server checks format and duration.');
+  };
+  v.onloadedmetadata=()=>{
+   if(task!==clipTask||settled)return;
+   if(!v.videoWidth||!Number.isFinite(v.duration)||v.duration<=0){fallback();return;}
+   settled=true;clearTimeout(clipTimer);
+   if(v.duration>180){clipReady=false;clipControls(false);v.hidden=false;clipStatus('error','This video is '+Math.ceil(v.duration)+' seconds long. Trim to 3 minutes.');return;}
+   clipReady=true;v.hidden=false;$('clipPreviewFallback').hidden=true;clipControls(true);
+   $('clipFileDetails').textContent=Math.ceil(v.duration)+' sec · '+clipSize(file.size)+' · '+v.videoWidth+' × '+v.videoHeight;
+   clipStatus('ready','Ready to publish.');
+  };
+  v.onerror=fallback;clipTimer=setTimeout(fallback,4000);
+  clipPreviewUrl=URL.createObjectURL(file);v.src=clipPreviewUrl;v.load();
+ }catch(e){if(task===clipTask){clipDraft=null;clipReady=false;clipControls(false);clipStatus('error',e.message||'Unable to read this video.');}}
+}
+$('clipFile').onchange=()=>{void selectClip($('clipFile').files?.[0]);};
+const clipDrop=$('clipDrop');
+for(const event of ['dragenter','dragover'])clipDrop.addEventListener(event,e=>{e.preventDefault();if(!clipUploading)clipDrop.classList.add('dragging');});
+for(const event of ['dragleave','drop'])clipDrop.addEventListener(event,e=>{e.preventDefault();clipDrop.classList.remove('dragging');if(event==='drop'&&!clipUploading)void selectClip(e.dataTransfer?.files?.[0]);});
+function uploadClipProgress(draft,caption){
+ return new Promise((resolve,reject)=>{
+  const xhr=new XMLHttpRequest();xhr.open('POST','/api/clip-upload');xhr.timeout=180000;
+  xhr.setRequestHeader('Content-Type',draft.type);xhr.setRequestHeader('X-Clip-Caption',encodeURIComponent(caption));xhr.setRequestHeader('X-Clip-Upload-ID',draft.uploadId);
+  xhr.upload.onprogress=e=>{if(e.lengthComputable){const percent=Math.min(100,Math.round(100*e.loaded/e.total));$('clipProgressBar').value=percent;$('clipProgressText').textContent=percent===100?'Checking and publishing…':'Uploading '+percent+'%';}};
+  xhr.onload=()=>{let j;try{j=JSON.parse(xhr.responseText);}catch{}if(xhr.status>=200&&xhr.status<300&&j?.id)resolve(j);else reject(Error(j?.error||(xhr.status===413?'Video exceeds the server upload limit.':xhr.status===401?'Sign in again to publish.':'Upload failed. Please try again.')));};
+  xhr.onerror=()=>reject(Error('Network interrupted. Check your connection and retry.'));
+  xhr.ontimeout=()=>reject(Error('Upload timed out. Retry when the connection is stable.'));
+  xhr.send(draft.file);
+ });
+}
 $('clipForm').onsubmit=async e=>{
- e.preventDefault();if(!clipReady||clipUploading)return;clipUploading=true;const file=$('clipFile').files[0];$('publishClip').disabled=$('cancelClip').disabled=$('clipFile').disabled=$('clipCaption').disabled=true;$('clipUploadStatus').textContent='Uploading video…';
- try{const r=await fetch('/api/clip-upload',{method:'POST',headers:{'Content-Type':'video/mp4','X-Clip-Caption':encodeURIComponent($('clipCaption').value.trim())},body:file});const j=await r.json();if(!r.ok)throw Error(j.error||'Upload failed');$('clipUploadDialog').close();await loadFeed();window.scrollTo({top:0,behavior:'smooth'});}
- catch(e){$('clipUploadStatus').textContent=e.message;}finally{clipUploading=false;$('publishClip').disabled=!clipReady;$('cancelClip').disabled=$('clipFile').disabled=$('clipCaption').disabled=false;}
+ e.preventDefault();if(!clipReady||!clipDraft||clipUploading)return;
+ clipUploading=true;clipControls(false);$('clipProgress').hidden=false;$('clipProgressBar').value=0;$('clipProgressText').textContent='Starting upload…';clipStatus('checking','Keep this window open while publishing.');
+ try{
+  const result=await uploadClipProgress(clipDraft,$('clipCaption').value.trim());
+  clipStatus('ready','B-Clip published.');location.assign('/feed?view=clips&published='+encodeURIComponent(result.id));
+ }catch(e){clipUploading=false;clipControls(clipReady);$('clipProgress').hidden=true;clipStatus('error',e.message);}
 };
 // Stories: expiry-aware gallery and viewer; media never appears in the main post feed.
 let storyRows=[],storyQueue=[],storyIndex=0,storyBusy=false,storyClock=0,storyElapsed=0,storyLast=0,storyPaused=false,storyLoaded=false,storySession=0;

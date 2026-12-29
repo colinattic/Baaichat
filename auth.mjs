@@ -154,7 +154,7 @@ export const commentMedia=(id,actor)=>readCommentMedia(pool,id,actor);
 export const postPhoto=(id,actor)=>readPostPhoto(pool,id,actor);
 
 
-export const clipUpload=(actor,caption,bytes)=>uploadClip(pool,actor,caption,bytes);
+export const clipUpload=(actor,caption,bytes,kind,uploadId)=>uploadClip(pool,actor,caption,bytes,kind,uploadId);
 export const clipRead=(id,actor,range)=>readClip(pool,id,actor,range);
 
 export const storiesAction=(actor,b)=>storyAction(pool,actor,b);

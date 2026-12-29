@@ -1,11 +1,11 @@
 import {MAX_STORY} from './stories.mjs';
-import {MAX_CLIP} from './clips.mjs';
+import {MAX_CLIP,CLIP_TYPES} from './clips.mjs';
 import http from 'node:http';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {groups,managePush,sendCallPush,callFace,missedHistory,missedCall,account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,commentMedia,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook} from './auth.mjs';
 await initialize();
-const assets = new Map(await Promise.all([['/discovery.css','discovery.css','text/css'],['/attachments.js','attachments.js','text/javascript'],['/attachments.css','attachments.css','text/css'],['/groups.js','groups.js','text/javascript'],['/groups.css','groups.css','text/css'],['/app.webmanifest','app.webmanifest','application/manifest+json'],['/app-icon.svg','app-icon.svg','image/svg+xml'],['/call-alerts.js','call-alerts.js','text/javascript'],['/phone.svg','phone.svg','image/svg+xml'],['/ring.css','ring.css','text/css'],['/ring.js','ring.js','text/javascript'],['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
+const assets = new Map(await Promise.all([['/clip-studio.css','clip-studio.css','text/css'],['/discovery.css','discovery.css','text/css'],['/attachments.js','attachments.js','text/javascript'],['/attachments.css','attachments.css','text/css'],['/groups.js','groups.js','text/javascript'],['/groups.css','groups.css','text/css'],['/app.webmanifest','app.webmanifest','application/manifest+json'],['/app-icon.svg','app-icon.svg','image/svg+xml'],['/call-alerts.js','call-alerts.js','text/javascript'],['/phone.svg','phone.svg','image/svg+xml'],['/ring.css','ring.css','text/css'],['/ring.js','ring.js','text/javascript'],['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
 const typingKey=(sender,recipient)=>sender+':'+recipient;
 const turnKey=process.env.TURN_KEY_ID?.trim(), turnSecret=process.env.TURN_KEY_API_TOKEN?.trim();
@@ -70,7 +70,7 @@ if(req.method==='GET'||req.method==='HEAD'){
 if(path==='/clip-video'||path==='/story-media'){
  if(req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'Cross-origin request denied'});
  res.setHeader('Cross-Origin-Resource-Policy','same-origin');
- if(clipReadBusy>=4)return json(res,503,{error:'Video service busy. Try again.'});clipReadBusy++;
+ if(clipReadBusy>=4)return json(res,503,{error:'Video service busy. Try again.'});clipReadBusy++;res.once('close',()=>clipReadBusy--);
  try{const actor=available?await user(req):null;if(!actor)return json(res,401,{error:'Sign in required'});
  if(!takeLimit('clip-read:'+actor.id,180,Date.now()))return json(res,429,{error:'Too many video requests'});
  const id=new URL(req.url,'http://localhost').searchParams.get('id');const v=await (path==='/story-media'?storyRead:clipRead)(id,actor,req.headers.range);
@@ -78,7 +78,7 @@ if(path==='/clip-video'||path==='/story-media'){
  const headers={'Content-Type':v.kind||'video/mp4','Accept-Ranges':'bytes','Content-Length':v.bytes.length};
  if(v.partial)headers['Content-Range']='bytes '+v.start+'-'+v.end+'/'+v.total;
  res.writeHead(v.partial?206:200,headers);return res.end(req.method==='HEAD'?undefined:v.bytes);
- }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Video unavailable'});}finally{clipReadBusy--;}
+ }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Video unavailable'});}
 }
 if(path==='/avatar'||path==='/post-photo'||path==='/comment-media'){
  if(req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'Cross-origin request denied'});
@@ -110,16 +110,16 @@ if(req.method==='POST'&&path==='/api/stripe/webhook'){
 if(req.method==='POST'&&['/api/clip-upload','/api/story-upload'].includes(path)){
  const story=path==='/api/story-upload',cap=story?MAX_STORY:MAX_CLIP,kind=req.headers['content-type'];
  if(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
- if(!((story&&kind==='image/jpeg')||kind==='video/mp4'))return json(res,415,{error:story?'JPEG or MP4 required':'MP4 video required'});
- if(Number(req.headers['content-length'])>cap)return json(res,413,{error:story?'Story exceeds 3 MB':'Video exceeds 6 MB'});
+ if(story?!['image/jpeg','video/mp4'].includes(kind):!CLIP_TYPES.has(kind))return json(res,415,{error:story?'JPEG or MP4 required':'MP4, MOV or WebM video required'});
+ if(Number(req.headers['content-length'])>cap)return json(res,413,{error:story?'Story exceeds 3 MB':'Video exceeds 15 MB'});
  if(clipUploadBusy>=2)return json(res,503,{error:'Upload service busy. Try again.'});clipUploadBusy++;
  try{const actor=available?await user(req):null;if(!actor)return json(res,401,{error:'Sign in required'});
- if(!takeLimit('clip-upload:'+actor.id,3,Date.now()))return json(res,429,{error:'Try again in a minute.'});
+ if(!takeLimit((story?'story-upload:':'clip-upload:')+actor.id,story?3:6,Date.now()))return json(res,429,{error:'Try again in a minute.'});
  let caption;try{caption=decodeURIComponent(req.headers['x-clip-caption']||'');}catch{return json(res,400,{error:'Invalid caption'});}
- if((!story&&!caption.trim())||Array.from(caption.trim()).length>(story?200:300))return json(res,400,{error:story?'Caption exceeds 200 characters':'Enter a caption (1–300 characters).'});
- let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>cap){json(res,413,{error:story?'Story exceeds 3 MB':'Video exceeds 6 MB'});return;}chunks.push(chunk);}
- return json(res,201,await (story?storyUpload(actor,kind,caption,Buffer.concat(chunks)):clipUpload(actor,caption,Buffer.concat(chunks))));
- }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Upload unavailable'});}finally{clipUploadBusy--;}
+ if(Array.from(caption.trim()).length>(story?200:300))return json(res,400,{error:story?'Caption exceeds 200 characters':'Caption exceeds 300 characters.'});
+ let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>cap){json(res,413,{error:story?'Story exceeds 3 MB':'Video exceeds 15 MB'});return;}chunks.push(chunk);}
+ return json(res,201,await (story?storyUpload(actor,kind,caption,Buffer.concat(chunks)):clipUpload(actor,caption,Buffer.concat(chunks),kind,req.headers['x-clip-upload-id']??null)));
+ }catch(e){if(!e.status)console.warn('Media upload failed:',story?'story':'clip',e.code||'unknown');return json(res,e.status||503,{error:e.status?e.message:'Upload unavailable. Please try again.'});}finally{clipUploadBusy--;}
 }
 if(req.method==='POST'&&path==='/api/comment-upload'){
  if(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});

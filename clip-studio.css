@@ -1,0 +1,69 @@
+/* B-Clips: accessible upload studio and polished portrait media cards. */
+.clipUploadDialog{width:min(520px,calc(100vw - 20px));max-height:calc(100dvh - 24px);padding:22px;border-radius:23px;overflow:auto;overscroll-behavior:contain}
+.clipStudioHeading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:17px}
+.clipStudioHeading h2{font-size:23px;margin:0 0 6px;letter-spacing:-.65px}
+.clipStudioHeading p{margin:0;color:#716b83;line-height:1.4}
+.clipClose{flex:none;border:1px solid #e7e4ed!important;border-radius:50%;width:36px;height:36px;padding:0;background:#f7f5fa!important;color:#5c536e!important;font-size:23px;font-weight:500;line-height:1}
+#clipForm{gap:12px}
+.clipPick{background:#faf9fd;border:1px dashed #cfc4ef;border-radius:17px;overflow:hidden;min-width:0}
+.clipPick.dragging{background:#f0eaff;border-color:#7152e2;outline:2px solid #ccbdf8}
+.clipPickLabel{display:grid;justify-items:center;gap:8px;padding:28px 18px;text-align:center;color:#252035;cursor:pointer}
+.clipPickLabel:hover{background:#f5efff}
+.clipPick:focus-within{outline:2px solid #a995fc;outline-offset:2px}
+.clipPickIcon{width:49px;height:49px;border-radius:15px;background:#ede6fd;color:#6e50dc;display:grid;place-items:center}
+.clipPickIcon .navIcon{width:26px;height:26px}
+.clipPickLabel strong{font-size:16px;font-weight:760}
+.clipPickLabel>span:last-child{color:#756e85;font-size:12px;font-weight:450}
+.clipSelected{display:grid;gap:0}
+.clipPreviewShell{min-height:100px;background:#171321;display:grid;place-items:center}
+.clipUploadDialog #clipPreview{max-height:min(32dvh,250px);width:100%;background:#171321;object-fit:contain;border-radius:0;display:block}
+.clipPreviewFallback{min-height:135px;display:grid;justify-items:center;align-content:center;gap:10px;color:#e8ddff;font-size:13px}
+.clipPreviewFallback .navIcon{color:#e8ddff}
+.clipFileRow{display:flex;align-items:center;gap:10px;justify-content:space-between;background:#fff;padding:10px 12px}
+.clipFileRow>div{display:grid;min-width:0;gap:5px}
+#clipFileName{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#clipFileDetails{font-size:12px;color:#827a91}
+#changeClip{font-size:12px;padding:8px 12px;flex:none}
+.clipValidation{font-size:12px;line-height:1.45;color:#6b627e;overflow-wrap:anywhere;background:#f5f2fa;border:1px solid #ece7f4;border-radius:10px;padding:9px 12px}
+.clipValidation[data-state="ready"]{background:#ebf8f0;border-color:#d8eedf;color:#25613b}
+.clipValidation[data-state="warning"]{background:#fffaec;border-color:#f2e5be;color:#795a1b}
+.clipValidation[data-state="error"]{background:#fff0f2;border-color:#f3d4db;color:#963749}
+.clipCaptionHead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.clipCaptionHead label{color:#322942}
+.clipCaptionHead label span,#clipCounter{color:#80788f;font-size:12px;font-weight:450}
+#clipCaption{font-size:16px;resize:vertical;background:#faf9fc;min-height:72px}
+.clipProgress{display:grid;gap:6px;color:#66518e;font-size:12px}
+.clipProgress progress{width:100%;height:9px;accent-color:#6b52de;border-radius:9px}
+.clipStudioFooter{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;margin-top:3px}
+.clipStudioFooter button{min-height:46px;padding:12px 19px;border-radius:12px;font-weight:750}
+.clipStudioFooter #publishClip:disabled{background:#dcd6eb;color:#6d6482;opacity:1;cursor:not-allowed}
+.clipsMode #clipTools{padding-bottom:4px}
+.clipsMode .clipIntro{padding-top:5px;align-items:center}
+.clipsMode .clipIntro button{border-radius:12px;font-weight:750}
+.clipsMode .clipPost{border-radius:19px;padding:14px;background:#fff;border-color:#e9e5f0}
+.clipsMode .clipMedia{height:min(64dvh,580px);margin:12px 0;border-radius:15px;background:#130f1c;aspect-ratio:auto}
+.clipsMode .postTop{gap:9px}
+.clipsMode .clipTag{color:#745dba;letter-spacing:.06em}
+.clipsMode .clipFollow{border-radius:20px;background:#f1ebfc;color:#6544ca;font-weight:750}
+.clipsMode .clipPost .postActions{gap:9px;justify-content:space-between}
+.clipsMode .clipPost .postActions .action{min-height:42px}
+.clipError{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:10px;text-align:center;background:#171321eb;color:#fff;font-size:14px;padding:20px;z-index:2}
+.clipError small{color:#d5cbe9;max-width:240px;line-height:1.45}
+.clipRetry{background:#6f50de!important;border-radius:20px!important;color:white!important;font-weight:700;padding:10px 18px}
+@media(max-width:680px){
+ .clipUploadDialog{width:calc(100vw - 16px);max-height:calc(100dvh - 16px);padding:15px;border-radius:19px}
+ .clipStudioHeading{margin-bottom:13px}
+ .clipStudioHeading h2{font-size:20px}
+ .clipStudioHeading p{font-size:12px}
+ .clipPickLabel{padding:20px 12px}
+ .clipStudioFooter button{padding-inline:12px}
+ .clipsMode #posts{padding:0 8px 16px}
+ .clipsMode .clipPost{padding:10px;border-radius:15px}
+ .clipsMode .clipMedia{height:64dvh;border-radius:12px}
+ .clipsMode .clipPost .postActions{gap:4px}
+}
+@media(max-height:630px){.clipUploadDialog #clipPreview{max-height:25dvh}.clipPickLabel{padding:15px}.clipStudioHeading{margin-bottom:10px}}
+/* Native document snapping could trap the create button beneath the sticky
+   header. Keep normal scrolling and activate videos by viewport instead. */
+html:has(body.clipsMode){scroll-snap-type:none}
+.clipsMode .clipIntro button{scroll-margin-top:85px}
