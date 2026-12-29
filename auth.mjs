@@ -1,3 +1,4 @@
+import {initializeRecovery,pruneRecovery,createRecoveryService,createResendDelivery,normalizeEmail} from './recovery.mjs';
 import {initializeOnboarding,validateRegistration,createAccount} from './onboarding.mjs';
 import {initializeSecurity,pruneSecurityEvents,deviceLabel,issueSession,securityAction} from './security.mjs';
 import {initializeSupport,supportAction} from './support.mjs';
@@ -21,6 +22,7 @@ const secure=process.env.NODE_ENV==='production'||process.env.RENDER==='true';
 const cookieName=secure?'__Host-baaichat':'baaichat';
 const pool=process.env.DATABASE_URL?new pg.Pool({connectionString:process.env.DATABASE_URL,max:5,connectionTimeoutMillis:5000,idleTimeoutMillis:20000}):null;
 export const available=!!pool;
+const recovery=createRecoveryService({pool,derivePassword:passwordHash,delivery:createResendDelivery()});
 const selectCookie=req=>(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.split('=')[1];
 const cookie=(res,value,age)=>res.setHeader('Set-Cookie',cookieName+'='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':''));
 export async function initialize(){if(!pool)return;
@@ -41,6 +43,7 @@ await initializeSupport(pool);
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
 await initializeSecurity(pool);
 await initializeOnboarding(pool);
+await initializeRecovery(pool);
 push=await createCallPush(pool);
 await pool.query('CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (expires_at)');
 await pool.query("CREATE TABLE IF NOT EXISTS private_test_messages (id BIGSERIAL PRIMARY KEY, sender UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, recipient UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('text','call')), body TEXT NOT NULL CHECK (char_length(body) <= 2000), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), CHECK (sender <> recipient))");
@@ -49,7 +52,7 @@ await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS enc
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_pair ON private_test_messages(sender,recipient,id DESC)");
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_recipient ON private_test_messages(recipient,id DESC)");
 await pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'");
-setInterval(()=>{pool.query('DELETE FROM sessions WHERE expires_at < now()').catch(()=>{});pruneSecurityEvents(pool).catch(()=>{});pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'").catch(()=>{});},3600000).unref();}
+setInterval(()=>{pool.query('DELETE FROM sessions WHERE expires_at < now()').catch(()=>{});pruneSecurityEvents(pool).catch(()=>{});pruneRecovery(pool).catch(()=>{});pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'").catch(()=>{});},3600000).unref();}
 export async function user(req){if(!pool)return null;const t=selectCookie(req);if(!t||!/^[a-f0-9]{64}$/.test(t))return null;const r=await pool.query('SELECT a.id,a.username,a.red_verified,a.is_moderator,bc_badge(a.id) AS verification FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=$1 AND s.expires_at>now() AND a.suspended_at IS NULL',[hash(t)]);return r.rows[0]||null;}
 let concurrent=0;
 async function passwordHash(password,salt){if(concurrent>=4)throw Object.assign(Error('Try again shortly'),{status:429});concurrent++;try{return await derive(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});}finally{concurrent--;}}
@@ -64,12 +67,18 @@ const username=typeof b.username==='string'?b.username.trim().toLowerCase():'',p
 if(!/^[a-z0-9_]{3,32}$/.test(username)||typeof password!=='string'||password.length<12||password.length>128)throw Object.assign(Error('Use a username of 3–32 letters, numbers or underscores and a password of 12–128 characters.'),{status:400});
 limit(req,username);
 const t=randomBytes(32).toString('hex'),tokenHash=hash(t),label=deviceLabel(req.headers['user-agent']);
-let a;
+let a,emailVerification=null;
 if(b.action==='register'){
  if(username==='colinattic')throw Object.assign(Error('Username unavailable'),{status:409});
+ const email=recovery.enabled?normalizeEmail(b.email):null;
+ if(!recovery.enabled&&b.email)throw Object.assign(Error('Email verification is not available yet. Try again without an email.'),{status:503});
  const registration=validateRegistration(b),salt=randomBytes(16).toString('hex');
  const credentials={password_hash:(await passwordHash(password,salt)).toString('hex'),salt};
  a=await createAccount(pool,username,credentials,registration,tokenHash,label);
+ if(email){
+  emailVerification={required:true,sent:false};
+  try{await recovery.issueVerification(req,a,tokenHash,email,null,true);emailVerification.sent=true;}catch{}
+ }
 }else{
  const r=await pool.query('SELECT id,username,password_hash,salt,red_verified,is_moderator,suspended_at,bc_badge(id) AS verification FROM accounts WHERE username=$1',[username]);
  a=r.rows[0];const candidate=await passwordHash(password,a?.salt||'dummy-fixed-salt');
@@ -78,9 +87,26 @@ if(b.action==='register'){
  await issueSession(pool,a.id,{password_hash:a.password_hash,salt:a.salt},tokenHash,label);
 }
 cookie(res,t,604800);
-return {user:{id:a.id,username:a.username,red_verified:a.red_verified===true,is_moderator:a.is_moderator===true,verification:a.verification||null}};
+return {user:{id:a.id,username:a.username,red_verified:a.red_verified===true,is_moderator:a.is_moderator===true,verification:a.verification||null},...(emailVerification?{emailVerification}: {})};
 }
 
+export async function accountRecovery(req,res,b){
+ if(b.action==='availability')return {enabled:recovery.enabled};
+ if(!pool)throw Object.assign(Error('Account recovery unavailable.'),{status:503});
+ if(b.action==='request_reset')return recovery.requestReset(req,b.email);
+ if(b.action==='verify_email')return recovery.verifyEmail(req,b);
+ if(b.action==='reset_password'){
+  const result=await recovery.resetPassword(req,b,deviceLabel(req.headers['user-agent']));
+  if(result.signInRequired)cookie(res,'',0);
+  return result;
+ }
+ if(!['status','request_verification'].includes(b.action))throw Object.assign(Error('Invalid action.'),{status:400});
+ const actor=await user(req),t=selectCookie(req);
+ if(!actor||!t||!/^[a-f0-9]{64}$/.test(t))throw Object.assign(Error('Sign in required.'),{status:401});
+ const sessionHash=hash(t);
+ if(b.action==='status')return recovery.status(actor,sessionHash);
+ return recovery.issueVerification(req,actor,sessionHash,b.email,b.currentPassword);
+}
 export async function accountSecurity(req,res,actor,b){
  const t=selectCookie(req);
  if(!t||!/^[a-f0-9]{64}$/.test(t))throw Object.assign(Error('Sign in required.'),{status:401});

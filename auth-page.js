@@ -4,7 +4,14 @@ const form=$('authForm');
 const signup=form.dataset.mode==='signup';
 const nav=globalThis.bcAuthNavigation;
 const returnTo=nav.fromFragment();
-let busy=false;
+let busy=false,emailEnabled=false;
+if(signup){
+ $('submitAuth').disabled=true;
+ fetch('/api/recovery',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'availability'}),signal:AbortSignal.timeout(6000)}).then(r=>r.ok?r.json():null).then(data=>{
+  emailEnabled=data?.enabled===true;$('signupEmailField').hidden=!emailEnabled;$('email').required=emailEnabled;
+ }).catch(()=>{}).finally(()=>{$('submitAuth').disabled=false;});
+}
+
 if($('signinLink'))$('signinLink').href=nav.path('login',returnTo);
 if($('signupLink'))$('signupLink').href=nav.path('signup',returnTo);
 for(const button of document.querySelectorAll('[data-password]')){
@@ -39,9 +46,17 @@ form.addEventListener('submit',async e=>{
  try{
   const fields={username:$('username').value.trim(),password:$('password').value};
   if(signup)Object.assign(fields,{displayName:$('displayName').value.trim(),bio:$('bio').value.trim(),privateProfile:form.elements.visibility.value==='private',contactPolicy:$('contactPolicy').value,acceptedPolicies:$('acceptedPolicies').checked,policyVersion:form.dataset.policyVersion});
+  if(signup&&emailEnabled)fields.email=$('email').value.trim();
   const data=await request(signup?'register':'login',fields);
   if(!data.user?.id)throw Error('Sign-in was not confirmed. Please try signing in again.');
   $('password').value='';if(signup)$('confirmPassword').value='';
+  if(signup&&data.emailVerification?.required){
+   form.hidden=true;document.querySelector('.form-heading h1').textContent=data.emailVerification.sent?'Check your email':'Account created';
+   document.querySelector('.form-heading p').textContent='Verify your recovery email to protect your account.';
+   $('signupEmailMessage').textContent=data.emailVerification.sent?'We sent a verification link to your recovery email. Open the link and confirm your address.':'We could not send the verification email. You can request another link in Account Security.';
+   $('email').value='';$('continueAfterSignup').href=returnTo;$('signupEmailNext').hidden=false;
+   return;
+  }
   location.replace(returnTo);
  }catch(e){
   $('authStatus').textContent=e.name==='TimeoutError'?'Connection timed out. Please try again.':e.message;

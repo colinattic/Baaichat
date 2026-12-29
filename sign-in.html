@@ -32,7 +32,7 @@
 <form id="authForm" data-mode="login" method="post" action="/sign-in">
 <div class="field"><label for="username">Username</label><input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" minlength="3" required placeholder="Your username"></div>
 <div class="field"><label for="password">Password</label><div class="password-field"><input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" minlength="12" required placeholder="Your password"><button type="button" class="password-toggle" data-password="password" aria-pressed="false" aria-label="Show password">Show</button></div></div>
-<details class="signin-help"><summary>Trouble signing in?</summary><p>Check your exact username and password. Password recovery is not available in this preview yet. If you’re signed in on another device, use Account Security to review your sessions or change your password.</p></details>
+<p class="recovery-link"><a href="/forgot-password">Forgot password?</a></p><details class="signin-help"><summary>Trouble signing in?</summary><p>Check your exact username and password. If you’re signed in on another device, use Account Security to review your sessions, manage your recovery email, or change your password.</p></details>
 <p class="form-error" id="authStatus" role="alert" aria-live="polite"></p>
 <button type="submit" class="primary-button" id="submitAuth">Sign in</button>
 <noscript><p class="form-error">Enable JavaScript to sign in securely.</p></noscript>

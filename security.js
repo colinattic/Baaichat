@@ -1,6 +1,38 @@
 'use strict';
 const $=id=>document.getElementById(id);
 let busy=false, selected=null;
+let emailBusy=false;
+async function recoveryApi(action,fields={}){
+ const r=await fetch('/api/recovery',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(15000)});
+ const data=await r.json().catch(()=>({}));
+ if(!r.ok){const e=new Error(data.error||'Email recovery unavailable.');e.status=r.status;throw e;}return data;
+}
+async function loadRecovery(message=''){
+ try{
+  const data=await recoveryApi('status');
+  $('recoveryEmailForm').hidden=!data.enabled||data.verified;
+  $('verifiedEmail').hidden=!data.verified;
+  $('recoveryEmailBadge').hidden=!data.enabled&&!data.verified;
+  $('recoveryEmailBadge').textContent=data.verified?'Verified':data.pendingEmail?'Pending verification':'Not verified';
+  $('recoveryEmailBadge').dataset.state=data.verified?'success':'neutral';
+  $('recoveryEmailStatus').dataset.state=data.enabled&&(data.verified||data.pendingEmail||message)?'success':'neutral';
+  $('verifiedEmail').textContent=data.verified?'Verified recovery email: '+data.email+'. Changing a verified address is not yet available; contact support if you need help.':'';
+  $('recoveryEmailStatus').textContent=message||(data.verified?(data.enabled?'Your verified email can be used for account recovery.':'Your email remains verified, but email recovery is currently unavailable.'):!data.enabled?'Email delivery is not enabled yet. Your current sign-in and security controls are unchanged.':data.pendingEmail?'Check your inbox for the verification link.':'Verify a private email to enable account recovery.');
+  if(data.pendingEmail&&!$('recoveryEmail').value)$('recoveryEmail').value=data.pendingEmail;
+  $('sendVerification').textContent=data.pendingEmail?'Send a new verification link':'Send verification link';
+ }catch(e){
+  $('recoveryEmailForm').hidden=true;$('recoveryEmailBadge').hidden=true;$('verifiedEmail').hidden=true;
+  $('recoveryEmailStatus').dataset.state='error';$('recoveryEmailStatus').textContent=e.status===401?'Sign in again to manage recovery email.':'Unable to load recovery email. Refresh to try again.';
+ }
+}
+$('recoveryEmailForm').onsubmit=async e=>{
+ e.preventDefault();if(emailBusy)return;emailBusy=true;$('sendVerification').disabled=true;
+ $('recoveryEmailStatus').dataset.state='neutral';$('recoveryEmailStatus').textContent='Sending verification link…';
+ try{await recoveryApi('request_verification',{email:$('recoveryEmail').value,currentPassword:$('recoveryPassword').value});await loadRecovery('Verification email sent. Open the link in your inbox.');}
+ catch(e){$('recoveryEmailStatus').dataset.state='error';$('recoveryEmailStatus').textContent=e.message;}
+ finally{$('recoveryPassword').value='';emailBusy=false;$('sendVerification').disabled=false;}
+};
+
 const actions={login:'Signed in',password_changed:'Password changed',session_revoked:'Session signed out',other_sessions_revoked:'Other sessions signed out'};
 function item(tag,text,className){
  const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;
@@ -17,7 +49,7 @@ async function api(action,fields={}){
 function needsSignIn(message){
  $('securityContent').hidden=true;$('signInPanel').hidden=false;$('securityStatus').textContent=message;
  if($('revokeDialog').open)$('revokeDialog').close();
- $('changePassword').reset();$('revokeForm').reset();$('retrySecurity').hidden=true;
+ $('changePassword').reset();$('revokeForm').reset();$('recoveryEmailForm').reset();$('retrySecurity').hidden=true;
 }
 function openRevoke(session){
  if(busy)return;selected=session;
@@ -48,7 +80,7 @@ function render(data){
  $('signInPanel').hidden=true;$('securityContent').hidden=false;
 }
 async function load(message=''){
- try{render(await api('get'));$('securityStatus').textContent=message;$('retrySecurity').hidden=true;}
+ try{render(await api('get'));void loadRecovery();$('securityStatus').textContent=message;$('retrySecurity').hidden=true;}
  catch(e){if(e.status===401)needsSignIn('Sign in to view your security settings.');else{$('securityStatus').textContent=e.message;$('retrySecurity').hidden=false;$('signInPanel').hidden=true;}}
 }
 $('refreshSecurity').onclick=async()=>{if(busy)return;busy=true;$('refreshSecurity').disabled=true;try{await load();}finally{busy=false;$('refreshSecurity').disabled=false;}};

@@ -1,0 +1,66 @@
+// Optional isolated PostgreSQL test. No real provider, user records or credentials.
+import assert from 'node:assert/strict';
+import {createHash,scrypt as cb} from 'node:crypto';
+import {promisify} from 'node:util';
+import {initializeSecurity,issueSession} from '../security.mjs';
+import {initializeRecovery,createRecoveryService,pruneRecovery} from '../recovery.mjs';
+const {PGlite}=await import(process.env.BAAICHAT_PGLITE_MODULE||'@electric-sql/pglite');
+const db=new PGlite(),query=async(sql,params=[])=>{const r=await db.query(sql,params);return {...r,rowCount:r.rows.length||r.affectedRows||0};};
+const pool={query,connect:async()=>({query,release(){}})};
+const derive=promisify(cb),derivePassword=(pass,salt)=>derive(pass,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});
+const a={id:'11111111-1111-4111-8111-111111111111'},b={id:'22222222-2222-4222-8222-222222222222'};
+const original='Fixture original password',replacement='Fixture replacement password',salt='fixture-salt';
+const creds={salt,password_hash:(await derivePassword(original,salt)).toString('hex')};
+const sessA='a'.repeat(64),sessA2='b'.repeat(64),sessB='c'.repeat(64);
+const captured=[],tasks=[],delivery={enabled:true,async send(email){captured.push(email);}};
+const svc=createRecoveryService({pool,derivePassword,delivery,schedule:fn=>tasks.push(fn)});
+const req={headers:{},socket:{remoteAddress:'127.0.0.1'}};
+const tokenOf=mail=>mail.text.match(/#token=([a-f0-9]{64})/)[1];
+const digest=x=>createHash('sha256').update(x).digest('hex');
+const clearCooldown=()=>query("UPDATE bc_recovery_requests SET created_at=now()-interval '2 hours'");
+const drain=async()=>{while(tasks.length)await tasks.shift()();};
+try{
+ await query('CREATE TABLE accounts(id UUID PRIMARY KEY,password_hash VARCHAR(128) NOT NULL,salt VARCHAR(64) NOT NULL,suspended_at TIMESTAMPTZ)');
+ await query('CREATE TABLE sessions(token_hash VARCHAR(64) PRIMARY KEY,account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,expires_at TIMESTAMPTZ NOT NULL)');
+ for(const actor of [a,b])await query('INSERT INTO accounts(id,password_hash,salt) VALUES($1,$2,$3)',[actor.id,creds.password_hash,salt]);
+ await initializeSecurity(pool);await initializeRecovery(pool);await initializeRecovery(pool);
+ await issueSession(pool,a.id,creds,sessA,'Chrome on Mac');await issueSession(pool,a.id,creds,sessA2,'Safari on iPhone');await issueSession(pool,b.id,creds,sessB,'Chrome on Android');
+ const old=await svc.status(a,sessA);assert.equal(old.verified,false);assert.equal(old.email,null);
+ await assert.rejects(svc.status(a,sessB),{status:401});
+ await assert.rejects(svc.issueVerification(req,a,sessA,'a@example.com','wrong fixture password'),{status:403});
+ await svc.issueVerification(req,a,sessA,'A@Example.com',original);const verify=tokenOf(captured.at(-1));
+ assert.equal(captured.at(-1).to,'a@example.com');
+ const row=(await query('SELECT * FROM bc_recovery_tokens WHERE account_id=$1',[a.id])).rows[0];
+ assert.equal(row.token_hash,digest(verify));assert.notEqual(row.token_hash,verify);assert.equal((await svc.status(a,sessA)).pendingEmail,'a@example.com');
+ assert.equal((await svc.status(a,sessA)).verified,false);
+ const before=captured.length;await svc.requestReset(req,'a@example.com');await drain();assert.equal(captured.length,before,'Unverified email cannot reset');
+ await assert.rejects(svc.verifyEmail(req,{token:'f'.repeat(64)}),{status:400});
+ await svc.verifyEmail(req,{token:verify});assert.equal((await svc.status(a,sessA)).verified,true);
+ await assert.rejects(svc.verifyEmail(req,{token:verify}),{status:400});
+ await assert.rejects(svc.issueVerification(req,a,sessA,'replacement@example.com',original),{status:409});
+ // A second account may not attach a verified recovery email to another account.
+ await svc.issueVerification(req,b,sessB,'a@example.com',original);const clash=tokenOf(captured.at(-1));
+ await assert.rejects(svc.verifyEmail(req,{token:clash}),{status:409});assert.equal((await svc.status(b,sessB)).verified,false);
+ // Prove generic responses and private lookup for an unknown email.
+ const same=await svc.requestReset(req,'unknown@example.com');await drain();
+ const trueResponse=await svc.requestReset(req,'a@example.com');assert.deepEqual(same,trueResponse);await drain();
+ const reset1=tokenOf(captured.at(-1));assert.match(captured.at(-1).subject,/Reset/);
+ await query("UPDATE bc_recovery_tokens SET expires_at=now()-interval '1 minute' WHERE token_hash=$1",[digest(reset1)]);
+ await assert.rejects(svc.resetPassword(req,{token:reset1,newPassword:replacement,confirmPassword:replacement},'Chrome on Mac'),{status:400});
+ await clearCooldown();
+ await svc.requestReset(req,'a@example.com');await drain();const reset2=tokenOf(captured.at(-1));assert.notEqual(reset1,reset2);
+ await assert.rejects(svc.resetPassword(req,{token:reset2,newPassword:replacement,confirmPassword:'different'},'Chrome on Mac'),{status:400});
+ assert.deepEqual(await svc.resetPassword(req,{token:reset2,newPassword:replacement,confirmPassword:replacement},'Chrome on Mac'),{signInRequired:true});
+ await drain();assert.match(captured.at(-1).subject,/was reset/);
+ await assert.rejects(svc.resetPassword(req,{token:reset2,newPassword:replacement,confirmPassword:replacement},'Chrome on Mac'),{status:400});
+ assert.equal((await query('SELECT * FROM sessions WHERE account_id=$1',[a.id])).rowCount,0);
+ assert.equal((await query('SELECT * FROM sessions WHERE account_id=$1',[b.id])).rowCount,1);
+ const updated=(await query('SELECT password_hash,salt FROM accounts WHERE id=$1',[a.id])).rows[0];assert.equal((await derivePassword(replacement,updated.salt)).toString('hex'),updated.password_hash);
+ await assert.rejects(issueSession(pool,a.id,creds,'d'.repeat(64),'Chrome on Mac'),{status:409});
+ await issueSession(pool,a.id,updated,'e'.repeat(64),'Chrome on Mac');
+ assert.equal((await svc.status(a,'e'.repeat(64))).email,'a@example.com');
+ assert.equal((await query("SELECT * FROM bc_security_events WHERE account_id=$1 AND event='password_changed'",[a.id])).rowCount,1);
+ await query("UPDATE bc_recovery_requests SET created_at=now()-interval '25 hours'");
+ await pruneRecovery(pool);assert.equal((await query('SELECT * FROM bc_recovery_requests')).rowCount,0);
+ console.log('Recovery PostgreSQL check passed: additive migration, authentication, hashed one-time tokens, verification, unique verified email, no unverified recovery, generic response, expiry, password rotation, session revocation, security activity, retention.');
+}finally{await db.close();}

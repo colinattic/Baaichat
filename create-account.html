@@ -35,7 +35,7 @@
 <div class="field"><label for="username">Username</label><div class="username-field"><span aria-hidden="true">@</span><input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9_]{3,32}" minlength="3" maxlength="32" required placeholder="your_username" aria-describedby="usernameHint"></div><small id="usernameHint">3–32 letters, numbers or underscores.</small></div></div>
 <div class="field"><label for="bio">Bio <span class="optional">(optional)</span></label><textarea id="bio" name="bio" rows="2" maxlength="180" placeholder="A little about yourself" aria-describedby="bioHint"></textarea><small id="bioHint">Up to 180 characters. Don’t include private contact information.</small></div>
 </fieldset>
-<fieldset><legend>Account security</legend>
+<fieldset><legend>Account security</legend><div class="field" id="signupEmailField" hidden><label for="email">Recovery email</label><input id="email" name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" placeholder="you@example.com" aria-describedby="emailHint"><small id="emailHint">Private to your account. Verify this address to enable password recovery.</small></div>
 <div class="field-grid"><div class="field"><label for="password">Password</label><div class="password-field"><input id="password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required placeholder="Create a password" aria-describedby="passwordHint"><button type="button" class="password-toggle" data-password="password" aria-pressed="false" aria-label="Show password">Show</button></div><small id="passwordHint">At least 12 characters. Use a unique passphrase.</small><p id="passwordLength" class="field-feedback" aria-live="polite"></p></div>
 <div class="field"><label for="confirmPassword">Confirm password</label><div class="password-field"><input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required placeholder="Repeat password"><button type="button" class="password-toggle" data-password="confirmPassword" aria-pressed="false" aria-label="Show confirmed password">Show</button></div><small>Keep your password safe; recovery is not yet available.</small><p id="passwordMatch" class="field-feedback" aria-live="polite"></p></div></div>
 </fieldset>
@@ -49,6 +49,7 @@
 <button type="submit" class="primary-button" id="submitAuth">Create account</button>
 <noscript><p class="form-error">Enable JavaScript to create your account securely.</p></noscript>
 </form>
+<section id="signupEmailNext" hidden><div class="signin-note"><span class="small-lock" aria-hidden="true"></span><p id="signupEmailMessage" role="status"></p></div><a id="continueAfterSignup" class="primary-button" href="/feed">Continue to BaaiChat</a><p class="recovery-link"><a href="/security">Manage recovery email</a></p></section>
 </div>
 <footer class="auth-footer"><a href="/about">About</a><a href="/privacy-policy">Privacy</a><a href="/terms">Terms</a><a href="/support">Help &amp; safety</a><span>BaaiChat</span></footer>
 </main>

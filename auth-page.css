@@ -25,3 +25,13 @@ fieldset{border:none;margin:0 0 22px;padding:0 0 3px;min-width:0;border-bottom:1
 .feature-symbol{background:#d4af3712;border-color:#d4af3745}
 .primary-button{background:#d4af37;color:#171717;box-shadow:0 4px 10px #78581924}
 .primary-button:hover{background:#e7c35e;color:#171717}
+
+/* Email recovery reuses the established black-and-gold account forms. */
+.recovery-link{font-size:13px;margin:4px 0 18px;text-align:left}
+.recovery-link a{color:var(--accent);font-weight:650}
+.recovery-card .primary-button,#signupEmailNext .primary-button{text-decoration:none;margin:16px 0}
+.recovery-card .signin-note{margin-bottom:16px}
+.recovery-card .form-heading p{line-height:1.6}
+#signupEmailNext .signin-note{margin-top:4px}
+.recovery-status{font-size:13px;line-height:1.6;color:#805b0b;overflow-wrap:anywhere}
+.recovery-status[data-state="error"]{color:#a12542}

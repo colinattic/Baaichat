@@ -20,6 +20,15 @@
 <button id="retrySecurity" class="secondary security-retry" type="button" hidden>Try again</button>
 <section class="security-card" id="signInPanel" hidden><h2>Sign in to manage security</h2><p>Only you can review your account's active sessions and security activity.</p><a class="button" href="/sign-in#return=%2Fsecurity">Sign in to BaaiChat</a></section>
 <div id="securityContent" hidden>
+<section class="security-card" id="recoveryEmailCard"><div class="security-section-head"><div><h2>Recovery email</h2><p>Add a private, verified email address to recover access if you forget your password.</p></div><span id="recoveryEmailBadge" class="security-tag" hidden></span></div>
+<p id="recoveryEmailStatus" class="security-form-status" role="status">Checking email recovery…</p>
+<p id="verifiedEmail" class="security-note" hidden></p>
+<form id="recoveryEmailForm" method="post" action="/security" hidden>
+<label for="recoveryEmail">Email address</label><input id="recoveryEmail" name="email" type="email" autocomplete="email" maxlength="254" required autocapitalize="none" spellcheck="false" placeholder="you@example.com">
+<label for="recoveryPassword">Current password</label><input id="recoveryPassword" type="password" autocomplete="current-password" minlength="12" maxlength="128" required>
+<p class="security-note">The address will not be visible on your profile. A verification link is required before it can be used to reset your password.</p>
+<button id="sendVerification" type="submit">Send verification link</button>
+</form></section>
 <section class="security-card"><div class="security-section-head"><div><h2>Password</h2><p>Use a unique password with at least 12 characters.</p></div><span class="security-tag">Password authentication</span></div>
 <form id="changePassword" method="post" action="/security" autocomplete="on">
 <label for="currentPassword">Current password</label><input type="password" id="currentPassword" autocomplete="current-password" minlength="12" maxlength="128" required>
