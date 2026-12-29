@@ -14,3 +14,12 @@ Use JDK 17 or 21, Android SDK platform 36 and build tools 36.0.0, and Gradle 8.1
 
 ### Private test build without Gradle
 Run `ANDROID_HOME=/path/to/sdk ./build-preview.sh` with the SDK tools above, a JDK (or the Eclipse compiler JAR supplied with `ECJ_JAR`), `zip` and `keytool`. This produces `app/build/preview/BaaiChat-Android-Preview.apk` and verifies its signature and package metadata. The preview is debug-signed with a local key, not a production signing key. Keep the preview key private; if rebuilding with a different key, existing preview installations may need to be uninstalled first.
+
+## Full-screen production preparation
+The release-only manifest now launches a Trusted Web Activity using Android Browser Helper 2.8.0. The debug APK still uses the previous Custom Tabs launcher. Target SDK 36; no native permissions or JavaScript bridge; no verified incoming web-link intent filters or native notification delegation yet. Those must be reviewed on devices.
+
+For the Play distribution build, run `gradle :app:bundleRelease :app:lintRelease` with the toolchain above. Configure signing in Android Studio or a protected CI signing environment; the project does not ship a signing key. Never upload a debug-signed APK to Play. Do not publish a debug certificate on the live site.
+
+The production service has an opt-in association endpoint `https://www.baaichat.com/.well-known/assetlinks.json`. Its default state is HTTP 404. Only after confirming the permanent `com.baaichat.app` release package and owner-controlled Google Play App Signing certificate, set `BAAICHAT_ANDROID_CERT_SHA256` to its colon-separated SHA-256 fingerprint and `BAAICHAT_ANDROID_ASSOCIATION_ENABLED=true` in Render. This is a public certificate fingerprint, not a private key. It authorizes the exact package/certificate pair on www.baaichat.com only. The app will fall back to a visible browser tab until the browser verifies the association.
+
+The web app has standalone display metadata and 192px/512px/maskable PNG icons, so it can be installed from a supported Android browser as a separate full-screen web app. The existing call-alert worker remains notification-only; no offline cache of account data or private messages is added. Browser-based call alerts still require browser permission and authenticated call subscription; native/background behavior requires device testing.

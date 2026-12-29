@@ -1,3 +1,4 @@
+import {androidAssociation} from './android-association.mjs';
 import {renderInfo,publisherFor,ownershipMeta,adsRecord} from './info.mjs';
 import {MAX_STORY} from './stories.mjs';
 import {MAX_CLIP,CLIP_TYPES} from './clips.mjs';
@@ -6,7 +7,7 @@ import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {groups,managePush,sendCallPush,callFace,missedHistory,missedCall,account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,commentMedia,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook,accountSupport,accountSecurity,accountRecovery} from './auth.mjs';
 await initialize();
-const assets = new Map(await Promise.all([['/sign-in','sign-in.html','text/html'],['/create-account','create-account.html','text/html'],['/auth-page.css','auth-page.css','text/css'],['/auth-page.js','auth-page.js','text/javascript'],['/auth-navigation.js','auth-navigation.js','text/javascript'],['/forgot-password','forgot-password.html','text/html'],['/reset-password','reset-password.html','text/html'],['/verify-email','verify-email.html','text/html'],['/recovery-page.js','recovery-page.js','text/javascript'],['/header.js','header.js','text/javascript'],['/security','security.html','text/html'],['/security.css','security.css','text/css'],['/security.js','security.js','text/javascript'],['/info.css','info.css','text/css'],['/support.js','support.js','text/javascript'],['/clip-studio.css','clip-studio.css','text/css'],['/discovery.css','discovery.css','text/css'],['/attachments.js','attachments.js','text/javascript'],['/attachments.css','attachments.css','text/css'],['/groups.js','groups.js','text/javascript'],['/groups.css','groups.css','text/css'],['/app.webmanifest','app.webmanifest','application/manifest+json'],['/app-icon.svg','app-icon.svg','image/svg+xml'],['/header-mark.svg','header-mark.svg','image/svg+xml'],['/call-alerts.js','call-alerts.js','text/javascript'],['/phone.svg','phone.svg','image/svg+xml'],['/ring.css','ring.css','text/css'],['/ring.js','ring.js','text/javascript'],['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
+const assets = new Map(await Promise.all([['/sign-in','sign-in.html','text/html'],['/create-account','create-account.html','text/html'],['/auth-page.css','auth-page.css','text/css'],['/auth-page.js','auth-page.js','text/javascript'],['/auth-navigation.js','auth-navigation.js','text/javascript'],['/forgot-password','forgot-password.html','text/html'],['/reset-password','reset-password.html','text/html'],['/verify-email','verify-email.html','text/html'],['/recovery-page.js','recovery-page.js','text/javascript'],['/header.js','header.js','text/javascript'],['/security','security.html','text/html'],['/security.css','security.css','text/css'],['/security.js','security.js','text/javascript'],['/info.css','info.css','text/css'],['/support.js','support.js','text/javascript'],['/clip-studio.css','clip-studio.css','text/css'],['/discovery.css','discovery.css','text/css'],['/attachments.js','attachments.js','text/javascript'],['/attachments.css','attachments.css','text/css'],['/groups.js','groups.js','text/javascript'],['/groups.css','groups.css','text/css'],['/app.webmanifest','app.webmanifest','application/manifest+json'],['/app-icon.svg','app-icon.svg','image/svg+xml'],['/app-icon-192.png','app-icon-192.png','image/png'],['/app-icon-512.png','app-icon-512.png','image/png'],['/app-icon-maskable.png','app-icon-maskable.png','image/png'],['/header-mark.svg','header-mark.svg','image/svg+xml'],['/call-alerts.js','call-alerts.js','text/javascript'],['/phone.svg','phone.svg','image/svg+xml'],['/ring.css','ring.css','text/css'],['/ring.js','ring.js','text/javascript'],['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
 const typingKey=(sender,recipient)=>sender+':'+recipient;
 const turnKey=process.env.TURN_KEY_ID?.trim(), turnSecret=process.env.TURN_KEY_API_TOKEN?.trim();
@@ -100,6 +101,12 @@ if(path==='/avatar'||path==='/post-photo'||path==='/comment-media'){
  }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Image unavailable'});}
 }
 if(path==='/healthz')return json(res,200,{status:'ok'});
+if(path==='/.well-known/assetlinks.json'){
+ const links=androidAssociation(req.headers.host);
+ if(!links)return json(res,404,{error:'Not found'});
+ res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});
+ return res.end(req.method==='HEAD'?undefined:JSON.stringify(links));
+}
 const publisher=publisherFor(req.headers.host);
 if(path==='/ads.txt'){
  if(!publisher)return json(res,404,{error:'Not found'});
@@ -109,7 +116,7 @@ const info=renderInfo(path,publisher);
 if(info){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end(req.method==='HEAD'?undefined:info);}
 
 const a=assets.get(path);if(!a)return json(res,404,{error:'Not found'});
-res.writeHead(200,{'Content-Type':a[1]+'; charset=utf-8'});return res.end(req.method==='HEAD'?undefined:publisher&&path==='/'?a[0].toString().replace('</head>',ownershipMeta(publisher)+'</head>'):a[0]);}
+res.writeHead(200,{'Content-Type':a[1]==='image/png'?a[1]:a[1]+'; charset=utf-8'});return res.end(req.method==='HEAD'?undefined:publisher&&path==='/'?a[0].toString().replace('</head>',ownershipMeta(publisher)+'</head>'):a[0]);}
 if(req.method==='POST'&&path==='/api/stripe/webhook'){
  if(!available)return json(res,503,{error:'Service unavailable'});
  if(!takeLimit('stripe-webhook:global',120,Date.now()))return json(res,429,{error:'Retry later'});

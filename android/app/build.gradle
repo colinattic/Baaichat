@@ -21,3 +21,9 @@ android {
     }
 }
 
+
+// Use the maintained browser helper only in the production variant.
+// Private debug builds keep the independent SDK-only Custom Tabs launcher.
+dependencies {
+    releaseImplementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}
