@@ -1,3 +1,7 @@
+import {createCallPush} from './push.mjs';
+let push;
+export const managePush=(req,b)=>push.manage(hash(selectCookie(req)),b);
+export const sendCallPush=(...args)=>push.ring(...args);
 import {initializeVerification,verificationAction,handleStripeWebhook} from './verification.mjs';
 import {initializePrivacy,privacyAction,contactAllowed} from './privacy.mjs';
 import {initializeStories,uploadStory,readStory,storyAction} from './stories.mjs';
@@ -28,6 +32,7 @@ await initializeStories(pool);
 await initializePrivacy(pool);
 await initializeVerification(pool);
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
+push=await createCallPush(pool);
 await pool.query('CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (expires_at)');
 await pool.query("CREATE TABLE IF NOT EXISTS private_test_messages (id BIGSERIAL PRIMARY KEY, sender UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, recipient UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('text','call')), body TEXT NOT NULL CHECK (char_length(body) <= 2000), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), CHECK (sender <> recipient))");
 await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ");

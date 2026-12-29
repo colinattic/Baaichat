@@ -31,3 +31,5 @@
 .alertPref button{white-space:nowrap;font-size:14px}
 .alertPref button[aria-pressed=true]{background:#e8e4fc;color:#4935af}
 #signedIn:has(.inCall) .alertPref{display:none}
+#deviceAlerts{background:#f4f1ff;border-color:#e7e1ff}
+#signedIn:has(.inCall) .alertPref{display:none}

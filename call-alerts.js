@@ -10,3 +10,13 @@ self.addEventListener('notificationclick',event=>{
   await clients.openWindow('/');
  })());
 });
+
+self.addEventListener('push',event=>{
+ let until=0;
+ try{until=Number(event.data.json().until);}catch{}
+ const current=until>Date.now();
+ event.waitUntil(self.registration.showNotification(current?'Incoming BaaiChat call':'Missed BaaiChat call',{
+  body:current?'Open BaaiChat to answer or decline.':'Open BaaiChat to see missed calls.',
+  tag:'baaichat-incoming',icon:'/app-icon.svg',data:{until}
+ }));
+});

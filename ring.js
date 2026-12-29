@@ -71,6 +71,71 @@
   }catch{toggle.disabled=false;help.textContent='Couldn’t save alerts. Check browser permissions and try again.';}
  };
 
+ const pushButton=by('pushToggle'),pushHelp=by('pushHelp');
+ let subscribed=false,serverKey='',pushVersion=0;
+ const pushCapable=supported&&'PushManager' in window;
+ function showPush(on,message){
+  subscribed=on;
+  pushButton.disabled=false;
+  pushButton.textContent=on?'Turn off':'Enable';
+  pushButton.setAttribute('aria-pressed',String(on));
+  pushHelp.textContent=message||(on?'Enabled on this device until sign-out or session expiration.':'Get alerts with the tab closed. Signing out turns them off.');
+  by('tabAlerts').hidden=on;
+ }
+ async function pushStatus(){
+  const version=++pushVersion;
+  if(by('signedIn').hidden)return;
+  if(!pushCapable){
+   pushHelp.textContent='Push is unavailable here. On iPhone, add BaaiChat to your Home Screen and open it there.';
+   return;
+  }
+  pushButton.disabled=true;
+  try{
+   const reg=await navigator.serviceWorker.getRegistration('/call-alerts/');
+   const sub=await reg?.pushManager.getSubscription();
+   const state=await request('push_status',{endpoint:sub?.endpoint});
+   if(version!==pushVersion)return;
+   serverKey=state.publicKey;
+   if(state.enabled&&(!state.match||Notification.permission!=='granted')){
+    await request('push_off');showPush(false,'Push needs to be enabled again on this device.');return;
+   }
+   showPush(state.match,Notification.permission==='denied'?'Allow notifications in browser settings, then enable push.':'');
+  }catch{if(version===pushVersion){pushButton.textContent='Retry';pushButton.disabled=false;pushHelp.textContent='Unable to check push settings.';}}
+ }
+ if(pushButton){
+  new MutationObserver(pushStatus).observe(by('signedIn'),{attributes:true,attributeFilter:['hidden']});
+  void pushStatus();
+  pushButton.onclick=async()=>{
+   if(!serverKey||pushButton.textContent==='Retry')return pushStatus();
+   pushButton.disabled=true;
+   try{
+    if(subscribed){
+     await request('push_off');
+     try{const current=await navigator.serviceWorker.getRegistration('/call-alerts/');const previous=await current?.pushManager.getSubscription();await previous?.unsubscribe();}catch{}
+     showPush(false);
+     localStorage.removeItem(key);sync();
+     const reg=await navigator.serviceWorker.getRegistration('/call-alerts/');
+     await Promise.all((await reg?.getNotifications({tag})||[]).map(n=>n.close()));
+     return;
+    }
+    if(await Notification.requestPermission()!=='granted'){
+     showPush(false,'Allow notifications in your browser settings first.');return;
+    }
+    const reg=await worker();
+    const raw=serverKey.replace(/-/g,'+').replace(/_/g,'/');
+    const applicationServerKey=Uint8Array.from(atob(raw),c=>c.charCodeAt(0));
+    let sub=await reg.pushManager.getSubscription();
+    if(sub&&String(new Uint8Array(sub.options.applicationServerKey))!==String(applicationServerKey)){
+     await sub.unsubscribe();sub=null;
+    }
+    sub??=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey});
+    await request('push_on',{subscription:sub.toJSON()});
+    showPush(true);localStorage.removeItem(key);sync();
+   }catch{pushHelp.textContent='Couldn’t finish setup. Check notification permissions and try again.';}
+   finally{pushButton.disabled=false;}
+  };
+ }
+
  function unlock(){
   try{audio??=new AudioContext();if(audio.state==='suspended')audio.resume().catch(()=>{});}catch{}
  }
@@ -104,6 +169,8 @@
    if(document.querySelector('.stage.inCall'))return;
    if(by('topUser').hidden)return;
    if(!call){if(pending){dismiss();window.refreshMissed?.();}return;}
+   // The call page already handles this invitation during the handoff from Accept.
+   if(by('signedIn')&&location.hash.slice(1)===call.room){dismiss();return;}
    if(pending?.room===call.room){if(document.hidden)void notify(call);return;}
    dismiss();pending=call;
    by('ringName').textContent='@'+call.username;
