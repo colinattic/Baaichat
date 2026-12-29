@@ -1,11 +1,11 @@
 .phoneGlyph{display:inline-block;width:22px;height:22px;background:currentColor;mask:url('/phone.svg') center/contain no-repeat;flex:none}
-#incomingCall{color:#fff;text-align:center;border:1px solid #ffffff24;background:radial-gradient(ellipse at 70% 0,#524783,transparent 70%),#17142c;border-radius:28px;width:min(346px,92vw);padding:44px 20px 30px;box-shadow:0 25px 85px #17142c55}
-#incomingCall::backdrop{background:#12102787;backdrop-filter:blur(7px)}
+#incomingCall{color:#fff;text-align:center;border:1px solid #ffffff24;background:radial-gradient(ellipse at 70% 0,#4e4e4e,transparent 70%),#161616;border-radius:28px;width:min(346px,92vw);padding:44px 20px 30px;box-shadow:0 25px 85px #16161655}
+#incomingCall::backdrop{background:#12121287;backdrop-filter:blur(7px)}
 #incomingCall h2{margin:26px 0 6px;font-size:24px;overflow-wrap:anywhere;letter-spacing:-.7px}
-#incomingCall p{color:#dad6ed;margin:0;font-size:15px}
-.callerPic{display:grid;place-items:center;position:relative;width:94px;height:94px;background:linear-gradient(130deg,#b397ff,#6751de);margin:auto;border-radius:50%;font-size:35px;font-weight:700;animation:ringGlow 2s infinite}
+#incomingCall p{color:#e2e2e2;margin:0;font-size:15px}
+.callerPic{display:grid;place-items:center;position:relative;width:94px;height:94px;background:linear-gradient(130deg,#555555,#292929);margin:auto;border-radius:50%;font-size:35px;font-weight:700;animation:ringGlow 2s infinite}
 .callerPic img{position:absolute;width:100%;height:100%;inset:0;object-fit:cover;border-radius:50%}
-@keyframes ringGlow{from{box-shadow:0 0 0 0 #c6bfff80}to{box-shadow:0 0 0 24px #c6bfff00}}
+@keyframes ringGlow{from{box-shadow:0 0 0 0 #dfdfdf80}to{box-shadow:0 0 0 24px #dfdfdf00}}
 @media(prefers-reduced-motion:reduce){.callerPic{animation:none}}
 .ringActions{display:flex;justify-content:space-evenly;gap:12px;margin-top:36px}
 .ringActions button{flex:1;display:flex;justify-content:center;align-items:center;gap:8px;min-height:50px;border-radius:32px;font-size:14px;color:#fff;padding:10px}
@@ -15,21 +15,21 @@
 .threadHeader .person{min-width:0;flex:1}
 .threadHeader .person>div:last-child{min-width:0}
 .threadHeader #peer{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.threadHeader .call{margin:0;min-width:42px;width:42px;min-height:42px;padding:0;display:grid;place-items:center;border-radius:50%;color:#6045d5;background:#f0edff}
+.threadHeader .call{margin:0;min-width:42px;width:42px;min-height:42px;padding:0;display:grid;place-items:center;border-radius:50%;color:#222222;background:#f6f6f6}
 .threadHeader .call-label{display:none}
 @media(max-width:420px){.threadHeader .person small{display:none}.threadHeader .person{gap:6px}.threadHeader .avatar{width:32px;height:32px;min-width:32px}}
 #missedPanel{padding:18px 0}
 #missedPanel h2{font-size:18px;letter-spacing:-.4px;margin:0 0 10px}
-#missedList{color:#76738b;font-size:14px}
+#missedList{color:#707070;font-size:14px}
 #missedList>div{display:flex;align-items:center;gap:10px;padding:14px 0;border-top:1px solid var(--line);justify-content:space-between}
-#missedList strong{color:#242038;overflow-wrap:anywhere}
+#missedList strong{color:#232323;overflow-wrap:anywhere}
 #missedList small{display:block;margin-top:5px}
-#missedList button{white-space:nowrap;color:#5742c4;background:#f0ecff}
+#missedList button{white-space:nowrap;color:#202020;background:#f6f6f6}
 #signedIn:has(.inCall) #missedPanel{display:none}
-.alertPref{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:15px 16px;border:1px solid var(--line);border-radius:18px;margin:16px 0;background:#faf9ff;font-size:15px}
-.alertPref p{margin:4px 0 0;font-size:13px;color:#68647b;line-height:1.45}
+.alertPref{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:15px 16px;border:1px solid var(--line);border-radius:18px;margin:16px 0;background:#fcfcfc;font-size:15px}
+.alertPref p{margin:4px 0 0;font-size:13px;color:#676767;line-height:1.45}
 .alertPref button{white-space:nowrap;font-size:14px}
-.alertPref button[aria-pressed=true]{background:#e8e4fc;color:#4935af}
+.alertPref button[aria-pressed=true]{background:#f0f0f0;color:#1e1e1e}
 #signedIn:has(.inCall) .alertPref{display:none}
-#deviceAlerts{background:#f4f1ff;border-color:#e7e1ff}
+#deviceAlerts{background:#f8f8f8;border-color:#f0f0f0}
 #signedIn:has(.inCall) .alertPref{display:none}
