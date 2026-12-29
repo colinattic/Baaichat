@@ -334,8 +334,10 @@ html { scroll-padding-block: 78px 12px; }
 
 
 /* Shared frosted-glass app header: translucent surfaces, subtle warm highlights and clear ink. */
-.appHeader{position:sticky;top:8px;z-index:50;max-width:1280px;width:calc(100% - 28px);margin:8px auto 0;color:#202020;background:linear-gradient(112deg,rgba(255,255,255,.87),rgba(255,255,255,.58) 57%,rgba(249,239,211,.65));-webkit-backdrop-filter:blur(24px) saturate(155%);backdrop-filter:blur(24px) saturate(155%);border:1px solid rgba(255,255,255,.94);border-radius:17px;box-shadow:0 5px 24px rgba(60,46,15,.075),0 0 0 1px rgba(145,118,56,.09),inset 0 1px 1px rgba(255,255,255,.95)}
-.appHeader .top{max-width:1280px;height:58px;min-height:58px;padding:0 17px;display:flex;justify-content:space-between;align-items:center;gap:14px}
+/* A full-width sticky shell closes the exposed strip above the floating glass panel.
+   The opaque cap masks scrolling media; the frosted panel keeps its rounded glass look. */
+.appHeader{--header-inset:8px;position:sticky;top:0;z-index:50;width:100%;max-width:none;margin:0;padding:var(--header-inset) 14px 0;color:#202020;background:linear-gradient(to bottom,#faf8f2 0,#faf8f2 var(--header-inset),rgba(250,248,242,.96) var(--header-inset),rgba(250,248,242,.96) 100%);-webkit-backdrop-filter:blur(24px) saturate(125%);backdrop-filter:blur(24px) saturate(125%);border:0;border-radius:0;box-shadow:none}
+.appHeader .top{position:relative;margin:0 auto;max-width:1280px;height:60px;min-height:60px;padding:0 17px;display:flex;justify-content:space-between;align-items:center;gap:14px;background:linear-gradient(112deg,rgba(255,255,255,.87),rgba(255,255,255,.58) 57%,rgba(249,239,211,.65));-webkit-backdrop-filter:blur(24px) saturate(155%);backdrop-filter:blur(24px) saturate(155%);border:1px solid rgba(255,255,255,.94);border-radius:17px;box-shadow:0 5px 24px rgba(60,46,15,.075),0 0 0 1px rgba(145,118,56,.09),inset 0 1px 1px rgba(255,255,255,.95)}
 .appHeader .brand{display:inline-flex;align-items:center;gap:9px;flex:none;width:max-content;min-height:42px;text-decoration:none;letter-spacing:-.65px;font-size:22px;font-weight:730;line-height:1;color:#252525;background:none;background-clip:initial}
 .appHeader .brand .brandMark{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:9px;background:linear-gradient(140deg,#fff9,#f6e6b8a0);border:1px solid #e7d8af;box-shadow:inset 0 1px 0 #fff}
 .appHeader .brandMark img{display:block;width:25px;height:25px;border-radius:5px}
@@ -372,7 +374,7 @@ html { scroll-padding-block: 78px 12px; }
 @media(min-width:681px){.left{top:86px;height:calc(100vh - 106px)}.right{top:68px}}
 @media(max-width:900px){.appHeader .top{padding:0 17px}.appHeader .accountIdentity{max-width:120px}}
 @media(max-width:680px){
- .appHeader{top:6px;width:calc(100% - 16px);margin-top:6px;border-radius:14px}.appHeader .top{height:54px;min-height:54px;padding:0 9px;gap:8px}
+ .appHeader{--header-inset:6px;padding-inline:8px}.appHeader .top{height:56px;min-height:56px;padding:0 9px;gap:8px;border-radius:14px}
  .appHeader .brand{font-size:21px;gap:7px;min-height:44px}
  .appHeader .brand .brandMark{width:29px;height:29px;border-radius:8px}
  .appHeader .brandMark img{width:23px;height:23px}
@@ -391,4 +393,4 @@ html { scroll-padding-block: 78px 12px; }
 .appHeader #identity{color:#252525}
 .appHeader .accountPopover{max-height:calc(100dvh - 82px);overflow-y:auto}
 
-@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.appHeader{background:#faf8f2}.appHeader .accountPopover{background:#fff}}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.appHeader{background:#faf8f2}.appHeader .top{background:#fffaf0}.appHeader .accountPopover{background:#fff}}
