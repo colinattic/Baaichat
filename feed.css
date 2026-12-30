@@ -626,3 +626,13 @@ body.openingClips::before{background:radial-gradient(ellipse at center,#10293e,#
 body.openingClips::after{margin:auto;width:34px;height:34px;border-radius:50%;border:3px solid #ffffff24;border-top-color:#51b4f7;animation:clipLoading .8s linear infinite}
 @keyframes clipLoading{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){body.openingClips::after{animation:none}}
+
+/* Blue application review */
+.modItem .blueReview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:8px}
+.modItem .blueReview button{font-size:13px;font-weight:700;min-height:44px;border:1px solid #cbe4f5;color:var(--brand-link);background:var(--brand-soft);border-radius:12px;white-space:normal}
+.modItem .blueReview button:last-child{color:#a32439;background:white;border-color:#ebd5db}
+.modItem .blueReview button:hover:enabled{filter:brightness(.95)}
+.modItem .blueReview button:disabled{opacity:.5;cursor:not-allowed}
+.modItem .reviewBilling{display:inline-block;color:var(--brand-link);font-size:13px;font-weight:700;background:var(--brand-soft);padding:6px 10px;border-radius:10px;margin:4px 0}
+@media(max-width:560px){.modItem .blueReview{grid-template-columns:1fr}}
+@media(max-width:680px){.modTabs button{flex:1 0 auto;min-width:0;white-space:nowrap}}

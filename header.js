@@ -4,7 +4,7 @@
  const menu=get('accountMenu'),summary=get('accountSummary'),identity=get('identity');
  if(!menu||!summary||!identity)return;
  const badges={
-  red:['Red Verified',''],blue:['Blue Verified · Test subscription','badgeBlue'],
+  red:['Red Verified',''],blue:['Blue Verified','badgeBlue'],
   gold:['Gold Verified · Test business subscription','badgeGold'],gray:['Gray Verified · Official government designation','badgeGray']
  };
  window.bcHeaderAccount=user=>{

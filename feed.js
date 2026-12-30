@@ -56,7 +56,7 @@ $('picture').onchange=async()=>{const file=$('picture').files[0];if(!file)return
 $('removePicture').onclick=()=>{imageTask++;imageBusy=false;if(avatarPreviewUrl)URL.revokeObjectURL(avatarPreviewUrl);avatarPreviewUrl='';avatarDraft=null;$('picture').value='';renderAvatar($('picturePreview'),profile.username,null);$('removePicture').disabled=true;$('saveProfile').disabled=false;$('pictureStatus').textContent='Picture will be removed when you save.';};
 
 const profileLink=(name,label,cls='nameLink')=>{const a=el('a',cls,label??name);a.href=profileHref(name);return a;};
-const badgeInfo={red:['Red Verified','Official BaaiChat designation. Not for sale.',''],blue:['Blue Verified','Approved personal account with an active test subscription. Not proof of identity.','badgeBlue'],gold:['Gold Verified','Approved business account with an active test subscription.','badgeGold'],gray:['Gray Verified','Official government designation. Not for sale.','badgeGray']};
+const badgeInfo={red:['Red Verified','Official BaaiChat designation. Not for sale.',''],blue:['Blue Verified','Approved personal account. This badge does not prove identity.','badgeBlue'],gold:['Gold Verified','Approved business account with an active test subscription.','badgeGold'],gray:['Gray Verified','Official government designation. Not for sale.','badgeGray']};
 function badgeKind(red,kind){return red===true?'red':Object.hasOwn(badgeInfo,kind)?kind:null;}
 function redBadge(kind='red',interactive=true){
  const info=badgeInfo[kind],b=interactive?btn('✓','redBadge '+info[2]):el('span','redBadge '+info[2],'✓');b.setAttribute('aria-label',info[0]);b.title=info[0]+' — '+info[1];
@@ -132,7 +132,7 @@ async function loadModeration(){
 }
 $('modSearch').onsubmit=e=>{e.preventDefault();void loadModeration();};$('modReported').onchange=()=>loadModeration();
 for(const button of document.querySelectorAll('[data-modtab]'))button.onclick=()=>{modTab=button.dataset.modtab;for(const b of document.querySelectorAll('[data-modtab]'))b.setAttribute('aria-pressed',String(b===button));showModeration();};
-function modButton(label,action,target,detail){const b=btn(label,action==='mod_remove'||action==='mod_suspend'?'modDanger':'secondary');b.onclick=()=>{actionDraft={action,...target};$('modActionTitle').textContent=label;$('modActionDetail').textContent=detail;$('modReason').value='';$('modActionStatus').textContent='';$('modActionDialog').showModal();};return b;}
+function modButton(label,action,target,detail){const b=btn(label,action==='mod_remove'||action==='mod_suspend'?'modDanger':'secondary');b.onclick=()=>{actionDraft={action,...target};$('modActionForm').querySelector('label[for="modReason"]').textContent=target.verificationId?'Review reason (visible to the applicant)':'Moderation reason (private audit log)';$('modActionTitle').textContent=label;$('modActionDetail').textContent=detail;$('modReason').value='';$('modActionStatus').textContent='';$('modActionDialog').showModal();};return b;}
 function showModeration(){
  const box=$('modResults');box.replaceChildren();if(!modData)return;
  if(modTab==='posts'){
@@ -159,8 +159,30 @@ function showModeration(){
   for(const a of modData.applications){
    const row=el('article','modItem'),head=el('div','modItemHead');head.append(profileLink(a.username),el('small','',a.status));row.append(head,el('p','modPostText',badgeInfo[a.kind][0]+' · '+a.label));
    if(a.reference_url){const ref=el('a','modPhotoLink',a.reference_url);ref.href=a.reference_url;ref.target='_blank';ref.rel='noopener noreferrer';row.append(ref);}
-   if(a.review_reason)row.append(el('p','privacyNote',a.review_reason));if(a.billing_status)row.append(el('p','privacyNote','Stripe test status: '+a.billing_status));
-   const buttons=el('div','modItemActions');if(a.status==='pending'){buttons.append(modButton('Approve','verify_review',{verificationId:a.id,revision:a.revision,decision:'approved'},'Approve this application only after checking its public reference. Blue and Gold still require test payment.'),modButton('Decline','verify_review',{verificationId:a.id,revision:a.revision,decision:'declined'},'Decline the request with a reason visible to the applicant.'));}else if(a.status==='approved')buttons.append(modButton('Revoke badge','verify_review',{verificationId:a.id,revision:a.revision,decision:'revoked'},'Remove the badge. This does not cancel a Stripe test subscription; the account can manage billing separately.'));row.append(buttons);box.append(row);
+   if(a.review_reason)row.append(el('p','privacyNote',a.review_reason));
+   if(a.kind==='blue'&&a.status==='approved'){
+    const status=a.payment_waived?'Approved without payment':a.badge==='blue'?'Test subscription active':'Payment required';
+    row.append(el('p','reviewBilling',status));
+   }
+   if(!a.payment_waived&&a.billing_status)row.append(el('p','privacyNote','Stripe test status · '+a.billing_status));
+   const buttons=el('div','modItemActions');
+   const review=(label,decision,detail)=>modButton(label,'verify_review',{verificationId:a.id,revision:a.revision,decision},detail);
+   if(a.status==='pending'){
+    if(a.kind==='blue'){
+     buttons.classList.add('blueReview');
+     const free=review('Approve without payment','approved_without_payment','Activate the blue badge for @'+a.username+' immediately. No subscription is required. You can revoke it later.');
+     const paid=review('Approve with payment','approved_with_payment','Approve @'+a.username+' for Blue. The badge requires an active Stripe test subscription. This action does not charge the applicant.');
+     free.disabled=!a.can_waive;
+     row.append(el('p','privacyNote',a.can_waive?'Free approval activates the badge immediately. Paid approval requires a Stripe test subscription.':'An existing subscription or checkout must be resolved before free approval.'));
+     buttons.append(free,paid);
+    }else{
+     buttons.append(review('Approve','approved',a.kind==='gold'?'Approve Gold for @'+a.username+'. An active test subscription is required.':'Activate Gray for @'+a.username+' after checking the official reference.'));
+    }
+    buttons.append(review('Decline','declined','Decline the request from @'+a.username+'.'));
+   }else if(a.status==='approved'){
+    buttons.append(review('Revoke badge','revoked','Remove the badge from @'+a.username+'.'+(a.payment_waived||a.kind==='gray'?'':' Any Stripe test subscription must be managed separately.')));
+   }
+   row.append(buttons);box.append(row);
   }
  }else if(modTab==='accounts'){
   if(!modData.accounts.length){box.append(el('div','empty','No matching accounts.'));return;}
@@ -192,7 +214,7 @@ function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden
  $('composerCard').hidden=mode==='explore'||mode==='saved'||mode==='post'||mode==='moderation'||mode==='clips'||mode==='privacy'||mode==='verification'||mode==='profile'&&profileUser!==me.username;
  const moderator=me.is_moderator===true&&me.red_verified===true;$('adminNav').hidden=$('adminTop').hidden=!moderator;
  if(mode==='moderation'){$('pageTitle').textContent='Moderation';$('pageSubtitle').textContent='Review reports and manage platform safety.';$('modPanel').hidden=false;$('modControls').hidden=!moderator;$('posts').hidden=true;if(moderator)void loadModeration();else $('modStatus').textContent='Moderator access required.';}
- else if(mode==='verification'){$('pageTitle').textContent='Verification';$('pageSubtitle').textContent='Build trust with your community.';$('verificationPanel').hidden=false;$('posts').hidden=true;void loadVerification().then(async()=>{if(params.get('billing')==='returned'&&verifyState?.application){try{await verifyApi('refresh');await loadVerification();void loadMyAvatar();}catch(e){$('verificationStatus').textContent=e.message;}}});}else if(mode==='privacy'){$('pageTitle').textContent='Privacy & safety';$('pageSubtitle').textContent='Manage who can see your content and contact you.';$('privacyPanel').hidden=false;$('posts').hidden=true;void loadPrivacy();}else if(mode==='clips'){document.body.classList.add('clipsMode');setupClipOrder();$('pageTitle').textContent='B-Clips';$('pageSubtitle').textContent='Short videos. Real moments.';$('clipTools').hidden=false;$('newPost').textContent='Create clip ＋';}else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){document.body.classList.add('profileMode');$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='explore'){document.body.classList.add('exploreMode');$('pageTitle').textContent='Explore';$('pageSubtitle').textContent='Find people, topics and new perspectives.';initExplore();}else if(mode==='latest'){$('pageTitle').textContent='Latest';$('pageSubtitle').textContent='Newest posts first.';}else if(mode==='all'){$('pageSubtitle').textContent='Recommended based on follows, likes and saves.';}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
+ else if(mode==='verification'){$('pageTitle').textContent='Verification';$('pageSubtitle').textContent='Build trust with your community.';$('verificationPanel').hidden=false;$('posts').hidden=true;void loadVerification().then(async()=>{if(params.get('billing')==='returned'&&verifyState?.application&&!verifyState.application.payment_waived){try{await verifyApi('refresh');await loadVerification();void loadMyAvatar();}catch(e){$('verificationStatus').textContent=e.message;}}});}else if(mode==='privacy'){$('pageTitle').textContent='Privacy & safety';$('pageSubtitle').textContent='Manage who can see your content and contact you.';$('privacyPanel').hidden=false;$('posts').hidden=true;void loadPrivacy();}else if(mode==='clips'){document.body.classList.add('clipsMode');setupClipOrder();$('pageTitle').textContent='B-Clips';$('pageSubtitle').textContent='Short videos. Real moments.';$('clipTools').hidden=false;$('newPost').textContent='Create clip ＋';}else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){document.body.classList.add('profileMode');$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='explore'){document.body.classList.add('exploreMode');$('pageTitle').textContent='Explore';$('pageSubtitle').textContent='Find people, topics and new perspectives.';initExplore();}else if(mode==='latest'){$('pageTitle').textContent='Latest';$('pageSubtitle').textContent='Newest posts first.';}else if(mode==='all'){$('pageSubtitle').textContent='Recommended based on follows, likes and saves.';}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
  if(mode==='all'||mode==='latest'||mode==='following'){$('storyShelf').hidden=false;void loadStories();}if(mode!=='moderation'&&mode!=='privacy'&&mode!=='verification')void loadFeed(false,enterClips);void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},6000);if(location.hash==='#compose')focusComposer();if(location.hash==='#real-time')openNotifications();}
 
 function focusComposer(){if(mode==='clips'){openClipUpload();return;}if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
@@ -1518,6 +1540,10 @@ function renderVerification(r){
   if(!a.has_customer)return;
  }
  if(a.status==='pending')box.append(el('p','privacyNote','Your application is under review. No further action is needed.'));
+ if(a.kind==='blue'&&a.status==='approved'&&a.payment_waived){
+  box.append(el('p','verifyActive','Your Blue Verified badge is active. No payment or subscription is required.'));
+  return;
+ }
  if(r.badge)box.append(el('p','verifyActive','Your '+badgeInfo[r.badge][0]+' badge is active.'));
  else if(a.status==='approved'&&a.kind!=='gray')box.append(el('p','privacyNote','Complete a monthly test subscription to display your badge. Stripe won’t charge you.'));
  if(a.kind!=='gray'&&a.billing_status)box.append(el('p','privacyNote','Test subscription: '+a.billing_status+(a.paid_until?' · Period ends '+new Date(a.paid_until).toLocaleDateString():'')));
