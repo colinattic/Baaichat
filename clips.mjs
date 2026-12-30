@@ -1,5 +1,8 @@
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
-export const MAX_CLIP=15000000;
+const MB=1_000_000;
+export const MAX_CLIP=50*MB;
+const ACCOUNT_CLIP_BYTES=150*MB, SHARED_CLIP_BYTES=300*MB;
+const READ_CHUNK=2*MB;
 export const CLIP_TYPES=new Set(['video/mp4','video/quicktime','video/webm']);
 const validId=id=>typeof id==='string'&&/^[1-9]\d{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n;
 // Bounded ISO BMFF metadata inspection; no decoding or transcoding.
@@ -22,7 +25,7 @@ function duration(b,x){
  const seconds=ticks/scale;if(!Number.isFinite(seconds)||seconds<=0||seconds>180)throw fail('Clips must be between 0 and 180 seconds.');return seconds;
 }
 export function inspectClip(b){
- if(!Buffer.isBuffer(b)||b.length<128||b.length>MAX_CLIP)throw fail('Choose an MP4 or MOV video up to 15 MB.');
+ if(!Buffer.isBuffer(b)||b.length<128||b.length>MAX_CLIP)throw fail('Choose an MP4 or MOV video up to 50 MB.');
  const top=boxes(b,0,b.length);child(top,'ftyp');
  if(top.some(x=>x.type==='moof')||!top.some(x=>x.type==='mdat'&&x.end>x.start))throw fail('Export a regular, non-fragmented MP4 video.');
  const moov=child(top,'moov'),children=boxes(b,moov.start,moov.end);
@@ -65,7 +68,7 @@ function webmNumber(b,el){
  return b.readUIntBE(el.start,el.end-el.start);
 }
 function inspectWebm(b){
- if(!Buffer.isBuffer(b)||b.length<128||b.length>MAX_CLIP)throw fail('Choose a WebM video up to 15 MB.');
+ if(!Buffer.isBuffer(b)||b.length<128||b.length>MAX_CLIP)throw fail('Choose a WebM video up to 50 MB.');
  const top=webmElements(b,0,b.length),header=top.find(e=>e.id===0x1a45dfa3),segment=top.find(e=>e.id===0x18538067);
  if(!header||!segment)throw fail('Choose a valid WebM video.');
  const doc=webmElements(b,header.start,header.end).find(e=>e.id===0x4282);
@@ -94,9 +97,10 @@ export async function initializeClips(pool){
  await pool.query('ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS clip_upload_id UUID');
  // Install replacements before dropping previous checks. Idempotent on existing data.
  await pool.query(`DO $$ BEGIN
-  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='social_posts'::regclass AND conname='social_posts_clip_size_v2') THEN
-   ALTER TABLE social_posts ADD CONSTRAINT social_posts_clip_size_v2 CHECK(octet_length(clip_mp4)<=15000000);
+  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='social_posts'::regclass AND conname='social_posts_clip_size_v3') THEN
+   ALTER TABLE social_posts ADD CONSTRAINT social_posts_clip_size_v3 CHECK(octet_length(clip_mp4)<=${MAX_CLIP});
   END IF;
+  ALTER TABLE social_posts DROP CONSTRAINT IF EXISTS social_posts_clip_size_v2;
   IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='social_posts'::regclass AND conname='social_posts_content_v2') THEN
    ALTER TABLE social_posts ADD CONSTRAINT social_posts_content_v2 CHECK(char_length(body)<=1000 AND (body<>'' OR photo_jpeg IS NOT NULL OR clip_mp4 IS NOT NULL));
   END IF;
@@ -104,6 +108,11 @@ export async function initializeClips(pool){
  await pool.query('ALTER TABLE social_posts DROP CONSTRAINT IF EXISTS social_posts_clip_mp4_check, DROP CONSTRAINT IF EXISTS social_posts_content_check');
  await pool.query('CREATE INDEX IF NOT EXISTS social_posts_clips ON social_posts(id DESC) WHERE clip_mp4 IS NOT NULL');
  await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS social_posts_clip_retry ON social_posts(author,clip_upload_id) WHERE clip_upload_id IS NOT NULL');
+}
+// The upload dialog only needs the signed-in account's own usage.
+export async function clipStorage(pool,actor){
+ const {rows:[row]}=await pool.query('SELECT COALESCE(sum(octet_length(clip_mp4)),0) AS used FROM social_posts WHERE author=$1 AND clip_mp4 IS NOT NULL',[actor.id]);
+ return {used:Number(row.used),limit:ACCOUNT_CLIP_BYTES};
 }
 export async function uploadClip(pool,actor,caption,bytes,kind='video/mp4',uploadId=null){
  if(!CLIP_TYPES.has(kind))throw fail('Choose MP4, MOV or WebM.');
@@ -114,9 +123,12 @@ export async function uploadClip(pool,actor,caption,bytes,kind='video/mp4',uploa
  await c.query('BEGIN');await c.query('SELECT pg_advisory_xact_lock(27483592)');
  if(uploadId){const existing=await c.query('SELECT p.id FROM social_posts p JOIN accounts a ON a.id=p.author WHERE p.author=$1 AND p.clip_upload_id=$2 AND p.removed_at IS NULL AND a.suspended_at IS NULL',[actor.id,uploadId]);if(existing.rowCount){await c.query('COMMIT');return {id:existing.rows[0].id};}}
  const q=await c.query('SELECT COALESCE(sum(octet_length(clip_mp4)),0) AS total,COALESCE(sum(octet_length(clip_mp4)) FILTER (WHERE author=$1),0) AS personal FROM social_posts WHERE clip_mp4 IS NOT NULL',[actor.id]);
- if(Number(q.rows[0].personal)+bytes.length>30000000)throw fail('Your 30 MB test clip storage is full. Delete an old clip to free space.',429);
- if(Number(q.rows[0].total)+bytes.length>80000000)throw fail('Test clip storage is full. Try again after older clips are deleted.',429);
- const r=await c.query('INSERT INTO social_posts(author,body,clip_mp4,clip_seconds,clip_type,clip_upload_id) SELECT id,$2,$3,$4,$5,$6 FROM accounts WHERE id=$1 AND suspended_at IS NULL RETURNING id',[actor.id,caption.trim(),bytes,seconds,kind,uploadId]);
+ if(Number(q.rows[0].personal)+bytes.length>ACCOUNT_CLIP_BYTES)
+  throw fail('This video would exceed your '+ACCOUNT_CLIP_BYTES/MB+' MB storage limit. Choose a smaller video or delete an old B-Clip.',429);
+ if(Number(q.rows[0].total)+bytes.length>SHARED_CLIP_BYTES)
+  throw fail('BaaiChat has too little shared storage for this video. Try again later.',429);
+ // Put the large binary parameter last to avoid an extra buffer expansion in pg.
+ const r=await c.query('INSERT INTO social_posts(author,body,clip_mp4,clip_seconds,clip_type,clip_upload_id) SELECT id,$2,$6,$3,$4,$5 FROM accounts WHERE id=$1 AND suspended_at IS NULL RETURNING id',[actor.id,caption.trim(),seconds,kind,uploadId,bytes]);
  if(!r.rowCount)throw fail('Account unavailable.',403);await c.query('COMMIT');return {id:r.rows[0].id};
  }catch(e){try{await c.query('ROLLBACK');}catch{}throw e;}finally{c.release();}
 }
@@ -133,7 +145,15 @@ export async function readClip(pool,id,actor,range){
   else{start=Number(m[1]);if(m[2])end=Math.min(end,Number(m[2]));}
   if(start>=total||start>end)return {total,invalid:true};partial=true;
  }
- const r=await pool.query('SELECT substring(p.clip_mp4 from $3::int for $4::int) AS bytes FROM social_posts p JOIN accounts a ON p.author=a.id WHERE '+visible,[id,moderator,start+1,end-start+1,actor.id]);
- if(!r.rowCount)throw fail('Clip not found.',404);
- return {bytes:r.rows[0].bytes,start,end,total,partial,kind:q.rows[0].kind};
+ // Stream bounded slices so concurrent viewers never load whole clips into memory.
+ // Recheck visibility before each slice in case the clip is removed or access changes.
+ async function* stream(){
+  for(let offset=start;offset<=end;offset+=READ_CHUNK){
+   const size=Math.min(READ_CHUNK,end-offset+1);
+   const r=await pool.query('SELECT substring(p.clip_mp4 from $3::int for $4::int) AS bytes FROM social_posts p JOIN accounts a ON p.author=a.id WHERE '+visible,[id,moderator,offset+1,size,actor.id]);
+   if(!r.rowCount||r.rows[0].bytes.length!==size)throw fail('Clip not found.',404);
+   yield r.rows[0].bytes;
+  }
+ }
+ return {stream,start,end,total,partial,kind:q.rows[0].kind};
 }

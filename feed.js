@@ -709,7 +709,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)for(const v
 // B-Clips studio: selection, validation and upload are separate, visible states.
 // The server verifies container metadata even when a browser cannot render a preview.
 let clipPreviewUrl='',clipReady=false,clipUploading=false,clipTask=0,clipDraft=null,clipTimer=null;
-const clipLimit=15000000;
+const clipLimit=50000000;
 const clipSize=n=>n<1000000?Math.max(1,Math.ceil(n/1000))+' KB':(n/1000000).toFixed(2)+' MB';
 const clipType=file=>{const n=file.name.toLowerCase();if(n.endsWith('.webm')||file.type==='video/webm')return 'video/webm';if(n.endsWith('.mov')||file.type==='video/quicktime')return 'video/quicktime';if(/\.(mp4|m4v)$/.test(n)||file.type==='video/mp4')return 'video/mp4';return ''};
 function clipStatus(state,message){const box=$('clipUploadStatus');box.dataset.state=state;box.textContent=message;}
@@ -725,7 +725,23 @@ function resetClip(){
  if(clipPreviewUrl)URL.revokeObjectURL(clipPreviewUrl);clipPreviewUrl='';
  clipStatus('empty','Choose a video to enable publishing.');clipControls(false);
 }
-function openClipUpload(){for(const v of document.querySelectorAll('.clipVideo'))v.pause();resetClip();$('clipUploadDialog').showModal();}
+let storageRequest=0,clipRemaining=null;
+async function openClipUpload(){
+ for(const v of document.querySelectorAll('.clipVideo'))v.pause();
+ resetClip();
+ const storage=$('clipStorage'),requestId=++storageRequest;
+ clipRemaining=null;storage.hidden=true;
+ $('clipUploadDialog').showModal();
+ try{
+  const {used,limit}=await api('clip_storage');
+  if(requestId!==storageRequest||!Number.isFinite(used)||!Number.isFinite(limit))return;
+  const left=Math.max(0,limit-used);
+  clipRemaining=left;
+  const remaining=left>0&&left<10000?'<0.01':Math.floor(left/10000)/100;
+  storage.textContent=remaining+' MB of '+limit/1000000+' MB available';
+  storage.hidden=false;
+ }catch{} // The upload endpoint enforces storage limits even if this hint is unavailable.
+}
 $('uploadClip').onclick=openClipUpload;
 $('cancelClip').onclick=$('closeClip').onclick=()=>{if(!clipUploading)$('clipUploadDialog').close();};
 $('changeClip').onclick=()=>{if(!clipUploading){$('clipFile').value='';$('clipFile').click();}};
@@ -739,7 +755,8 @@ async function selectClip(file){
  if(clipPreviewUrl)URL.revokeObjectURL(clipPreviewUrl);clipPreviewUrl='';
  $('clipSelected').hidden=true;$('clipPickLabel').hidden=false;
  if(!type){clipStatus('error','Unsupported file. Choose an MP4, MOV or WebM video.');return;}
- if(file.size>clipLimit){clipStatus('error',file.name+' is '+clipSize(file.size)+'. Export a smaller video (15 MB maximum).');return;}
+ if(file.size>clipLimit){clipStatus('error','This video is too large. Choose a smaller file (50 MB maximum).');return;}
+ if(clipRemaining!==null&&file.size>clipRemaining){clipStatus('error','This video needs more space than you have left. Choose a smaller video or delete an old B-Clip.');return;}
  if(file.size<128){clipStatus('error','This video file is empty or damaged. Choose another file.');return;}
  clipStatus('checking','Checking video format and duration…');
  try{
@@ -776,7 +793,7 @@ for(const event of ['dragenter','dragover'])clipDrop.addEventListener(event,e=>{
 for(const event of ['dragleave','drop'])clipDrop.addEventListener(event,e=>{e.preventDefault();clipDrop.classList.remove('dragging');if(event==='drop'&&!clipUploading)void selectClip(e.dataTransfer?.files?.[0]);});
 function uploadClipProgress(draft,caption){
  return new Promise((resolve,reject)=>{
-  const xhr=new XMLHttpRequest();xhr.open('POST','/api/clip-upload');xhr.timeout=180000;
+  const xhr=new XMLHttpRequest();xhr.open('POST','/api/clip-upload');xhr.timeout=330000;
   xhr.setRequestHeader('Content-Type',draft.type);xhr.setRequestHeader('X-Clip-Caption',encodeURIComponent(caption));xhr.setRequestHeader('X-Clip-Upload-ID',draft.uploadId);
   xhr.upload.onprogress=e=>{if(e.lengthComputable){const percent=Math.min(100,Math.round(100*e.loaded/e.total));$('clipProgressBar').value=percent;$('clipProgressText').textContent=percent===100?'Checking and publishing…':'Uploading '+percent+'%';}};
   xhr.onload=()=>{let j;try{j=JSON.parse(xhr.responseText);}catch{}if(xhr.status>=200&&xhr.status<300&&j?.id)resolve(j);else reject(Error(j?.error||(xhr.status===413?'Video exceeds the server upload limit.':xhr.status===401?'Sign in again to publish.':'Upload failed. Please try again.')));};

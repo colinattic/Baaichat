@@ -1,6 +1,6 @@
 import {initDiscovery,discoveryFeed,discoverySummary} from './discovery.mjs';
 import {followAction} from './privacy.mjs';
-import {initializeClips} from './clips.mjs';
+import {initializeClips,clipStorage} from './clips.mjs';
 import {initializeModeration,moderation} from './moderation.mjs';
 import {randomUUID} from 'node:crypto';
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
@@ -165,6 +165,7 @@ export async function initializeSocial(pool){
 }
 export async function social(pool,caller,b){
  const id=caller.id;
+ if(b.action==='clip_storage')return clipStorage(pool,caller);
  if(b.action==='discover_feed')return discoveryFeed(pool,caller,b);
  if(b.action==='discover_summary')return discoverySummary(pool,caller,b);
  if(b.action==='report'||b.action.startsWith('mod_'))return moderation(pool,caller,b);

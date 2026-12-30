@@ -3,6 +3,7 @@ import {renderInfo,publisherFor,ownershipMeta,adsRecord} from './info.mjs';
 import {MAX_STORY} from './stories.mjs';
 import {MAX_CLIP,CLIP_TYPES} from './clips.mjs';
 import http from 'node:http';
+import {pipeline} from 'node:stream/promises';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {groups,managePush,sendCallPush,callFace,missedHistory,missedCall,account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,commentMedia,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook,accountSupport,accountSecurity,accountRecovery} from './auth.mjs';
@@ -65,6 +66,11 @@ let clipUploadBusy=0,clipReadBusy=0,largeMessageBusy=0,discoveryBusy=0;
 const server=http.createServer(async(req,res)=>{
 res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Cache-Control','no-store');res.setHeader('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 const path=req.url.split('?')[0];
+// Keep the short body deadline for all requests except larger B-Clip uploads.
+if(req.method!=='POST'||path!=='/api/clip-upload'){
+ const deadline=setTimeout(()=>{if(!req.complete)req.destroy();},15000);
+ req.once('close',()=>clearTimeout(deadline));
+}
 if(req.method==='GET'&&path==='/api/call-watch'){
  try{return await watchCalls(req,res);}catch{return res.writeHead(503).end();}
 }
@@ -77,10 +83,13 @@ if(path==='/clip-video'||path==='/story-media'){
  if(!takeLimit('clip-read:'+actor.id,180,Date.now()))return json(res,429,{error:'Too many video requests'});
  const id=new URL(req.url,'http://localhost').searchParams.get('id');const v=await (path==='/story-media'?storyRead:clipRead)(id,actor,req.headers.range);
  if(v.invalid){res.writeHead(416,{'Content-Range':'bytes */'+v.total});return res.end();}
- const headers={'Content-Type':v.kind||'video/mp4','Accept-Ranges':'bytes','Content-Length':v.bytes.length};
+ const headers={'Content-Type':v.kind||'video/mp4','Accept-Ranges':'bytes','Content-Length':v.end-v.start+1};
  if(v.partial)headers['Content-Range']='bytes '+v.start+'-'+v.end+'/'+v.total;
- res.writeHead(v.partial?206:200,headers);return res.end(req.method==='HEAD'?undefined:v.bytes);
- }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Video unavailable'});}
+ res.writeHead(v.partial?206:200,headers);
+ if(req.method==='HEAD')return res.end();
+ if(v.stream)return await pipeline(v.stream(),res);
+ return res.end(v.bytes);
+ }catch(e){if(res.headersSent)return res.destroy();return json(res,e.status||503,{error:e.status?e.message:'Video unavailable'});}
 }
 if(path==='/avatar'||path==='/post-photo'||path==='/comment-media'){
  if(req.headers['sec-fetch-site']&&!['same-origin','none'].includes(req.headers['sec-fetch-site']))return json(res,403,{error:'Cross-origin request denied'});
@@ -127,14 +136,25 @@ if(req.method==='POST'&&['/api/clip-upload','/api/story-upload'].includes(path))
  const story=path==='/api/story-upload',cap=story?MAX_STORY:MAX_CLIP,kind=req.headers['content-type'];
  if(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
  if(story?!['image/jpeg','video/mp4'].includes(kind):!CLIP_TYPES.has(kind))return json(res,415,{error:story?'JPEG or MP4 required':'MP4, MOV or WebM video required'});
- if(Number(req.headers['content-length'])>cap)return json(res,413,{error:story?'Story exceeds 3 MB':'Video exceeds 15 MB'});
+ const length=Number(req.headers['content-length']),tooLarge=story?'Story exceeds 3 MB':'Video exceeds 50 MB';
+ if(length>cap)return json(res,413,{error:tooLarge});
  if(clipUploadBusy>=2)return json(res,503,{error:'Upload service busy. Try again.'});clipUploadBusy++;
  try{const actor=available?await user(req):null;if(!actor)return json(res,401,{error:'Sign in required'});
  if(!takeLimit((story?'story-upload:':'clip-upload:')+actor.id,story?3:6,Date.now()))return json(res,429,{error:'Try again in a minute.'});
  let caption;try{caption=decodeURIComponent(req.headers['x-clip-caption']||'');}catch{return json(res,400,{error:'Invalid caption'});}
  if(Array.from(caption.trim()).length>(story?200:300))return json(res,400,{error:story?'Caption exceeds 200 characters':'Caption exceeds 300 characters.'});
- let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>cap){json(res,413,{error:story?'Story exceeds 3 MB':'Video exceeds 15 MB'});return;}chunks.push(chunk);}
- return json(res,201,await (story?storyUpload(actor,kind,caption,Buffer.concat(chunks)):clipUpload(actor,caption,Buffer.concat(chunks),kind,req.headers['x-clip-upload-id']??null)));
+ // Browser uploads have a known size. Copy directly into one bounded buffer.
+ const bytes=Number.isSafeInteger(length)?Buffer.alloc(length):null,chunks=[];
+ let size=0;
+ for await(const chunk of req){
+  if(size+chunk.length>(bytes?.length??cap)){json(res,413,{error:tooLarge});return;}
+  if(bytes)chunk.copy(bytes,size);else chunks.push(chunk);
+  size+=chunk.length;
+ }
+ if(bytes&&size!==length)return json(res,400,{error:'Upload incomplete. Please retry.'});
+ const data=bytes??Buffer.concat(chunks,size);
+ chunks.length=0;
+ return json(res,201,await (story?storyUpload(actor,kind,caption,data):clipUpload(actor,caption,data,kind,req.headers['x-clip-upload-id']??null)));
  }catch(e){if(!e.status)console.warn('Media upload failed:',story?'story':'clip',e.code||'unknown');return json(res,e.status||503,{error:e.status?e.message:'Upload unavailable. Please try again.'});}finally{clipUploadBusy--;}
 }
 if(req.method==='POST'&&path==='/api/comment-upload'){
@@ -205,7 +225,7 @@ if(path==='/api/stories'){
 }
 if(path==='/api/social'){
  if(b.media!==undefined)return json(res,400,{error:'Use the comment upload form.'});
- const actions=['discover_feed','discover_summary','feed','post','people','delete','like','comments','comment','edit_comment','delete_comment','like_comment','pin_comment','profile','edit_profile','follow','save','notifications','notification_read','report','mod_list','mod_remove','mod_restore','mod_dismiss','mod_suspend','mod_unsuspend'];
+ const actions=['clip_storage','discover_feed','discover_summary','feed','post','people','delete','like','comments','comment','edit_comment','delete_comment','like_comment','pin_comment','profile','edit_profile','follow','save','notifications','notification_read','report','mod_list','mod_remove','mod_restore','mod_dismiss','mod_suspend','mod_unsuspend'];
  if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
  const max=b.action.startsWith('mod_')?20:b.action==='report'?8:b.action==='post'?8:['comment','edit_comment'].includes(b.action)?15:['people','discover_feed','discover_summary'].includes(b.action)?15:b.action==='edit_profile'?8:60;
  if(!takeLimit('social:'+caller.id+':'+b.action,max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
@@ -285,7 +305,7 @@ if(b.action==='signal'&&r.keys[1-role]&&['offer','answer','ice'].includes(b.kind
 const q=r.queues[1-role];if(q.length>=80)return json(res,429,{error:'Signal queue full'});q.push({kind:b.kind,payload:b.payload});return json(res,200,{ok:true});}
 return json(res,400,{error:'Invalid signal'});
 });
-server.requestTimeout=15000;server.headersTimeout=10000;server.listen(Number(process.env.PORT||3000),'0.0.0.0');
+server.requestTimeout=300000;server.headersTimeout=10000;server.listen(Number(process.env.PORT||3000),'0.0.0.0');
 process.on('SIGTERM',()=>server.close(()=>process.exit(0)));
 
 

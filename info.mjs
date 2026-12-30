@@ -12,7 +12,7 @@ const pages={
  '/about':{title:'About BaaiChat',intro:'A place to connect, share and discover.',body:`
  <p>BaaiChat is a social communication platform being developed by BAAI MART LTD. The current service is a limited test of social posts, video sharing and private communication.</p>
  <h2>Find your people</h2><p>Create a profile and follow accounts you like. Use Home and Explore to discover posts from other signed-in members, then share your own photos, conversations and updates.</p>
- <h2>Make a B-Clip</h2><p>Open B-Clips and select the upload option. Choose a supported MP4, MOV or WebM video within the current 15 MB limit. A caption is optional. Wait for the upload to finish before leaving the page. Share only material you have permission to publish.</p>
+ <h2>Make a B-Clip</h2><p>Open B-Clips and select the upload option. Choose an MP4, MOV or WebM video up to 3 minutes long and 50 MB in size. Each account has 150 MB for B-Clips, subject to available shared storage. A caption is optional. Wait for the upload to finish before leaving the page. Share only material you have permission to publish.</p>
  <h2>Talk privately</h2><p>Find an account by username in Messages. Send a message or start a voice or video call. Your privacy settings let you restrict who can contact you. Calls require a camera or microphone permission when you use those features.</p>
  <h2>Build trust</h2><p>Verification applications are reviewed. Blue is for eligible personal accounts, gold for businesses, gray for official government accounts, and red is reserved for authorized platform administrators. The current checkout is a test, not a real purchase.</p>
  <p><a class="button" href="/feed">Open BaaiChat</a></p>`},
