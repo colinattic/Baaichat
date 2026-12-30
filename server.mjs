@@ -154,7 +154,7 @@ if(req.method==='POST'&&['/api/clip-upload','/api/story-upload'].includes(path))
  if(bytes&&size!==length)return json(res,400,{error:'Upload incomplete. Please retry.'});
  const data=bytes??Buffer.concat(chunks,size);
  chunks.length=0;
- return json(res,201,await (story?storyUpload(actor,kind,caption,data):clipUpload(actor,caption,data,kind,req.headers['x-clip-upload-id']??null)));
+ return json(res,201,await (story?storyUpload(actor,kind,caption,data):clipUpload(actor,caption,data,kind,req.headers['x-clip-upload-id']??null,req.headers['x-post-audience'])));
  }catch(e){if(!e.status)console.warn('Media upload failed:',story?'story':'clip',e.code||'unknown');return json(res,e.status||503,{error:e.status?e.message:'Upload unavailable. Please try again.'});}finally{clipUploadBusy--;}
 }
 if(req.method==='POST'&&path==='/api/comment-upload'){

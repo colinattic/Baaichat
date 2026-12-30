@@ -1,6 +1,10 @@
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const validId=id=>typeof id==='string'&&/^[1-9]\d{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n;
 const reasons=['Spam','Harassment','Scam or fraud','Inappropriate content','Other'];
+// Moderation may review reported follower posts, never an Only me post.
+// Use the same policy for the queue and direct media requests (post alias p).
+export const reviewablePost=`(p.audience='public' OR (p.audience='followers' AND
+  EXISTS(SELECT 1 FROM social_reports report WHERE report.post_id=p.id)))`;
 export async function initializeModeration(pool){
  await pool.query('ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS removed_at TIMESTAMPTZ');
  await pool.query(`CREATE TABLE IF NOT EXISTS social_reports (id BIGSERIAL PRIMARY KEY,post_id BIGINT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE,reporter UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,reason TEXT NOT NULL CHECK(reason IN ('Spam','Harassment','Scam or fraud','Inappropriate content','Other')),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),resolved_at TIMESTAMPTZ,UNIQUE(post_id,reporter))`);
@@ -12,7 +16,7 @@ export async function moderation(pool,caller,b){
  if(b.action==='report'){
   if(!validId(b.postId)||!reasons.includes(b.reason))throw fail('Choose a valid report reason.');
   const r=await pool.query(`INSERT INTO social_reports(post_id,reporter,reason) SELECT p.id,$2,$3 FROM social_posts p JOIN accounts a ON p.author=a.id
-   WHERE p.id=$1 AND p.author<>$2 AND p.removed_at IS NULL AND a.suspended_at IS NULL AND bc_can_view($2,p.author) ON CONFLICT(post_id,reporter) DO NOTHING RETURNING id`,[b.postId,id,b.reason]);
+   WHERE p.id=$1 AND p.author<>$2 AND p.removed_at IS NULL AND a.suspended_at IS NULL AND bc_can_view_post($2,p.author,p.audience) ON CONFLICT(post_id,reporter) DO NOTHING RETURNING id`,[b.postId,id,b.reason]);
   return {ok:true,submitted:r.rowCount>0};
  }
  // Never trust a client-supplied role or badge; caller was loaded from the authenticated session.
@@ -23,7 +27,7 @@ export async function moderation(pool,caller,b){
   const result=await pool.query(`SELECT p.id,p.body,p.photo_jpeg IS NOT NULL AS has_photo,p.clip_mp4 IS NOT NULL AS has_clip,p.created_at,p.removed_at,a.username,a.red_verified,a.is_moderator,
    (SELECT count(*)::int FROM social_reports r WHERE r.post_id=p.id AND r.resolved_at IS NULL) AS reports,
    ARRAY(SELECT DISTINCT r.reason FROM social_reports r WHERE r.post_id=p.id AND r.resolved_at IS NULL ORDER BY r.reason) AS reasons
-   FROM social_posts p JOIN accounts a ON a.id=p.author WHERE ($1='' OR a.username=$1) AND ($2::boolean=false OR EXISTS(SELECT 1 FROM social_reports r WHERE r.post_id=p.id AND r.resolved_at IS NULL))
+   FROM social_posts p JOIN accounts a ON a.id=p.author WHERE ${reviewablePost} AND ($1='' OR a.username=$1) AND ($2::boolean=false OR EXISTS(SELECT 1 FROM social_reports r WHERE r.post_id=p.id AND r.resolved_at IS NULL))
    ORDER BY reports DESC,p.id DESC LIMIT 50`,[name,b.reported===true]);
   const accounts=await pool.query(`SELECT username,red_verified,is_moderator,suspended_at FROM accounts WHERE ($1='' OR username=$1) ORDER BY created_at DESC LIMIT 50`,[name]);
   const audit=await pool.query(`SELECT m.action,m.target_post,m.reason,m.created_at,a.username AS target_username FROM moderation_audit m LEFT JOIN accounts a ON m.target_account=a.id ORDER BY m.id DESC LIMIT 30`);
@@ -41,7 +45,7 @@ export async function moderation(pool,caller,b){
   const removing=b.action==='mod_remove';
   const r=await pool.query(`WITH changed AS (
    UPDATE social_posts p SET removed_at=CASE WHEN $3::boolean THEN now() ELSE NULL END FROM accounts a
-   WHERE p.id=$1 AND a.id=p.author AND NOT a.red_verified AND NOT a.is_moderator AND ((p.removed_at IS NULL AND $3) OR (p.removed_at IS NOT NULL AND NOT $3)) RETURNING p.id,p.author
+   WHERE p.id=$1 AND a.id=p.author AND ${reviewablePost} AND NOT a.red_verified AND NOT a.is_moderator AND ((p.removed_at IS NULL AND $3) OR (p.removed_at IS NOT NULL AND NOT $3)) RETURNING p.id,p.author
    ), resolved AS (UPDATE social_reports r SET resolved_at=now() FROM changed c WHERE r.post_id=c.id AND r.resolved_at IS NULL AND $3 RETURNING r.id)
    INSERT INTO moderation_audit(moderator,action,target_account,target_post,reason) SELECT $2,CASE WHEN $3 THEN 'remove_post' ELSE 'restore_post' END,c.author,c.id,$4 FROM changed c RETURNING id`,[b.postId,id,removing,reason]);
   if(!r.rowCount)throw fail('Post unavailable, already in that state, or protected from moderation.',409);return {ok:true};

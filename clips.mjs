@@ -1,3 +1,5 @@
+import {postAudience} from './privacy.mjs';
+import {reviewablePost} from './moderation.mjs';
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const MB=1_000_000;
 export const MAX_CLIP=50*MB;
@@ -114,28 +116,41 @@ export async function clipStorage(pool,actor){
  const {rows:[row]}=await pool.query('SELECT COALESCE(sum(octet_length(clip_mp4)),0) AS used FROM social_posts WHERE author=$1 AND clip_mp4 IS NOT NULL',[actor.id]);
  return {used:Number(row.used),limit:ACCOUNT_CLIP_BYTES};
 }
-export async function uploadClip(pool,actor,caption,bytes,kind='video/mp4',uploadId=null){
+export async function uploadClip(pool,actor,caption,bytes,kind='video/mp4',uploadId=null,requestedAudience){
+ const audience=postAudience(requestedAudience);
  if(!CLIP_TYPES.has(kind))throw fail('Choose MP4, MOV or WebM.');
  if(uploadId!==null&&(typeof uploadId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(uploadId)))throw fail('Invalid upload ID.');
  const seconds=kind==='video/webm'?inspectWebm(bytes):inspectClip(bytes);
  if(typeof caption!=='string'||Array.from(caption.trim()).length>300)throw fail('Caption exceeds 300 characters.');
  const c=await pool.connect();try{
  await c.query('BEGIN');await c.query('SELECT pg_advisory_xact_lock(27483592)');
- if(uploadId){const existing=await c.query('SELECT p.id FROM social_posts p JOIN accounts a ON a.id=p.author WHERE p.author=$1 AND p.clip_upload_id=$2 AND p.removed_at IS NULL AND a.suspended_at IS NULL',[actor.id,uploadId]);if(existing.rowCount){await c.query('COMMIT');return {id:existing.rows[0].id};}}
+ if(uploadId){
+  const existing=await c.query(`SELECT p.id,p.audience,bc_post_audience(a.private_profile,$3) AS requested FROM social_posts p JOIN accounts a ON a.id=p.author
+    WHERE p.author=$1 AND p.clip_upload_id=$2 AND p.removed_at IS NULL AND a.suspended_at IS NULL`,[actor.id,uploadId,audience]);
+  if(existing.rowCount){
+   const {id,audience:stored,requested}=existing.rows[0];
+   if(stored!==requested)throw fail('This video was already posted with a different audience. Check your profile before trying again.',409);
+   await c.query('COMMIT');return {id,audience:stored};
+  }
+ }
  const q=await c.query('SELECT COALESCE(sum(octet_length(clip_mp4)),0) AS total,COALESCE(sum(octet_length(clip_mp4)) FILTER (WHERE author=$1),0) AS personal FROM social_posts WHERE clip_mp4 IS NOT NULL',[actor.id]);
  if(Number(q.rows[0].personal)+bytes.length>ACCOUNT_CLIP_BYTES)
   throw fail('This video would exceed your '+ACCOUNT_CLIP_BYTES/MB+' MB storage limit. Choose a smaller video or delete an old B-Clip.',429);
  if(Number(q.rows[0].total)+bytes.length>SHARED_CLIP_BYTES)
   throw fail('BaaiChat has too little shared storage for this video. Try again later.',429);
  // Put the large binary parameter last to avoid an extra buffer expansion in pg.
- const r=await c.query('INSERT INTO social_posts(author,body,clip_mp4,clip_seconds,clip_type,clip_upload_id) SELECT id,$2,$6,$3,$4,$5 FROM accounts WHERE id=$1 AND suspended_at IS NULL RETURNING id',[actor.id,caption.trim(),seconds,kind,uploadId,bytes]);
- if(!r.rowCount)throw fail('Account unavailable.',403);await c.query('COMMIT');return {id:r.rows[0].id};
+ const r=await c.query(`INSERT INTO social_posts(author,body,clip_mp4,clip_seconds,clip_type,clip_upload_id,audience)
+   SELECT id,$2,$7,$3,$4,$5,bc_post_audience(private_profile,$6) FROM accounts
+   WHERE id=$1 AND suspended_at IS NULL RETURNING id,audience`,[actor.id,caption.trim(),seconds,kind,uploadId,audience,bytes]);
+ if(!r.rowCount)throw fail('Account unavailable.',403);await c.query('COMMIT');return r.rows[0];
  }catch(e){try{await c.query('ROLLBACK');}catch{}throw e;}finally{c.release();}
 }
 export async function readClip(pool,id,actor,range){
  if(!validId(id))throw fail('Clip not found.',404);
  const moderator=actor.is_moderator===true&&actor.red_verified===true;
- const visible='p.id=$1 AND p.clip_mp4 IS NOT NULL AND ((p.removed_at IS NULL AND a.suspended_at IS NULL AND bc_can_view($5,p.author)) OR $2::boolean)';
+ const visible=`p.id=$1 AND p.clip_mp4 IS NOT NULL AND
+  ((p.removed_at IS NULL AND a.suspended_at IS NULL AND bc_can_view_post($5,p.author,p.audience))
+    OR ($2::boolean AND ${reviewablePost}))`;
  const q=await pool.query('SELECT octet_length(p.clip_mp4) AS length,p.clip_type AS kind FROM social_posts p JOIN accounts a ON p.author=a.id WHERE '+visible.replace('$5','$3'),[id,moderator,actor.id]);
  if(!q.rowCount)throw fail('Clip not found.',404);
  const total=q.rows[0].length;let start=0,end=total-1,partial=false;

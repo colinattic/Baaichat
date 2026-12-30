@@ -29,11 +29,11 @@ export async function discoveryFeed(pool,actor,b){
  if(q.startsWith('@'))return {posts:[],more:false};
  const result=await pool.query(`
  WITH candidates AS MATERIALIZED (
-   SELECT p.id,p.author,p.body,p.created_at,p.photo_jpeg IS NOT NULL AS has_photo,
+   SELECT p.id,p.author,p.body,p.created_at,bc_post_audience(a.private_profile,p.audience) AS audience,p.photo_jpeg IS NOT NULL AS has_photo,
      p.photo_alt,p.clip_mp4 IS NOT NULL AS has_clip,p.clip_seconds
    FROM social_posts p JOIN accounts a ON a.id=p.author
-   WHERE p.removed_at IS NULL AND a.suspended_at IS NULL AND bc_can_view($1,p.author)
-     AND ($2='recommended' OR NOT a.private_profile)
+   WHERE p.removed_at IS NULL AND a.suspended_at IS NULL AND bc_can_view_post($1,p.author,p.audience)
+     AND ($2='recommended' OR (NOT a.private_profile AND p.audience='public'))
      AND ($2<>'clips' OR p.clip_mp4 IS NOT NULL)
      AND ($2<>'popular' OR p.created_at>=now()-interval '7 days' OR $3<>'')
      AND ($3='' OR CASE WHEN left($3,1)='#' THEN EXISTS(
@@ -46,9 +46,9 @@ export async function discoveryFeed(pool,actor,b){
    (SELECT post_id FROM social_saved WHERE account_id=$1 AND $2='recommended' ORDER BY post_id DESC LIMIT 120)
  ), affinity AS (
    SELECT p.author,count(*)::int AS n FROM actions x JOIN social_posts p ON p.id=x.post_id
-   WHERE p.removed_at IS NULL AND bc_can_view($1,p.author) GROUP BY p.author
+   WHERE p.removed_at IS NULL AND bc_can_view_post($1,p.author,p.audience) GROUP BY p.author
  ), details AS (
-   SELECT p.id,p.author,p.body,p.created_at,p.has_photo,p.photo_alt,false AS removed,p.has_clip,p.clip_seconds,
+   SELECT p.id,p.author,p.body,p.created_at,p.audience,p.has_photo,p.photo_alt,false AS removed,p.has_clip,p.clip_seconds,
      a.username,a.red_verified,bc_badge(a.id) AS verification,p.author=$1 AS mine,
      COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
      EXISTS(SELECT 1 FROM social_saved sv WHERE sv.post_id=p.id AND sv.account_id=$1) AS saved,
@@ -75,7 +75,7 @@ export async function discoveryFeed(pool,actor,b){
  ), ranked AS (
    SELECT s.*,ROW_NUMBER() OVER(PARTITION BY author ORDER BY score DESC,id DESC) AS author_rank FROM scored s
  )
- SELECT id,body,created_at,has_photo,photo_alt,removed,has_clip,clip_seconds,username,red_verified,verification,mine,display_name,avatar_version,saved,followed,likes,liked,comments
+ SELECT id,body,created_at,audience,has_photo,photo_alt,removed,has_clip,clip_seconds,username,red_verified,verification,mine,display_name,avatar_version,saved,followed,likes,liked,comments
  FROM ranked WHERE NOT id=ANY($4::bigint[])
  ORDER BY CASE WHEN $2='latest' THEN 0 ELSE score-LEAST(10,2*(author_rank-1)) END DESC,id DESC LIMIT 21
  `,[id,kind,q,exclude,tagPattern]);
@@ -88,7 +88,7 @@ export async function discoverySummary(pool,actor,b){
  WITH recent AS MATERIALIZED (
    SELECT p.author FROM social_posts p JOIN accounts a ON a.id=p.author
    WHERE p.removed_at IS NULL AND p.created_at>=now()-interval '30 days' AND a.suspended_at IS NULL
-     AND NOT a.private_profile AND NOT bc_blocked($1,p.author)
+     AND NOT a.private_profile AND p.audience='public' AND NOT bc_blocked($1,p.author)
    ORDER BY p.id DESC LIMIT 350
  ), active AS (SELECT author,count(*) AS n FROM recent GROUP BY author)
  SELECT a.username,a.red_verified,bc_badge(a.id) AS verification,a.id=$1 AS mine,a.private_profile,
@@ -108,7 +108,7 @@ export async function discoverySummary(pool,actor,b){
   const r=await pool.query(`
   WITH recent AS MATERIALIZED (
     SELECT p.id,p.author,p.body FROM social_posts p JOIN accounts a ON a.id=p.author
-    WHERE p.removed_at IS NULL AND a.suspended_at IS NULL AND NOT a.private_profile
+    WHERE p.removed_at IS NULL AND a.suspended_at IS NULL AND NOT a.private_profile AND p.audience='public'
       AND NOT bc_blocked($1,p.author) AND p.created_at>=now()-interval '7 days'
     ORDER BY p.id DESC LIMIT 350
   ), tags AS (

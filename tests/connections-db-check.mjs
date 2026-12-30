@@ -12,7 +12,8 @@ const pool={async query(sql,params=[]){
 try{
  await db.exec(`
   CREATE TABLE accounts(id uuid PRIMARY KEY, username varchar(32) UNIQUE NOT NULL,
-    suspended_at timestamptz,red_verified boolean DEFAULT false);
+    created_at timestamptz DEFAULT now(),suspended_at timestamptz,red_verified boolean DEFAULT false,red_verified_month date);
+  CREATE TABLE verification_applications(account_id uuid, reviewed_at timestamptz, status text, kind text);
   CREATE TABLE social_profiles(account_id uuid PRIMARY KEY,display_name text,avatar_version uuid,bio text);
   CREATE TABLE social_follows(follower uuid,followed uuid,PRIMARY KEY(follower,followed));
   CREATE TABLE social_posts(author uuid,removed_at timestamptz);

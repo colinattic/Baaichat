@@ -31,7 +31,14 @@ await pool.query('ALTER TABLE accounts ADD COLUMN IF NOT EXISTS message_key TEXT
 await pool.query("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS red_verified BOOLEAN NOT NULL DEFAULT false CHECK (NOT red_verified OR username='colinattic')");
 await pool.query("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS is_moderator BOOLEAN NOT NULL DEFAULT false CHECK(NOT is_moderator OR username='colinattic')");
 await pool.query('ALTER TABLE accounts ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ');
-const redGrant=await pool.query("UPDATE accounts SET red_verified=true,is_moderator=true WHERE username='colinattic' RETURNING id");
+// The original reserved account's grant is recorded in the December 2026 service logs.
+// Save the month once, since this startup check runs again on every deployment.
+await pool.query('ALTER TABLE accounts ADD COLUMN IF NOT EXISTS red_verified_month DATE');
+const redGrant=await pool.query(`UPDATE accounts SET red_verified=true,is_moderator=true,
+ red_verified_month=COALESCE(red_verified_month,CASE
+  WHEN red_verified AND created_at < TIMESTAMPTZ '2027-01-01 00:00:00+00' THEN DATE '2026-12-01'
+  ELSE date_trunc('month',now() AT TIME ZONE 'UTC')::date END)
+ WHERE username='colinattic' RETURNING id`);
 console.info('Reserved red verification account present:',redGrant.rowCount===1);
 
 await initializeSocial(pool);
@@ -53,7 +60,7 @@ await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_pair ON priva
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_recipient ON private_test_messages(recipient,id DESC)");
 await pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'");
 setInterval(()=>{pool.query('DELETE FROM sessions WHERE expires_at < now()').catch(()=>{});pruneSecurityEvents(pool).catch(()=>{});pruneRecovery(pool).catch(()=>{});pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'").catch(()=>{});},3600000).unref();}
-export async function user(req){if(!pool)return null;const t=selectCookie(req);if(!t||!/^[a-f0-9]{64}$/.test(t))return null;const r=await pool.query('SELECT a.id,a.username,a.red_verified,a.is_moderator,bc_badge(a.id) AS verification FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=$1 AND s.expires_at>now() AND a.suspended_at IS NULL',[hash(t)]);return r.rows[0]||null;}
+export async function user(req){if(!pool)return null;const t=selectCookie(req);if(!t||!/^[a-f0-9]{64}$/.test(t))return null;const r=await pool.query('SELECT a.id,a.username,a.red_verified,a.is_moderator,a.private_profile,bc_badge(a.id) AS verification FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=$1 AND s.expires_at>now() AND a.suspended_at IS NULL',[hash(t)]);return r.rows[0]||null;}
 let concurrent=0;
 async function passwordHash(password,salt){if(concurrent>=4)throw Object.assign(Error('Try again shortly'),{status:429});concurrent++;try{return await derive(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});}finally{concurrent--;}}
 const limits=new Map();
@@ -204,7 +211,7 @@ export const commentMedia=(id,actor)=>readCommentMedia(pool,id,actor);
 export const postPhoto=(id,actor)=>readPostPhoto(pool,id,actor);
 
 
-export const clipUpload=(actor,caption,bytes,kind,uploadId)=>uploadClip(pool,actor,caption,bytes,kind,uploadId);
+export const clipUpload=(actor,caption,bytes,kind,uploadId,audience)=>uploadClip(pool,actor,caption,bytes,kind,uploadId,audience);
 export const clipRead=(id,actor,range)=>readClip(pool,id,actor,range);
 
 export const storiesAction=(actor,b)=>storyAction(pool,actor,b);

@@ -1,6 +1,11 @@
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const policies=['everyone','following','nobody'];
 function name(v){const n=typeof v==='string'?v.trim().toLowerCase():'';if(!/^[a-z0-9_]{3,32}$/.test(n))throw fail('Enter an exact username.');return n;}
+// Clients from before the audience picker published to their profile's audience.
+export function postAudience(value='public'){
+ if(!['public','followers','only_me'].includes(value))throw fail('Choose who can see this post.');
+ return value;
+}
 export async function initializePrivacy(pool){
  await pool.query("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS private_profile BOOLEAN NOT NULL DEFAULT false");
  await pool.query("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS dm_policy TEXT NOT NULL DEFAULT 'everyone' CHECK(dm_policy IN ('everyone','following','nobody'))");
@@ -11,6 +16,20 @@ export async function initializePrivacy(pool){
  await pool.query('CREATE INDEX IF NOT EXISTS follow_requests_target ON follow_requests(target,requester)');
  await pool.query(`CREATE OR REPLACE FUNCTION bc_blocked(x uuid,y uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS(SELECT 1 FROM account_blocks b WHERE (b.blocker=x AND b.blocked=y) OR (b.blocker=y AND b.blocked=x)) $$`);
  await pool.query(`CREATE OR REPLACE FUNCTION bc_can_view(viewer uuid,owner uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS(SELECT 1 FROM accounts a WHERE a.id=owner AND a.suspended_at IS NULL AND (viewer=owner OR (NOT bc_blocked(viewer,owner) AND (NOT a.private_profile OR EXISTS(SELECT 1 FROM social_follows f WHERE f.follower=viewer AND f.followed=owner))))) $$`);
+ // Existing rows retain the profile-based access rules. New private-account posts
+ // keep a followers ceiling even if their author later makes the account public.
+ await pool.query(`ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS audience TEXT NOT NULL
+   DEFAULT 'public' CHECK (audience IN ('public','followers','only_me'))`);
+ await pool.query(`CREATE OR REPLACE FUNCTION bc_post_audience(is_private boolean,choice text)
+   RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $$
+    SELECT CASE WHEN is_private AND choice='public' THEN 'followers' ELSE choice END
+   $$`);
+ await pool.query(`CREATE OR REPLACE FUNCTION bc_can_view_post(viewer uuid,owner uuid,choice text)
+   RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT bc_can_view(viewer,owner) AND (viewer=owner OR choice='public'
+      OR (choice='followers' AND EXISTS(SELECT 1 FROM social_follows f
+        WHERE f.follower=viewer AND f.followed=owner)))
+   $$`);
  await pool.query(`CREATE OR REPLACE FUNCTION bc_can_contact(sender uuid,recipient uuid,channel text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT sender<>recipient AND NOT bc_blocked(sender,recipient) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=sender AND a.suspended_at IS NULL) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=recipient AND a.suspended_at IS NULL AND (CASE WHEN channel='call' THEN a.call_policy ELSE a.dm_policy END='everyone' OR (CASE WHEN channel='call' THEN a.call_policy ELSE a.dm_policy END='following' AND EXISTS(SELECT 1 FROM social_follows f WHERE f.follower=recipient AND f.followed=sender)))) $$`);
 }
 async function transaction(pool,fn){const c=await pool.connect();try{await c.query('BEGIN');await c.query('SELECT pg_advisory_xact_lock(27483594)');const r=await fn(c);await c.query('COMMIT');return r;}catch(e){try{await c.query('ROLLBACK');}catch{}throw e;}finally{c.release();}}
