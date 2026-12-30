@@ -518,3 +518,85 @@ html:has(#connectionsDialog[open],#accountDetails[open]) { overflow:hidden; }
   .composeBottom .audienceIcon { left: 7px; }
   .composeBottom .audiencePicker::after { right: 9px; }
 }
+
+/* The B-Clips thread and video share the visible screen, including above the mobile keyboard. */
+.clipViewer {
+  --thread-height: min(64dvh, 600px, var(--visible-height,100dvh));
+  --thread-top: calc(var(--visible-top,0px) + var(--visible-height,100dvh) - var(--thread-height));
+}
+.clipThread {
+  position: fixed; inset: var(--thread-top) 0 auto; margin: 0 auto;
+  width: min(100%,560px); max-width: none; height: var(--thread-height); max-height: none;
+  padding: 0; border: 0; border-radius: 22px 22px 0 0; background: white; color: var(--brand-ink);
+  overflow: hidden; overscroll-behavior: contain; box-shadow: 0 8px 48px #0003;
+}
+.clipThread[open] { display: flex; flex-direction: column; }
+.clipThread::backdrop { background: #0001; }
+.clipThreadHead {
+  position: relative; display: grid; place-items: center; flex: none; min-height: 62px;
+  padding-top: 8px; border-bottom: 1px solid var(--line); touch-action: none; user-select: none;
+}
+.clipThreadHead::before {
+  content: ""; position: absolute; top: 8px; width: 36px; height: 4px;
+  background: #ced7de; border-radius: 4px;
+}
+.clipThreadHead h2 { margin: 0; font-size: 17px; letter-spacing: -.35px; }
+.clipThreadHead span { color: #607486; margin-left: 3px; font-size: 14px; font-weight: 600; }
+.clipThreadHead button {
+  position: absolute; right: 10px; top: 12px; display: grid; place-items: center; border-radius: 50%;
+  width: 42px; height: 42px; padding: 0; color: inherit; background: transparent;
+}
+.clipThreadHead button:hover { background: var(--brand-soft); }
+.clipThreadHead svg { width: 21px; height: 21px; stroke: currentColor; stroke-width: 2; stroke-linecap: round; fill: none; }
+.clipThread .comments {
+  flex: 1; display: flex; flex-direction: column; min-height: 0; margin: 0; border: 0;
+  padding: 0 16px max(12px,env(safe-area-inset-bottom));
+}
+.clipThread .commentList {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; padding: 2px 16px 10px; margin-inline: -16px;
+}
+.clipThread .empty-message { text-align: center; color: #596c7c; padding: 12px 0; }
+.clipThread .comment .avatar { width: 34px; height: 34px; }
+.clipThread .commentMain p { font-size: 14px; line-height: 1.45; }
+.clipThread .olderComments { align-self: center; padding: 8px; }
+.clipThread :is(.commentNotice,.replyContext,.commentPreview) { flex: none; margin: 6px 0; }
+.clipThread .commentForm {
+  flex: none; align-items: center; gap: 8px; margin: 0 -16px;
+  padding: 12px 12px 0; border-top: 1px solid var(--line);
+}
+.clipThread .commentForm input { border-radius: 22px; background: #f4f7fa; border: 1px solid transparent; }
+.clipThread .commentForm input:focus { outline: none; border-color: var(--brand-blue); }
+.clipThread .commentForm button { border-radius: 22px; padding: 0 15px; }
+.clipThread .commentForm .commentAttach { min-width: 44px; padding: 0; color: var(--brand-link); background: var(--brand-soft); border: 0; }
+.clipThread .commentAttach span { display: none; }
+.clipThread .commentForm button[type=submit] { background: var(--brand-link); color: white; }
+@media (min-width: 760px), (min-width: 600px) and (orientation: landscape) {
+  .clipViewer {
+    --thread-top: calc(var(--visible-top,0px) + clamp(8px, 11dvh, 104px));
+    --thread-height: calc(var(--visible-height,100dvh) - clamp(16px, 19dvh, 176px));
+    --thread-video: min(44vw,calc(var(--thread-height) * .58));
+    --thread-width: clamp(315px,43vw,424px);
+    --thread-gap: 18px;
+  }
+  .clipThread {
+    margin: 0; width: var(--thread-width); border-radius: 20px;
+    left: calc(50% + (var(--thread-video) + var(--thread-gap) - var(--thread-width)) / 2);
+  }
+  .clipThreadHead { padding-top: 0; }
+  .clipThreadHead button { top: 10px; }
+  .clipThreadHead::before { display: none; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .clipViewer { --thread-top: calc(var(--visible-top,0px) + 6px); --thread-height: calc(var(--visible-height,100dvh) - 12px); }
+  .clipThreadHead { min-height: 44px; padding: 0; }
+  .clipThreadHead::before { display: none; }
+  .clipThreadHead button { top: 1px; }
+  .clipThread .comments { padding-bottom: 6px; }
+  .clipThread .commentForm { padding-top: 6px; }
+  .clipThread .commentPreview img { height: 34px; width: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .clipThread[open] { animation: thread-in .2s ease-out; }
+  @keyframes thread-in { from { opacity: .6; transform: translateY(24px); } }
+}

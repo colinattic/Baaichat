@@ -418,7 +418,7 @@ function attachComments(post,panel,toggle,updateCount){
    send.textContent=c?'Reply':'Send';
  }
  cancel.onclick=()=>{setReply(null);input.focus();};
- input.onkeydown=e=>{if(e.key==='Escape'&&reply)setReply(null);};
+ input.onkeydown=e=>{if(e.key==='Escape'&&reply){e.preventDefault();setReply(null);}};
 
  async function task(fn){
    if(pending)return;
@@ -658,6 +658,20 @@ function attachComments(post,panel,toggle,updateCount){
      }finally{input.readOnly=false;}
    });
  };
+ // Temporarily lend the player the live thread, including any unsent reply or image.
+ // Keep the feed's toggle and count in place and restore the original state on close.
+ return function mountComments(container){
+   const marker=document.createComment('clip comments');
+   const wasHidden=panel.hidden;
+   panel.replaceWith(marker);
+   container.append(panel);
+   if(wasHidden)openComments();
+   return ()=>{
+     panel.hidden=wasHidden;
+     toggle.setAttribute('aria-expanded',String(!wasHidden));
+     marker.replaceWith(panel);
+   };
+ };
 }
 
 const clipCards=new WeakMap();
@@ -686,7 +700,7 @@ function renderPost(p){
  const updateLike=()=>{heart.textContent=liked?'♥':'♡';count.textContent=String(likes);like.setAttribute('aria-label',(liked?'Unlike':'Like')+' post, '+likes+' likes');like.classList.toggle('liked',liked);like.setAttribute('aria-pressed',String(liked));};like.append(heart,count);updateLike();
  like.onclick=async()=>{if(like.disabled)return;like.disabled=true;try{const r=await api('like',{postId:p.id,active:!liked});liked=p.liked=r.liked;likes=p.likes=r.likes;updateLike();}catch(e){setStatus(e.message);}finally{like.disabled=false;}};
  const commentIcon=el('i','toolIcon commentIcon');commentIcon.setAttribute('aria-hidden','true');const commentNumber=el('span');comment.append(commentIcon,commentNumber);const updateComments=()=>{commentNumber.textContent=String(commentCount);comment.setAttribute('aria-label','Comments, '+commentCount);};updateComments();comment.setAttribute('aria-expanded','false');
- attachComments(p,panel,comment,delta=>{
+ const mountComments=attachComments(p,panel,comment,delta=>{
    commentCount=p.comments=Math.max(0,commentCount+delta);
    updateComments();
  });
@@ -723,7 +737,7 @@ function renderPost(p){
    launch.setAttribute('aria-label','Open B-Clips player for @'+p.username);
    launch.onclick=()=>watchClip(article);
    tag.replaceWith(launch);
-   clipCards.set(article,{p,article,video,like,comment,save,share,follow:head.querySelector('.clipFollow')});
+   clipCards.set(article,{p,article,video,like,comment,mountComments,save,share,follow:head.querySelector('.clipFollow')});
    clipObserver?.observe(media);}
  }
  article.append(actions,panel);return article;

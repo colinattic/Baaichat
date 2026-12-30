@@ -215,3 +215,19 @@ h2{font-size:21px;letter-spacing:-.65px}
  .shell:not(.cinema) .topbar{display:flex;position:fixed;z-index:6;left:0;top:0;height:54px;padding:6px;background:none;border:0}
  .shell .brand .wordmark,.shell .bar,.shell .label,.shell .end,.shell .tabs{display:none}
 }
+
+/* Keep the same video node and playback position while its thread is open. */
+.shell.discussing :is(.wing,.strip,.topbar,.overlay) { display: none; }
+.shell.discussing .stage {
+ position: absolute; inset: var(--visible-top,0px) 0 auto; margin: 0;
+ height: calc(var(--visible-height,100dvh) - var(--thread-height));
+}
+.shell.discussing .player { width: 100%; height: 100%; border-radius: 0; box-shadow: none; }
+.shell.discussing #video { object-fit: contain; background: #060b10; }
+.shell.discussing .player::after,.shell.discussing .player::before { display: none; }
+@media (min-width: 760px), (min-width: 600px) and (orientation: landscape) {
+ .shell.discussing .stage { top: var(--thread-top); height: var(--thread-height); }
+ .shell.discussing .player {
+   width: var(--thread-video); margin-right: calc(var(--thread-width) + var(--thread-gap)); border-radius: 20px;
+ }
+}

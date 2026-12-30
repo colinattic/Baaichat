@@ -53,7 +53,7 @@ export async function openPlayer(cards, selected, create){
 <div id="burst"><i data-svg="heart"></i></div>
 <div class="rail">
 <button id="like" aria-label="Like"><i data-svg="heart"></i><span id="count"></span></button>
-<button id="comment" aria-label="Comments"><i data-svg="chat"></i><span id="ncomments"></span></button>
+<button id="comment" aria-label="Comments" aria-haspopup="dialog"><i data-svg="chat"></i><span id="ncomments"></span></button>
 <button id="save" aria-label="Save"><i data-svg="save"></i><span id="saveLabel">Save</span></button>
 <button id="share" aria-label="Share clip"><i data-svg="send"></i><span>Share</span></button>
 </div>
@@ -84,6 +84,8 @@ export async function openPlayer(cards, selected, create){
  function exit(action){afterClose=action;host.close()}
  host.onclose=()=>{
   if(panel.open)panel.close();
+  if(thread.open)thread.close();
+  restoreThread();
   abort.abort();clearTimeout(tap);clearTimeout(delay);watch.disconnect();
   root.querySelectorAll('video').forEach(v=>{v.pause();v.removeAttribute('src');v.load()});
   host.remove();
@@ -99,10 +101,61 @@ export async function openPlayer(cards, selected, create){
   });
  };
  $('showPost').onclick=()=>returnToPost();
- $('comment').onclick=()=>returnToPost(x=>{
-  if(x.comment.getAttribute('aria-expanded')!=='true')x.comment.click();
-  x.article.querySelector('.comments')?.scrollIntoView({block:'center'});
- });
+ // Keep the existing comment controls in the light DOM so replies, media,
+ // editing and moderation use exactly the same handlers as the post.
+ const thread=el('dialog','clipThread');
+ thread.setAttribute('aria-labelledby','clipThreadTitle');
+ thread.innerHTML=`<div class="clipThreadHead">
+  <h2 id="clipThreadTitle">Comments <span></span></h2>
+  <button type="button" aria-label="Close comments" autofocus>${svg('close')}</button>
+ </div>`;
+ const threadHead=thread.firstElementChild,threadCount=threadHead.querySelector('span');
+ host.append(thread);
+ let restoreComments=null;
+ function restoreThread(){
+  if(!restoreComments)return;
+  restoreComments();restoreComments=null;
+  shell.classList.remove('discussing');
+  $('comment').setAttribute('aria-expanded','false');
+  if(host.open)$('comment').focus({preventScroll:true});
+ }
+ function fitThread(){
+  const viewport=window.visualViewport;
+  if(!thread.open||!viewport)return;
+  host.style.setProperty('--visible-height',viewport.height+'px');
+  host.style.setProperty('--visible-top',viewport.offsetTop+'px');
+ }
+ window.visualViewport?.addEventListener('resize',fitThread,{signal:abort.signal});
+ window.visualViewport?.addEventListener('scroll',fitThread,{signal:abort.signal});
+ $('comment').onclick=()=>{
+  if(!c||restoreComments||panel.open)return;
+  if(!c.mountComments)return notify('Refresh BaaiChat to open comments.');
+  clearTimeout(tap);tap=null;
+  threadCount.textContent=c.p.comments;
+  restoreComments=c.mountComments(thread);
+  shell.classList.add('discussing');
+  $('comment').setAttribute('aria-expanded','true');
+  thread.showModal();
+  fitThread();
+ };
+ thread.onclose=restoreThread;
+ threadHead.querySelector('button').onclick=()=>thread.close();
+ thread.onclick=e=>{
+  if(e.target!==thread)return;
+  const box=thread.getBoundingClientRect();
+  if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)thread.close();
+ };
+ // Swiping down on the sheet header dismisses it. Scrolling the list never skips a clip.
+ let dragStart=null;
+ threadHead.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0||e.target.closest('button'))return;
+  dragStart=e.clientY;threadHead.setPointerCapture(e.pointerId);
+ };
+ threadHead.onpointercancel=()=>{dragStart=null};
+ threadHead.onpointerup=e=>{
+  if(dragStart!==null&&e.clientY-dragStart>55)thread.close();
+  dragStart=null;
+ };
  $('create').onclick=()=>exit(create);
  $('share').onclick=()=>c.share.click();
  host.showModal();
@@ -159,6 +212,7 @@ $('focus').onclick=focusMode;
   $('share').querySelector('span').textContent=c.share.textContent;
   $('like').setAttribute('aria-pressed',!!p.liked);$('like').ariaLabel=p.liked?'Unlike':'Like';
   $('count').textContent=p.likes;$('ncomments').textContent=p.comments;
+  if(thread.open)threadCount.textContent=p.comments;
   $('save').setAttribute('aria-pressed',!!p.saved);$('saveLabel').textContent=p.saved?'Saved':'Save';$('save').ariaLabel=p.saved?'Unsave':'Save';
   $('follow').hidden=!c.follow;
   if(c.follow){$('follow').textContent=c.follow.textContent;$('follow').setAttribute('aria-pressed',!!p.followed)}
@@ -170,7 +224,7 @@ $('focus').onclick=focusMode;
   if(!host.open||target!==c)return;
   update();
   if(document.getElementById('status').textContent)notify(document.getElementById('status').textContent.slice(0,60));
-  if((key==='save'&&tab==='saved'&&!target.p.saved)||(key==='follow'&&tab==='following'&&!target.p.followed))view(tab)
+  if(!thread.open&&((key==='save'&&tab==='saved'&&!target.p.saved)||(key==='follow'&&tab==='following'&&!target.p.followed)))view(tab)
  }
  for(const k of ['save','follow','like'])$(k).onclick=()=>act(k);
  function render(index,dir=0){
@@ -217,7 +271,7 @@ $('focus').onclick=focusMode;
  }
  root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>view(b.dataset.tab));
  $('back').onclick=()=>view('all');
- function move(d){if(!panel.open&&items.length>1)render(pos+d,d)}
+ function move(d){if(!panel.open&&!thread.open&&items.length>1)render(pos+d,d)}
  $('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);
  function gestures(vid){
 function love(){
@@ -244,7 +298,7 @@ vid.onpointerup=e=>{
   const now=performance.now();if(now-last>420)move(Math.sign(e.deltaY));last=now
  },{passive:true});
  host.addEventListener('keydown',e=>{
-  if(panel.open||!c||root.activeElement===seek||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(thread.open||panel.open||!c||root.activeElement===seek||e.altKey||e.ctrlKey||e.metaKey)return;
   if(['ArrowUp','ArrowLeft','ArrowRight','ArrowDown'].includes(e.key)){e.preventDefault();move(['ArrowUp','ArrowLeft'].includes(e.key)?-1:1)}
   if(e.key==='m')$('sound').click()
  });
