@@ -8,13 +8,13 @@
 
 .avatar{position:relative;overflow:hidden}.avatarInitial{display:grid;place-items:center;width:100%;height:100%}.avatarPhoto{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}.pictureEditor{display:flex;align-items:center;gap:14px;min-width:0}.picturePreview{width:78px;height:78px;font-size:23px}.pictureChoices{flex:1;min-width:0;display:grid;gap:8px}.pictureChoices input[type=file]{font-size:12px;width:100%;padding:8px;max-width:100%}.pictureChoices input::file-selector-button{border:0;border-radius:6px;padding:8px;background:var(--accent);color:var(--action);font-weight:700;cursor:pointer;margin-right:8px}.pictureChoices button{justify-self:start;font-size:12px;padding:8px 11px}.pictureChoices small{font-size:11px;color:var(--muted);line-height:1.45}#pictureStatus{margin:0;color:var(--action);font-size:12px}#pictureStatus:empty{display:none}
 
-.nameRow{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-width:0}.redBadge{display:inline-grid!important;place-items:center;vertical-align:middle;background:#a6192e!important;color:#fff!important;padding:0!important;border:0;border-radius:50%;font:800 11px/1 system-ui,sans-serif;width:15px;height:15px;min-width:15px;min-height:15px;flex-shrink:0;cursor:pointer;margin:0 2px;box-shadow:none}.redBadge:hover{background:#801323!important}.profileText>.redBadge{margin-left:4px}.profileText #myProfile{display:inline-block;max-width:calc(100% - 22px);vertical-align:middle}.profileInfo h2 .redBadge{margin-left:6px;vertical-align:3px}.badgeDialog{border:1px solid var(--line);border-radius:24px;padding:27px;text-align:center;max-width:min(360px,calc(100vw - 36px));color:#171717;box-shadow:0 20px 70px #14141433}.badgeDialog::backdrop{background:#14141477}.badgeDialogIcon{width:53px;height:53px;display:grid;place-items:center;border-radius:50%;font-size:30px;font-weight:800;background:#a6192e;color:white;margin:auto}.badgeDialog h2{margin:14px 0 7px;font-size:21px}.badgeDialog p{margin:0 0 20px;line-height:1.55;color:var(--muted);font-size:14px}
+.nameRow{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-width:0}.redBadge{display:inline-grid!important;place-items:center;vertical-align:middle;background:#a6192e!important;color:#fff!important;padding:0!important;border:0;border-radius:50%;font:800 11px/1 system-ui,sans-serif;width:15px;height:15px;min-width:15px;min-height:15px;flex-shrink:0;cursor:pointer;margin:0 2px;box-shadow:none}.redBadge:hover{background:#801323!important}.profileText>.redBadge{margin-left:4px}.profileText #myProfile{display:inline-block;max-width:calc(100% - 22px);vertical-align:middle}.badgeDialog{border:1px solid var(--line);border-radius:24px;padding:27px;text-align:center;max-width:min(360px,calc(100vw - 36px));color:#171717;box-shadow:0 20px 70px #14141433}.badgeDialog::backdrop{background:#14141477}.badgeDialogIcon{width:53px;height:53px;display:grid;place-items:center;border-radius:50%;font-size:30px;font-weight:800;background:#a6192e;color:white;margin:auto}.badgeDialog h2{margin:14px 0 7px;font-size:21px}.badgeDialog p{margin:0 0 20px;line-height:1.55;color:var(--muted);font-size:14px}
 
 /* Compact red verification rosette, based on the supplied reference. */
 .redBadge{position:relative;display:inline-grid!important;place-items:center;vertical-align:middle;background:transparent!important;color:transparent!important;font-size:0!important;width:12px;height:12px;min-width:12px;min-height:12px;flex-shrink:0;border:0;padding:0!important;border-radius:0;box-shadow:none;line-height:1}
 .redBadge::before{content:"";position:absolute;inset:0;background:#ee0808;clip-path:polygon(47.8% 1.0%,50.0% 0.0%,52.2% 1.0%,63.0% 10.1%,77.0% 9.1%,79.4% 9.5%,80.6% 11.7%,84.0% 25.3%,95.9% 32.8%,97.6% 34.5%,97.2% 37.0%,92.0% 50.0%,97.2% 63.0%,97.6% 65.5%,95.9% 67.2%,84.0% 74.7%,80.6% 88.3%,79.4% 90.5%,77.0% 90.9%,63.0% 89.9%,52.2% 99.0%,50.0% 100.0%,47.8% 99.0%,37.0% 89.9%,23.0% 90.9%,20.6% 90.5%,19.4% 88.3%,16.0% 74.7%,4.1% 67.2%,2.4% 65.5%,2.8% 63.0%,8.0% 50.0%,2.8% 37.0%,2.4% 34.5%,4.1% 32.8%,16.0% 25.3%,19.4% 11.7%,20.6% 9.5%,23.0% 9.1%,37.0% 10.1%)}
 .redBadge::after{content:"";position:absolute;left:50%;top:47%;width:44%;height:26%;box-sizing:border-box;border-left:1.55px solid white;border-bottom:1.55px solid white;border-radius:.5px;transform:translate(-50%,-50%) rotate(-45deg)}
-.redBadge:hover{background:transparent!important}.redBadge:hover::before{background:#d90808}.redBadge:focus-visible{outline:2px solid #ee0808;outline-offset:3px}.nameRow{gap:3px}.nameRow .redBadge{margin:0}.profileInfo h2 .redBadge{margin-left:5px;vertical-align:middle}.badgeDialogIcon{position:relative;background:transparent;color:transparent;font-size:0;border-radius:0}.badgeDialogIcon::before{content:"";position:absolute;inset:0;background:#ee0808;clip-path:polygon(47.8% 1.0%,50.0% 0.0%,52.2% 1.0%,63.0% 10.1%,77.0% 9.1%,79.4% 9.5%,80.6% 11.7%,84.0% 25.3%,95.9% 32.8%,97.6% 34.5%,97.2% 37.0%,92.0% 50.0%,97.2% 63.0%,97.6% 65.5%,95.9% 67.2%,84.0% 74.7%,80.6% 88.3%,79.4% 90.5%,77.0% 90.9%,63.0% 89.9%,52.2% 99.0%,50.0% 100.0%,47.8% 99.0%,37.0% 89.9%,23.0% 90.9%,20.6% 90.5%,19.4% 88.3%,16.0% 74.7%,4.1% 67.2%,2.4% 65.5%,2.8% 63.0%,8.0% 50.0%,2.8% 37.0%,2.4% 34.5%,4.1% 32.8%,16.0% 25.3%,19.4% 11.7%,20.6% 9.5%,23.0% 9.1%,37.0% 10.1%)}.badgeDialogIcon::after{content:"";position:absolute;left:50%;top:47%;width:44%;height:26%;box-sizing:border-box;border-left:5px solid white;border-bottom:5px solid white;border-radius:2px;transform:translate(-50%,-50%) rotate(-45deg)}
+.redBadge:hover{background:transparent!important}.redBadge:hover::before{background:#d90808}.redBadge:focus-visible{outline:2px solid #ee0808;outline-offset:3px}.nameRow{gap:3px}.nameRow .redBadge{margin:0}.badgeDialogIcon{position:relative;background:transparent;color:transparent;font-size:0;border-radius:0}.badgeDialogIcon::before{content:"";position:absolute;inset:0;background:#ee0808;clip-path:polygon(47.8% 1.0%,50.0% 0.0%,52.2% 1.0%,63.0% 10.1%,77.0% 9.1%,79.4% 9.5%,80.6% 11.7%,84.0% 25.3%,95.9% 32.8%,97.6% 34.5%,97.2% 37.0%,92.0% 50.0%,97.2% 63.0%,97.6% 65.5%,95.9% 67.2%,84.0% 74.7%,80.6% 88.3%,79.4% 90.5%,77.0% 90.9%,63.0% 89.9%,52.2% 99.0%,50.0% 100.0%,47.8% 99.0%,37.0% 89.9%,23.0% 90.9%,20.6% 90.5%,19.4% 88.3%,16.0% 74.7%,4.1% 67.2%,2.4% 65.5%,2.8% 63.0%,8.0% 50.0%,2.8% 37.0%,2.4% 34.5%,4.1% 32.8%,16.0% 25.3%,19.4% 11.7%,20.6% 9.5%,23.0% 9.1%,37.0% 10.1%)}.badgeDialogIcon::after{content:"";position:absolute;left:50%;top:47%;width:44%;height:26%;box-sizing:border-box;border-left:5px solid white;border-bottom:5px solid white;border-radius:2px;transform:translate(-50%,-50%) rotate(-45deg)}
 
 .postPhotoDraft{position:relative;margin:8px 0 14px;display:grid;gap:8px}.postPhotoDraft img{max-height:300px;width:100%;object-fit:contain;background:#f5f5f5;border:1px solid var(--line);border-radius:14px}.postPhotoDraft button{position:absolute;right:9px;top:9px;background:#242424d9;border-radius:50%;width:30px;height:30px;padding:0;font-size:20px;line-height:1}.postPhotoDraft input{font-size:12px;width:100%;padding:9px}.photoPick{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--action);font-size:12px;font-weight:700;flex-shrink:0;padding:7px 0}.photoPick:focus-within{outline:2px solid var(--action);outline-offset:3px;border-radius:4px}.photoIcon{display:inline-block;width:19px;height:16px;border:1.6px solid currentColor;border-radius:4px;position:relative;overflow:hidden}.photoIcon::before{content:"";position:absolute;width:4px;height:4px;background:currentColor;border-radius:50%;top:3px;right:3px}.photoIcon::after{content:"";position:absolute;width:12px;height:12px;border-top:1.6px solid currentColor;border-left:1.6px solid currentColor;transform:rotate(45deg);left:2px;top:8px}#postPhotoStatus{color:var(--action);font-size:12px;margin:6px 0}#postPhotoStatus:empty{display:none}.postMedia{grid-column:2;display:block;margin:7px 0 12px;border-radius:13px;border:1px solid var(--line);overflow:hidden;background:#f7fafd}.postImage{display:block;width:100%;max-height:520px;object-fit:contain}.photoUnavailable{display:block;padding:18px;color:var(--muted);font-size:13px}.postMedia:focus-visible{outline-offset:3px}.composeBottom .photoPick+small{font-size:10px}@media(max-width:680px){.photoPick span{display:none}.composeBottom .photoPick+small{max-width:100px}.postMedia{margin:8px 0 10px}.postImage{max-height:440px}}
 
@@ -49,29 +49,35 @@ html:has(body.clipsMode){scroll-snap-type:y proximity;scroll-padding-top:82px}.c
 .verificationActions .verificationPay:enabled:hover{background:var(--brand-link)}
 .verificationActions .verificationPay:disabled{box-shadow:none}
 
-/* Profile header and identity share the same horizontal rhythm at every width. */
+/* Keep the account handle and its verification mark together above the profile. */
 .profileMode .timeline { --inset: clamp(14px, 4vw, 22px); }
 .profileMode .heading {
-  padding: 14px var(--inset) 57px;
-  min-height: 126px;
-  color: #fff;
-  background:
-    radial-gradient(ellipse 66% 195% at 92% 168%, transparent 58%, #ffffff29 58.4%, transparent 59%, transparent 66%, #ffffff24 66.4%, transparent 67%),
-    radial-gradient(ellipse at 100% 110%, #124875, transparent 62%),
-    linear-gradient(115deg,#171717,#0e2031 62%,#113650);
+  padding: 12px var(--inset) 16px;
+  gap: 4px;
+  color: var(--brand-ink);
+  background: white;
 }
-.profileMode .heading h1 { font-size: 21px; letter-spacing: -.5px; }
-.profileMode .refresh { margin-left: auto; }
-.profileMode .refresh, #profileMore summary {
-  display: grid; place-items: center; width: 44px; height: 44px;
-  background: #1d1d1d38; border: 1px solid #ffffff50; border-radius: 50%; cursor: pointer;
+.profileMode .heading h1 {
+  display: flex; align-items: center; gap: 6px;
+  font-size: clamp(18px, 4.9vw, 23px); line-height: 1.2; letter-spacing: -.6px;
 }
-.profileMode .heading span { color: #fff; }
-.profileMode .refresh:hover, #profileMore summary:hover { background: #1d1d1d66; }
+#profileHandle { color: inherit; min-width: 0; overflow-wrap: anywhere; }
+.profileMode .heading .redBadge {
+  width: 19px; height: 19px; min-width: 19px; min-height: 19px; margin: 0;
+}
+.profileMode .heading .redBadge::after { border-width: 2px; }
+.profileMode .heading #exploreShortcut, .profileMode .refresh, #profileMore summary {
+  display: grid; place-items: center; width: 40px; height: 40px;
+  color: inherit; background: transparent; border: 0; border-radius: 50%; cursor: pointer;
+}
+.profileMode .refresh span, #profileMore summary span { color: inherit; }
+.profileMode .heading #exploreShortcut:hover, .profileMode .refresh:hover, #profileMore summary:hover {
+  background: var(--brand-soft); color: var(--brand-link);
+}
 #profileMore { position: relative; }
 #profileMore summary { list-style: none; letter-spacing: 2px; padding-left: 2px; }
 #profileMore summary::-webkit-details-marker { display:none; }
-#profileMore summary:focus-visible, .profileMode .refresh:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+#profileMore summary:focus-visible, .profileMode .refresh:focus-visible { outline: 2px solid var(--brand-link); outline-offset: 2px; }
 .profilePopover {
   position: absolute; z-index: 4; right: 0; top: calc(100% + 6px);
   padding: 5px; background: white; border: 1px solid var(--line); border-radius: 15px;
@@ -87,12 +93,11 @@ html:has(body.clipsMode){scroll-snap-type:y proximity;scroll-padding-top:82px}.c
 .profileInfo > * { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
 .profileAvatar {
   grid-column: 1; width: clamp(70px, 21vw, 94px); height: auto; aspect-ratio: 1;
-  align-self: start; font-size: 24px; border: 4px solid white; margin-top: -30px;
-  box-shadow: 0 1px 5px #1a1a1a18;
+  align-self: center; font-size: 24px; border: 1px solid #10182012;
 }
 #profileStats {
   grid-column: 2; display: grid; align-self: center; grid-template-columns: repeat(3,minmax(0,1fr));
-  color: #656565; font-size: 12px; text-align: center; line-height: 1.35; padding: 12px 0 3px;
+  color: #656565; font-size: 12px; text-align: center; line-height: 1.35;
 }
 #profileStats strong { display: block; font-size: 17px; color: #171717; font-variant-numeric: tabular-nums; }
 #profileStats > * { display:grid; align-content:center; min-width:0; min-height:44px; }
@@ -100,9 +105,8 @@ html:has(body.clipsMode){scroll-snap-type:y proximity;scroll-padding-top:82px}.c
 #profileStats .connectionStat { padding:3px 0; background:transparent; color:var(--brand-link); font:inherit; font-weight:600; border-radius:0; }
 #profileStats .connectionStat:is(:hover,:focus-visible) { background:var(--brand-soft); }
 #profileStats .connectionStat:is(:hover,:focus-visible) strong { color:var(--brand-link); }
-#profileName { margin: 12px 0 0; font-size: 23px; line-height: 1.2; letter-spacing: -.6px; }
-#profileHandle { margin: 3px 0 0; color: #656565; font-size: 14px; }
-#profileBio { color: #343434; margin: 12px 0 0; white-space: pre-wrap; font-size: 15px; line-height: 1.5; }
+#profileName { margin: 13px 0 0; font-size: 16px; font-weight: 700; line-height: 1.35; letter-spacing: -.2px; }
+#profileBio { color: #343434; margin: 4px 0 0; white-space: pre-wrap; font-size: 15px; line-height: 1.5; }
 #profileBio:empty { display: none; }
 #profileActions {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr);
@@ -130,7 +134,7 @@ html:has(body.clipsMode){scroll-snap-type:y proximity;scroll-padding-top:82px}.c
 #profileEdit button { min-height: 44px; }
 #profileEdit .pictureChoices small { font-size: 12px; }
 @media (max-width: 480px) {
-  .profileMode .heading { padding-block: 10px 49px; min-height: 104px; }
+  .profileMode .heading { padding-block: 8px 12px; gap: 2px; }
   #profileActions > * { font-size: 13px; }
   #profileEdit .picturePreview { width: 60px; height: 60px; }
   #profileEdit .pictureEditor { align-items: start; gap: 10px; }
@@ -162,7 +166,11 @@ html { scroll-padding-block: 78px 12px; }
   .left > * { flex-shrink: 0; }
   .right { max-height: calc(100dvh - 66px); overflow-y: auto; }
 }
+@media (max-width: 820px) {
+  .profileMode .right { display: none; }
+}
 @media (min-width: 681px) and (max-width: 820px) {
+  .profileMode .timeline { grid-row: 1 / 3; }
   .layout { grid-template-columns: 64px minmax(0,1fr); gap: 0 14px; }
   .left { grid-row: 1 / 3; }
   .right { display: contents; }
@@ -332,7 +340,6 @@ html { scroll-padding-block: 78px 12px; }
 .sectionNav a[aria-current=page]{background:var(--brand-soft);color:var(--brand-link)}
 .newPost,#publish,#mobilePost,#saveProfile,#savePrivacy,#uploadClip{background:var(--brand-blue);color:var(--brand-ink)}
 .newPost:hover,#publish:hover,#mobilePost:hover,#saveProfile:hover,#savePrivacy:hover,#uploadClip:hover{background:var(--brand-blue-hover);color:var(--brand-ink)}
-.profileMode .heading span{color:#fff}
 .storyRing{background:conic-gradient(var(--brand-link),var(--brand-blue),#9bd5ff,var(--brand-link))}
 .storyRing.seen{background:#cfdbe4}
 #storyReplyError{color:#fca5a5}

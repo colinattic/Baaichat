@@ -765,7 +765,12 @@ async function loadProfile(){
  try{
   const result=await api('profile',{username:profileUser});profile=result.profile;void loadHighlights();
   $('profileCard').hidden=false;renderAvatar(linkAvatar($('profileAvatar'),profile.username),profile.username,profile.avatar_version);
-  $('profileName').textContent=profile.display_name;addBadge($('profileName'),profile.red_verified,profile.verification);$('profileHandle').textContent='@'+profile.username;
+  const handle=el('span','','@'+profile.username);
+  handle.id='profileHandle';
+  $('pageTitle').replaceChildren(handle);
+  addBadge($('pageTitle'),profile.red_verified,profile.verification);
+  document.title=handle.textContent+' · BaaiChat';
+  $('profileName').textContent=profile.display_name;
   $('profileBio').textContent=profile.bio;
   const stats=$('profileStats');
   stats.replaceChildren();
