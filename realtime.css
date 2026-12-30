@@ -1,4 +1,4 @@
-body{background:white;color:#171717;font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--purple:#805b0b;--line:#e5e5e5;--muted:#666666}
+body{background:white;color:#171717;font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--action:var(--brand-link);--line:#e5e5e5;--muted:#666666}
 .layout.rtLayout{grid-template-columns:235px minmax(0,1fr)}
 .rtLayout main{min-width:0;width:100%;margin:0;padding:20px 0}
 .rtLayout .left{overflow-y:auto;min-height:0;scrollbar-width:thin}
@@ -9,15 +9,15 @@ body{background:white;color:#171717;font-family:Inter,ui-sans-serif,-apple-syste
 .workspace{height:calc(100dvh - 108px);min-height:430px;border-radius:22px;box-shadow:0 6px 26px #18181808}
 .inbox-heading{display:grid;grid-template-columns:1fr auto;align-items:center}
 .inbox-heading h1,.callTitle h1{font-size:25px;letter-spacing:-1px;margin:0}
-.quickCall{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:#f9f7f0;color:var(--purple)}
+.quickCall{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:#f1f8fe;color:var(--action)}
 #sidebarStatus{grid-column:1/-1}
 .notice{color:#676767;font-size:12px}
 .notice summary{font-weight:600;cursor:pointer}
-#history{background:linear-gradient(#fefdfb,white)}
+#history{background:linear-gradient(#fbfdff,white)}
 .threadHeader{background:white}
 #composer{padding-block:12px}
 #contacts{min-height:0;overflow:auto}
-.message-row.mine .bubble{background:linear-gradient(125deg,#9e791f,#9e791f);color:white}
+.message-row.mine .bubble{background:#101820;color:white}
 .conversation #empty{padding:24px}
 @media(max-width:1100px){.layout.rtLayout{grid-template-columns:180px minmax(0,1fr)}}
 @media(max-width:900px){.layout.rtLayout{grid-template-columns:72px minmax(0,1fr)}.workspace{grid-template-columns:240px minmax(0,1fr)}}
@@ -31,7 +31,7 @@ body{background:white;color:#171717;font-family:Inter,ui-sans-serif,-apple-syste
  .messagesPage .top .brand{font-size:24px}
  #composer{padding-block:8px}
 }
-.top .brand span{background:none;color:var(--purple)}
+.top .brand span{background:none;color:var(--action)}
 .stage #status{color:white;padding:0;min-width:0}
 
 .message-row.mine .bubble{background:#171717;color:#fff}

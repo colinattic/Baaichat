@@ -26,14 +26,14 @@ public final class PreviewActivity extends Activity {
 
         TextView brand = new TextView(this);
         brand.setText("baaiChat.");
-        brand.setTextColor(0xffe9c667);
+        brand.setTextColor(0xff1d9bf0);
         brand.setTextSize(36);
         brand.setGravity(Gravity.CENTER);
         layout.addView(brand);
 
         status = new TextView(this);
         status.setText("Android preview");
-        status.setTextColor(0xffe9e5da);
+        status.setTextColor(0xffdce9f3);
         status.setGravity(Gravity.CENTER);
         status.setPadding(0, 16, 0, 32);
         layout.addView(status);

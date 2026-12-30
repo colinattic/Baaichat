@@ -2,14 +2,14 @@
 .security-intro { display:flex; align-items:center; gap:18px; margin-bottom:5px; }
 .security-intro h1 { margin:0 0 8px; font-size:clamp(28px,4vw,40px); letter-spacing:-1.3px; }
 .security-intro p { font-size:15px; }
-.security-emblem { flex:none; width:62px; height:62px; border-radius:18px; background:#f8f5ee; display:grid; place-items:center; }
+.security-emblem { flex:none; width:62px; height:62px; border-radius:18px; background:var(--brand-soft); display:grid; place-items:center; }
 .security-emblem span { display:block; height:29px; width:24px; border:2px solid var(--accent); border-radius:6px 6px 13px 13px; position:relative; }
 .security-emblem span:after { content:""; display:block; position:absolute; top:7px; left:5px; width:9px; height:5px; border-left:2px solid var(--accent); border-bottom:2px solid var(--accent); transform:rotate(-45deg); }
 .security-card { padding:26px; background:white; border:1px solid var(--line); border-radius:17px; margin-bottom:15px; box-shadow:0 2px 8px #24242406; }
 .security-card h2 { font-size:19px; margin:0 0 5px; line-height:1.35; }
 .security-card p { margin:6px 0; font-size:14px; line-height:1.5; }
 .security-section-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
-.security-tag { color:#82631a; background:#f9f6ef; border-radius:7px; padding:6px 9px; font-size:12px; font-weight:650; }
+.security-tag { color:var(--brand-link); background:var(--brand-soft); border-radius:7px; padding:6px 9px; font-size:12px; font-weight:650; }
 .security-card form { max-width:460px; }
 .security-card input { min-height:46px; }
 .security-card .security-note, .security-note { font-size:12.5px; color:var(--muted); margin:14px 0; line-height:1.6; }

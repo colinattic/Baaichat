@@ -6,7 +6,7 @@
   "display": "standalone",
   "scope": "/",
   "start_url": "/feed",
-  "theme_color": "#faf8f2",
+  "theme_color": "#f7fafd",
   "background_color": "#ffffff",
   "icons": [
     {"src":"/app-icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},

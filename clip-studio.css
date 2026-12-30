@@ -3,53 +3,53 @@
 .clipStudioHeading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:17px}
 .clipStudioHeading h2{font-size:23px;margin:0 0 6px;letter-spacing:-.65px}
 .clipStudioHeading p{margin:0;color:#6e6e6e;line-height:1.4}
-.clipClose{flex:none;border:1px solid #e5e5e5!important;border-radius:50%;width:36px;height:36px;padding:0;background:#fbf9f4!important;color:#575757!important;font-size:23px;font-weight:500;line-height:1}
+.clipClose{flex:none;border:1px solid #e5e5e5!important;border-radius:50%;width:36px;height:36px;padding:0;background:#f7fafd!important;color:#575757!important;font-size:23px;font-weight:500;line-height:1}
 #clipForm{gap:12px}
-.clipPick{background:#fdfcf9;border:1px dashed #edd7a1;border-radius:17px;overflow:hidden;min-width:0}
-.clipPick.dragging{background:#f9f6f0;border-color:#9e791f;outline:2px solid #edd7a3}
+.clipPick{background:#fbfdff;border:1px dashed #b7defa;border-radius:17px;overflow:hidden;min-width:0}
+.clipPick.dragging{background:var(--brand-soft);border-color:var(--brand-link);outline:2px solid #68bfff}
 .clipPickLabel{display:grid;justify-items:center;gap:8px;padding:28px 18px;text-align:center;color:#232323;cursor:pointer}
-.clipPickLabel:hover{background:#fbf8f3}
-.clipPick:focus-within{outline:2px solid #e8cd8b;outline-offset:2px}
-.clipPickIcon{width:49px;height:49px;border-radius:15px;background:#f8f4eb;color:#9e791f;display:grid;place-items:center}
+.clipPickLabel:hover{background:#f7fafd}
+.clipPick:focus-within{outline:2px solid #9bd5ff;outline-offset:2px}
+.clipPickIcon{width:49px;height:49px;border-radius:15px;background:var(--brand-soft);color:var(--brand-link);display:grid;place-items:center}
 .clipPickIcon .navIcon{width:26px;height:26px}
 .clipPickLabel strong{font-size:16px;font-weight:760}
 .clipPickLabel>span:last-child{color:#717171;font-size:12px;font-weight:450}
 .clipSelected{display:grid;gap:0}
 .clipPreviewShell{min-height:100px;background:#151515;display:grid;place-items:center}
 .clipUploadDialog #clipPreview{max-height:min(32dvh,250px);width:100%;background:#151515;object-fit:contain;border-radius:0;display:block}
-.clipPreviewFallback{min-height:135px;display:grid;justify-items:center;align-content:center;gap:10px;color:#f6f1e6;font-size:13px}
-.clipPreviewFallback .navIcon{color:#f6f1e6}
+.clipPreviewFallback{min-height:135px;display:grid;justify-items:center;align-content:center;gap:10px;color:#d6ecfd;font-size:13px}
+.clipPreviewFallback .navIcon{color:#d6ecfd}
 .clipFileRow{display:flex;align-items:center;gap:10px;justify-content:space-between;background:#fff;padding:10px 12px}
 .clipFileRow>div{display:grid;min-width:0;gap:5px}
 #clipFileName{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #clipFileDetails{font-size:12px;color:#7d7d7d}
 #changeClip{font-size:12px;padding:8px 12px;flex:none}
-.clipValidation{font-size:12px;line-height:1.45;color:#666666;overflow-wrap:anywhere;background:#faf8f2;border:1px solid #f5f0e6;border-radius:10px;padding:9px 12px}
+.clipValidation{font-size:12px;line-height:1.45;color:#666666;overflow-wrap:anywhere;background:#f7fafd;border:1px solid var(--brand-soft);border-radius:10px;padding:9px 12px}
 .clipValidation[data-state="ready"]{background:#ebf8f0;border-color:#d8eedf;color:#25613b}
 .clipValidation[data-state="warning"]{background:#fffaec;border-color:#f2e5be;color:#795a1b}
 .clipValidation[data-state="error"]{background:#fff0f2;border-color:#f3d4db;color:#963749}
 .clipCaptionHead{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .clipCaptionHead label{color:#2d2d2d}
 .clipCaptionHead label span,#clipCounter{color:#7b7b7b;font-size:12px;font-weight:450}
-#clipCaption{font-size:16px;resize:vertical;background:#fdfbf8;min-height:72px}
+#clipCaption{font-size:16px;resize:vertical;background:#fbfdff;min-height:72px}
 .clipProgress{display:grid;gap:6px;color:#5a5a5a;font-size:12px}
-.clipProgress progress{width:100%;height:9px;accent-color:#9e791f;border-radius:9px}
+.clipProgress progress{width:100%;height:9px;accent-color:var(--brand-link);border-radius:9px}
 .clipStudioFooter{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;margin-top:3px}
 .clipStudioFooter button{min-height:46px;padding:12px 19px;border-radius:12px;font-weight:750}
-.clipStudioFooter #publishClip:disabled{background:#eee6d3;color:#686868;opacity:1;cursor:not-allowed}
+.clipStudioFooter #publishClip:disabled{background:#d6ecfd;color:#686868;opacity:1;cursor:not-allowed}
 .clipsMode #clipTools{padding-bottom:4px}
 .clipsMode .clipIntro{padding-top:5px;align-items:center}
 .clipsMode .clipIntro button{border-radius:12px;font-weight:750}
-.clipsMode .clipPost{border-radius:19px;padding:14px;background:#fff;border-color:#f4eee1}
+.clipsMode .clipPost{border-radius:19px;padding:14px;background:#fff;border-color:#e3edf4}
 .clipsMode .clipMedia{height:min(64dvh,580px);margin:12px 0;border-radius:15px;background:#111111;aspect-ratio:auto}
 .clipsMode .postTop{gap:9px}
-.clipsMode .clipTag{color:#9e791f;letter-spacing:.06em}
-.clipsMode .clipFollow{border-radius:20px;background:#f9f5ee;color:#9e791f;font-weight:750}
+.clipsMode .clipTag{color:var(--brand-link);letter-spacing:.06em}
+.clipsMode .clipFollow{border-radius:20px;background:var(--brand-soft);color:var(--brand-link);font-weight:750}
 .clipsMode .clipPost .postActions{gap:9px;justify-content:space-between}
 .clipsMode .clipPost .postActions .action{min-height:42px}
 .clipError{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:10px;text-align:center;background:#151515eb;color:#fff;font-size:14px;padding:20px;z-index:2}
-.clipError small{color:#edd7a2;max-width:240px;line-height:1.45}
-.clipRetry{background:#9e791f!important;border-radius:20px!important;color:white!important;font-weight:700;padding:10px 18px}
+.clipError small{color:#9bd5ff;max-width:240px;line-height:1.45}
+.clipRetry{background:var(--brand-link)!important;border-radius:20px!important;color:white!important;font-weight:700;padding:10px 18px}
 @media(max-width:680px){
  .clipUploadDialog{width:calc(100vw - 16px);max-height:calc(100dvh - 16px);padding:15px;border-radius:19px}
  .clipStudioHeading{margin-bottom:13px}
@@ -68,7 +68,7 @@
 html:has(body.clipsMode){scroll-snap-type:none}
 .clipsMode .clipIntro button{scroll-margin-top:85px}
 
-.clipRetry{background:#d4af37!important;color:#171717!important}
+.clipRetry{background:var(--brand-blue)!important;color:#171717!important}
 
 /* The Home picker routes videos to the B-Clip studio. */
 .composeBottom .photoPick span{display:inline;color:inherit;font-size:12px}
@@ -79,8 +79,8 @@ html:has(body.clipsMode){scroll-snap-type:none}
  .composeBottom #counter{text-align:right;margin-right:4px}
 }
 .clipPreviewLink{cursor:pointer;isolation:isolate}
-.clipPreviewLink:focus-visible{outline:3px solid var(--purple);outline-offset:3px}
+.clipPreviewLink:focus-visible{outline:3px solid var(--action);outline-offset:3px}
 .clipPreviewLink .clipVideo{pointer-events:none;aspect-ratio:auto 16/10}
 .clipPlayMark{position:absolute;display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:rgba(17,17,17,.64);border:1px solid #ffffff9e;box-shadow:0 2px 12px #0003;backdrop-filter:blur(8px)}
 .clipPlayMark::before{content:"";margin-left:4px;border-left:16px solid white;border-top:10px solid transparent;border-bottom:10px solid transparent}
-.clipPreviewLink:is(:hover,:focus-visible) .clipPlayMark{background:#171717e6;border-color:#f8ce68}
+.clipPreviewLink:is(:hover,:focus-visible) .clipPlayMark{background:#171717e6;border-color:#68bfff}

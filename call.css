@@ -1,13 +1,13 @@
 .callTitle,.share,.controls,.dock,.callPill{display:flex;align-items:center;gap:12px}
 .callTitle{justify-content:space-between;margin:10px 0 20px}
-.callTitle a{color:var(--purple);font-size:14px;font-weight:650}
+.callTitle a{color:var(--action);font-size:14px;font-weight:650}
 #accountPanel{max-width:430px;padding:26px;margin:7vh auto;border-radius:24px;border:1px solid var(--line);box-shadow:0 18px 60px #2d2d2d0b}
 #accountPanel h2{margin-top:0;letter-spacing:-.7px}
 .callPage main label{display:block;font-size:14px;font-weight:650;margin:16px 0 7px}
-.callPage main input:not([type=checkbox]){min-width:0;width:100%;border-radius:12px;padding:13px;border:1px solid #dedede;font-size:16px;background:#fefdfb}
+.callPage main input:not([type=checkbox]){min-width:0;width:100%;border-radius:12px;padding:13px;border:1px solid #dedede;font-size:16px;background:#fbfdff}
 .controls{margin-top:20px;flex-wrap:wrap}
-#register{background:#f9f6f0;color:var(--purpleDark)}
-.stage{isolation:isolate;position:relative;background:radial-gradient(ellipse at 75% 15%,#493c22,transparent 58%),radial-gradient(ellipse at 13% 85%,#2e281c,transparent 60%),#151515;color:white;height:clamp(400px,66dvh,780px);border-radius:26px;overflow:hidden}
+#register{background:var(--brand-soft);color:var(--action-hover)}
+.stage{isolation:isolate;position:relative;background:radial-gradient(ellipse at 75% 15%,#113650,transparent 58%),radial-gradient(ellipse at 13% 85%,#0b1822,transparent 60%),#151515;color:white;height:clamp(400px,66dvh,780px);border-radius:26px;overflow:hidden}
 .stage video{width:100%;height:100%;display:block}
 #remote{position:absolute;inset:0;object-fit:contain;background:#0f0f0f}
 .stage:not(.connected) #remote,.connected #waiting{display:none}
@@ -15,10 +15,10 @@
 #local{transform:scaleX(-1);object-fit:cover}
 .selfView span{position:absolute;bottom:7px;left:8px;background:#17171799;border-radius:12px;padding:3px 8px;font-size:11px}
 #waiting{position:absolute;inset:12% 6% 20%;display:grid;place-content:center;text-align:center;pointer-events:none}
-#monogram{background:linear-gradient(140deg,#b58c30,#49340e);box-shadow:0 0 0 12px #ebe2cc0d,0 0 0 26px #ebe2cc08;display:grid;place-items:center;font-size:42px;width:96px;height:96px;border-radius:50%;margin:0 auto 15px;font-weight:700}
+#monogram{background:linear-gradient(140deg,#146ea8,#10416b);box-shadow:0 0 0 12px #c8d7e50d,0 0 0 26px #c8d7e508;display:grid;place-items:center;font-size:42px;width:96px;height:96px;border-radius:50%;margin:0 auto 15px;font-weight:700}
 #monogram i{transform:scale(1.8)}
 #guestName{margin:18px 0 0;font-size:clamp(22px,3vw,32px);letter-spacing:-.8px;overflow-wrap:anywhere}
-#callHint{color:#ebe2cc;margin:8px auto;font-size:14px}
+#callHint{color:#c8d7e5;margin:8px auto;font-size:14px}
 .callPill,.dock{position:absolute;border-radius:30px;background:#151515b8;backdrop-filter:blur(16px);border:1px solid #ffffff24}
 .callPill{padding:9px 14px;left:18px;top:18px;font-size:13px;max-width:60%;overflow-wrap:anywhere}
 .connected .callPill:before{content:'';background:#5eefb3;width:8px;height:8px;border-radius:100%}
@@ -26,7 +26,7 @@
 .dock{bottom:22px;left:50%;transform:translateX(-50%);padding:8px;gap:10px;justify-content:center;border-radius:42px}
 .dock button{border-radius:38px;display:flex;gap:10px;align-items:center;justify-content:center;background:#ffffff28;white-space:nowrap;height:54px;width:54px;padding:0;font-size:0}
 .dock button:before{content:'';width:24px;height:24px;background:currentColor;mask:var(--glyph) center/contain no-repeat}
-.dock #start{font-size:16px;width:auto;padding:0 24px;background:#d4af37}
+.dock #start{font-size:16px;width:auto;padding:0 24px;background:var(--brand-blue)}
 .dock #end{background:#ed3954;--glyph:url("/hangup.svg")}
 .dock #cam,.dock #start{--glyph:url("/camera.svg")}
 .dock #mic{--glyph:url("/mic.svg")}
@@ -36,7 +36,7 @@
 .inCall .dock #start,.stage:not(.inCall) .dock button:not(#start){display:none}
 .share button{white-space:nowrap}
 .note,#callSecurity{font-size:13px;color:#656565;line-height:1.55;margin-top:14px}
-#callSecurity summary{cursor:pointer;color:var(--purpleDark);font-weight:650}
+#callSecurity summary{cursor:pointer;color:var(--action-hover);font-weight:650}
 #callSecurity p{overflow-wrap:anywhere}
 @media(max-width:680px){
  .callTitle{margin:14px 4px}
@@ -55,7 +55,7 @@
 .audioOnly .dock #start{--glyph:url('/phone.svg')}
 #resumeAudio{position:absolute;bottom:108px;left:50%;transform:translateX(-50%);white-space:nowrap;background:white;color:#2c2c2c;border-radius:26px}
 
-.stage{background:radial-gradient(ellipse at 75% 15%,#493c22,transparent 58%),radial-gradient(ellipse at 13% 85%,#2e281c,transparent 60%),#141414}
-.dock #start{background:#d4af37;color:#171717}
-.dock #start:hover{background:#e7c35e;filter:none}
-#monogram{background:linear-gradient(140deg,#a77e22,#49340e)}
+.stage{background:radial-gradient(ellipse at 75% 15%,#113650,transparent 58%),radial-gradient(ellipse at 13% 85%,#0b1822,transparent 60%),#141414}
+.dock #start{background:var(--brand-blue);color:var(--brand-ink)}
+.dock #start:hover{background:var(--brand-blue-hover);filter:none}
+#monogram{background:linear-gradient(140deg,#146ea8,#10416b)}
