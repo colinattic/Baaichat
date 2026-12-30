@@ -76,9 +76,11 @@ html:has(body.clipsMode){scroll-snap-type:y proximity;scroll-padding-top:82px}.c
 }
 #profileHandle { color: inherit; min-width: 0; overflow-wrap: anywhere; }
 .profileMode .heading .redBadge {
-  width: 19px; height: 19px; min-width: 19px; min-height: 19px; margin: 0;
+  --mark-size: clamp(12px, 3vw, 14px);
+  box-sizing: content-box; width: var(--mark-size); height: var(--mark-size);
+  /* Keep the smaller mark easy to tap without shifting the centered username. */
+  border: 6px solid transparent; margin: -6px;
 }
-.profileMode .heading .redBadge::after { border-width: 2px; }
 .profileMode .heading #exploreShortcut, .profileMode .refresh, #profileMore summary {
   display: grid; place-items: center; width: var(--tool-size); height: 40px;
   color: inherit; background: transparent; border: 0; border-radius: 50%; cursor: pointer;
