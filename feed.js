@@ -765,7 +765,7 @@ async function loadProfile(){
  try{
   const result=await api('profile',{username:profileUser});profile=result.profile;void loadHighlights();
   $('profileCard').hidden=false;renderAvatar(linkAvatar($('profileAvatar'),profile.username),profile.username,profile.avatar_version);
-  const handle=el('span','','@'+profile.username);
+  const handle=el('span','',profile.username);
   handle.id='profileHandle';
   $('pageTitle').replaceChildren(handle);
   addBadge($('pageTitle'),profile.red_verified,profile.verification);

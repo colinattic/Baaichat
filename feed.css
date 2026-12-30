@@ -51,14 +51,27 @@ html:has(body.clipsMode){scroll-snap-type:y proximity;scroll-padding-top:82px}.c
 
 /* Keep the account handle and its verification mark together above the profile. */
 .profileMode .timeline { --inset: clamp(14px, 4vw, 22px); }
+.headingTools { display: contents; }
 .profileMode .heading {
+  container-type: inline-size;
+  --tool-size: 40px;
+  --tool-gap: 4px;
   padding: 12px var(--inset) 16px;
-  gap: 4px;
+  flex-wrap: wrap; justify-content: flex-end; gap: 4px 0;
   color: var(--brand-ink);
   background: white;
 }
+/* Reserve matching space on both sides. Wrap the tools together for long usernames. */
+.profileMode .headingTools {
+  display: flex; gap: var(--tool-gap);
+  --tool-count: 3;
+  margin-inline-start: calc(var(--tool-count) * (var(--tool-size) + var(--tool-gap)) + var(--tool-gap));
+}
+.profileMode .headingTools:has(#profileMore[hidden]) { --tool-count: 2; }
+.profileMode .heading > div:first-child { flex: 1 0 auto; max-width: 100%; }
 .profileMode .heading h1 {
-  display: flex; align-items: center; gap: 6px;
+  position: relative; left: calc(50cqi - 50%);
+  display: flex; align-items: center; justify-content: center; gap: 6px; text-align: center;
   font-size: clamp(18px, 4.9vw, 23px); line-height: 1.2; letter-spacing: -.6px;
 }
 #profileHandle { color: inherit; min-width: 0; overflow-wrap: anywhere; }
@@ -67,7 +80,7 @@ html:has(body.clipsMode){scroll-snap-type:y proximity;scroll-padding-top:82px}.c
 }
 .profileMode .heading .redBadge::after { border-width: 2px; }
 .profileMode .heading #exploreShortcut, .profileMode .refresh, #profileMore summary {
-  display: grid; place-items: center; width: 40px; height: 40px;
+  display: grid; place-items: center; width: var(--tool-size); height: 40px;
   color: inherit; background: transparent; border: 0; border-radius: 50%; cursor: pointer;
 }
 .profileMode .refresh span, #profileMore summary span { color: inherit; }
@@ -134,10 +147,13 @@ html:has(body.clipsMode){scroll-snap-type:y proximity;scroll-padding-top:82px}.c
 #profileEdit button { min-height: 44px; }
 #profileEdit .pictureChoices small { font-size: 12px; }
 @media (max-width: 480px) {
-  .profileMode .heading { padding-block: 8px 12px; gap: 2px; }
+  .profileMode .heading { padding-block: 8px 12px; --tool-gap: 2px; }
   #profileActions > * { font-size: 13px; }
   #profileEdit .picturePreview { width: 60px; height: 60px; }
   #profileEdit .pictureEditor { align-items: start; gap: 10px; }
+}
+@media (max-width: 389px) {
+  .profileMode .heading { --tool-size: 36px; }
 }
 @media (max-width: 374px) {
   #profileStats { font-size: 11px; }
