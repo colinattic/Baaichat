@@ -57,7 +57,7 @@ export async function openPlayer(cards, selected, create){
 <button id="save" aria-label="Save"><i data-svg="save"></i><span id="saveLabel">Save</span></button>
 <button id="share" aria-label="Share clip"><i data-svg="send"></i><span>Share</span></button>
 </div>
-<div class="byline"><div class="creator"><div id="pic" class="avatar"></div><div id="name" class="handle"></div><button class="follow" id="follow">Follow</button></div>
+<div class="byline"><div class="creator"><a id="pic" class="avatar"></a><div id="name" class="handle"></div><button class="follow" id="follow">Follow</button></div>
 <p class="caption" id="caption"></p>
 <div class="soundline"><button id="showPost">View post</button></div></div>
 <div class="controls"><button class="iconOnly" id="play"></button><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek"><span id="timer">0:00</span><button class="iconOnly" id="focus" aria-label="Focus mode"><i data-svg="expand"></i></button></div>
@@ -189,6 +189,8 @@ $('focus').onclick=focusMode;
   neighbor('prev',n>2?items[(pos-1+n)%n]:null);
   neighbor('next',n>1?items[(pos+1)%n]:null);
   $('place').textContent='B-Clips · '+(pos+1)+' / '+n;
+  $('pic').href='/feed?profile='+encodeURIComponent(p.username);
+  $('pic').setAttribute('aria-label','View @'+p.username+'’s profile');
   $('pic').replaceChildren(...Array.from(c.article.querySelector('.postTop .avatar')?.children||[],x=>x.cloneNode(true)));
   $('name').textContent='@'+p.username;$('caption').textContent=p.body||'';
   update();

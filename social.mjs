@@ -252,12 +252,35 @@ export async function social(pool,caller,b){
    await client.query('COMMIT');return {id:r.rows[0].id};
   }catch(e){try{await client.query('ROLLBACK');}catch{}throw e;}finally{client.release();}
  }
+ if(b.action==='connections'){
+  const name=username(b.username),after=b.after==null?'':username(b.after);
+  if(!['following','followers'].includes(b.list))throw fail('Invalid connection list.');
+  // Only these fixed column names can enter the query. A page and its permission
+  // check share a single snapshot, including when a follow is revoked mid-list.
+  const [owner,member]=b.list==='following'?['follower','followed']:['followed','follower'];
+  const result=await pool.query(`SELECT people.* FROM accounts owner
+   LEFT JOIN LATERAL (
+     SELECT a.username,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name,
+       p.avatar_version,a.red_verified,bc_badge(a.id) AS verification
+     FROM social_follows f JOIN accounts a ON a.id=f.${member}
+     LEFT JOIN social_profiles p ON p.account_id=a.id
+     WHERE f.${owner}=owner.id AND a.username>$3 AND a.suspended_at IS NULL AND NOT bc_blocked($1,a.id)
+     ORDER BY a.username LIMIT 31
+   ) people ON true
+   WHERE owner.username=$2 AND bc_can_view($1,owner.id)
+   ORDER BY people.username`,[id,name,after]);
+  if(!result.rowCount)throw fail('This list is private or unavailable.',404);
+  const people=result.rows.filter(row=>row.username!==null);
+  return {people:people.slice(0,30),more:people.length>30};
+ }
  if(b.action==='profile'){
   const name=username(b.username);
   const r=await pool.query(`SELECT a.username,a.red_verified,bc_badge(a.id) AS verification,a.id=$1 AS mine,COALESCE(NULLIF(p.display_name,''),a.username) AS display_name,CASE WHEN bc_can_view($1,a.id) THEN COALESCE(p.bio,'') ELSE '' END AS bio,p.avatar_version,a.private_profile,bc_can_view($1,a.id) AS can_view,EXISTS(SELECT 1 FROM follow_requests f WHERE f.requester=$1 AND f.target=a.id) AS requested,
     CASE WHEN bc_can_view($1,a.id) THEN (SELECT count(*)::int FROM social_posts WHERE author=a.id AND (removed_at IS NULL OR author=$1)) ELSE NULL END AS posts,
-    (SELECT count(*)::int FROM social_follows WHERE followed=a.id) AS followers,
-    (SELECT count(*)::int FROM social_follows WHERE follower=a.id) AS following,
+    (SELECT count(*)::int FROM social_follows f JOIN accounts m ON m.id=f.follower
+      WHERE f.followed=a.id AND m.suspended_at IS NULL AND NOT bc_blocked($1,m.id)) AS followers,
+    (SELECT count(*)::int FROM social_follows f JOIN accounts m ON m.id=f.followed
+      WHERE f.follower=a.id AND m.suspended_at IS NULL AND NOT bc_blocked($1,m.id)) AS following,
     EXISTS(SELECT 1 FROM social_follows WHERE follower=$1 AND followed=a.id) AS followed
     FROM accounts a LEFT JOIN social_profiles p ON a.id=p.account_id WHERE a.username=$2 AND a.suspended_at IS NULL AND NOT bc_blocked($1,a.id)`,[id,name]);
   if(!r.rowCount)throw fail('Profile not found.',404);return {profile:r.rows[0]};

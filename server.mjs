@@ -225,7 +225,7 @@ if(path==='/api/stories'){
 }
 if(path==='/api/social'){
  if(b.media!==undefined)return json(res,400,{error:'Use the comment upload form.'});
- const actions=['clip_storage','discover_feed','discover_summary','feed','post','people','delete','like','comments','comment','edit_comment','delete_comment','like_comment','pin_comment','profile','edit_profile','follow','save','notifications','notification_read','report','mod_list','mod_remove','mod_restore','mod_dismiss','mod_suspend','mod_unsuspend'];
+ const actions=['clip_storage','discover_feed','discover_summary','feed','post','people','delete','like','comments','comment','edit_comment','delete_comment','like_comment','pin_comment','profile','connections','edit_profile','follow','save','notifications','notification_read','report','mod_list','mod_remove','mod_restore','mod_dismiss','mod_suspend','mod_unsuspend'];
  if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
  const max=b.action.startsWith('mod_')?20:b.action==='report'?8:b.action==='post'?8:['comment','edit_comment'].includes(b.action)?15:['people','discover_feed','discover_summary'].includes(b.action)?15:b.action==='edit_profile'?8:60;
  if(!takeLimit('social:'+caller.id+':'+b.action,max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});

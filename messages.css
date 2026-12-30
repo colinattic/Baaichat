@@ -76,3 +76,6 @@ body.messagesPage{background:#f7fafd}
 .avatar[data-tone="1"]{background:linear-gradient(145deg,#105b98,#122e4a)}
 .avatar[data-tone="2"]{background:linear-gradient(145deg,#475e72,#18232f)}
 .avatar[data-tone="3"]{background:linear-gradient(145deg,#146ea8,#10416b)}
+
+.contact .openConversation{display:flex;align-items:center;text-align:left;min-width:0;flex:1;gap:8px;min-height:46px;border:0;padding:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.contact a.avatar,.threadHeader a.avatar{text-decoration:none}

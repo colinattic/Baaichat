@@ -95,7 +95,11 @@ html:has(body.clipsMode){scroll-snap-type:y proximity;scroll-padding-top:82px}.c
   color: #656565; font-size: 12px; text-align: center; line-height: 1.35; padding: 12px 0 3px;
 }
 #profileStats strong { display: block; font-size: 17px; color: #171717; font-variant-numeric: tabular-nums; }
-#profileStats span + span { border-left: 1px solid var(--line); }
+#profileStats > * { display:grid; align-content:center; min-width:0; min-height:44px; }
+#profileStats > * + * { border-left:1px solid var(--line); }
+#profileStats .connectionStat { padding:3px 0; background:transparent; color:var(--brand-link); font:inherit; font-weight:600; border-radius:0; }
+#profileStats .connectionStat:is(:hover,:focus-visible) { background:var(--brand-soft); }
+#profileStats .connectionStat:is(:hover,:focus-visible) strong { color:var(--brand-link); }
 #profileName { margin: 12px 0 0; font-size: 23px; line-height: 1.2; letter-spacing: -.6px; }
 #profileHandle { margin: 3px 0 0; color: #656565; font-size: 14px; }
 #profileBio { color: #343434; margin: 12px 0 0; white-space: pre-wrap; font-size: 15px; line-height: 1.5; }
@@ -353,7 +357,7 @@ html { scroll-padding-block: 78px 12px; }
 .appHeader .notificationBell:hover{background:#d6ecfd;color:var(--brand-link);border-color:#9bd5ff}
 .appHeader .notificationBell .navIcon{transform:scale(.86)}
 .appHeader .notificationBell .notificationCount{right:0;top:0;background:var(--brand-blue);color:var(--brand-ink);border:2px solid #f7fafd;min-width:18px;height:18px;line-height:14px;padding:0 3px;font-size:10px;font-weight:750}
-.appHeader .accountMenu{position:relative;min-width:0;flex:none;max-width:min(285px,44vw);border-left:1px solid #e3edf4;padding-left:11px}
+.appHeader .accountMenu{position:relative;min-width:0;flex:none;max-width:min(250px,39vw)}
 .appHeader .accountMenu summary{display:flex;align-items:center;gap:9px;min-height:42px;padding:4px 7px;border:1px solid transparent;border-radius:10px;cursor:pointer;color:#252525;list-style:none;min-width:0;user-select:none}
 .appHeader .accountMenu summary::-webkit-details-marker{display:none}
 .appHeader .accountMenu[open] summary,.appHeader .accountMenu summary:hover{background:rgba(255,255,255,.7);border-color:#e3edf4}
@@ -383,8 +387,8 @@ html { scroll-padding-block: 78px 12px; }
  .appHeader .adminTop{width:40px;height:44px;padding:0}
  .appHeader .adminTop span{display:none}
  .appHeader .notificationBell{width:40px;height:44px}
- .appHeader .accountMenu{max-width:none;padding-left:5px}
- .appHeader .accountMenu summary{height:44px;padding:3px 5px;gap:6px}
+ .appHeader .accountMenu{max-width:none}
+ .appHeader .accountMenu summary{height:44px;min-width:30px;justify-content:center;padding:3px 5px;gap:6px}
  .appHeader .accountMenu .accountIdentity{display:none}
  .appHeader .headerAvatar{width:30px;height:30px}
  .appHeader .accountChevron{margin-right:1px}
@@ -399,3 +403,34 @@ html { scroll-padding-block: 78px 12px; }
 html:has(.clipViewer[open]){overflow:hidden;scroll-snap-type:none}
 dialog.clipViewer{position:fixed;margin:0;inset:0;width:100%;height:100dvh;max-height:none;max-width:none;background:#111;color:white;overflow:hidden;padding:0;border:0}
 .clipsMode .clipWatch{font-size:13px;color:#b1deff;border:1px solid #203a50;border-radius:22px;background:#0b1822;min-height:40px;letter-spacing:0;white-space:nowrap;padding:8px 14px}
+
+/* Profile links and connection lists */
+a.avatar,.appHeader a.headerAvatar { text-decoration:none; }
+.appHeader a.headerAvatar { position:relative; overflow:hidden; }
+a.avatar:hover,.appHeader a.headerAvatar:hover { box-shadow:0 0 0 2px white,0 0 0 4px var(--brand-blue); }
+.notificationRow { position:relative; }
+.notificationRow .notificationDescription { color:inherit; text-decoration:none; }
+.notificationDescription::after { content:""; position:absolute; inset:0; }
+.notificationRow a.avatar { z-index:1; }
+html:has(#connectionsDialog[open]) { overflow:hidden; }
+#connectionsDialog { color:#101820; margin:auto; padding:0; width:min(440px,calc(100vw - 24px)); max-height:82dvh; border:1px solid #dce8f2; border-radius:20px; background:white; box-shadow:0 20px 70px #04172638; overflow:hidden; }
+#connectionsDialog[open] { display:flex; flex-direction:column; }
+#connectionsDialog::backdrop { background:#07172766; backdrop-filter:blur(4px); }
+.connectionsHead { display:flex; align-items:center; justify-content:space-between; padding:18px 18px 14px 22px; gap:12px; border-bottom:1px solid var(--line); }
+.connectionsHead > div { min-width:0; }
+#connectionsTitle { margin:0; font-size:21px; letter-spacing:-.5px; }
+#connectionsOwner { margin:4px 0 0; color:#536878; font-size:14px; overflow-wrap:anywhere; }
+#closeConnections { flex:none; width:40px; height:40px; padding:0; font-size:26px; line-height:1; font-weight:400; border-radius:50%; background:#f1f6fa; color:#142535; }
+#closeConnections:hover { background:var(--brand-soft); color:var(--brand-link); }
+.connectionsBody { overflow:auto; overscroll-behavior:contain; padding:5px 10px 10px; }
+#connectionsList { list-style:none; margin:0; padding:0; }
+.connectionPerson { display:flex; align-items:center; gap:12px; padding:11px 12px; border-radius:12px; color:inherit; text-decoration:none; }
+.connectionPerson:is(:hover,:focus-visible) { background:#f1f8fe; }
+.connectionPerson::after { content:""; width:7px; height:7px; transform:rotate(45deg); border-top:1.6px solid #678096; border-right:1.6px solid #678096; flex:none; }
+.connectionText { flex:1; min-width:0; }
+.connectionName { display:flex; align-items:center; gap:5px; font-size:15px; }
+.connectionName strong,.connectionText small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.connectionText small { display:block; color:#536878; font-size:13px; margin-top:3px; }
+#connectionsStatus { margin:0; padding:24px 12px; text-align:center; color:#536878; font-size:14px; overflow-wrap:anywhere; }
+#connectionsStatus:empty { display:none; }
+#moreConnections { width:100%; min-height:44px; margin-top:6px; }

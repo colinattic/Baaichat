@@ -47,7 +47,9 @@ svg{width:22px;height:22px;stroke:currentColor;stroke-width:1.85;stroke-linecap:
 #video{background:linear-gradient(145deg,#091521,#113650)}
 #video.local{object-fit:contain;background:#050505}
 .overlay{position:absolute;inset:0;pointer-events:none}
-.overlay :is(button,input){pointer-events:auto}
+.overlay :is(button,input,a){pointer-events:auto}
+.creator a.avatar{color:inherit;text-decoration:none}
+.creator a.avatar:focus-visible{outline:3px solid var(--g);outline-offset:3px}
 .meta{position:absolute;left:5%;right:4%;top:16px;gap:9px}
 .location{border-radius:22px;font-size:12px;line-height:1;padding:9px 12px;gap:6px;font-weight:700;max-width:70%;overflow:hidden;white-space:nowrap;margin-right:auto;color:#fff}
 .location svg{width:15px;height:15px;margin-top:-1px}

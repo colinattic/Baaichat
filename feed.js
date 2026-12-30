@@ -18,8 +18,13 @@ function renderAvatar(box,name,version,source){
  box.replaceChildren(el('span','avatarInitial',initial(name)));
  if(version||source){const photo=el('img','avatarPhoto');photo.alt='';photo.decoding='async';photo.src=source||'/avatar?u='+encodeURIComponent(name)+'&v='+encodeURIComponent(version);photo.onerror=()=>photo.remove();box.append(photo);}
 }
-const avatar=(name,version)=>{const a=el('div','avatar');a.classList.add('tone'+(Array.from(name).reduce((n,c)=>n+c.charCodeAt(0),0)%5));renderAvatar(a,name,version);return a;};
-async function loadMyAvatar(){if(!me)return;try{const {profile:p}=await api('profile',{username:me.username});renderAvatar($('myAvatar'),me.username,p.avatar_version);renderAvatar($('composeAvatar'),me.username,p.avatar_version);$('myName').textContent=p.display_name;ownBadge(p.red_verified,p.verification);}catch{}}
+function linkAvatar(node,name){
+ node.href=profileHref(name);
+ node.setAttribute('aria-label','View @'+name+'’s profile');
+ return node;
+}
+const avatar=(name,version,linked=true)=>{const a=el(linked?'a':'span','avatar');if(linked)linkAvatar(a,name);a.classList.add('tone'+(Array.from(name).reduce((n,c)=>n+c.charCodeAt(0),0)%5));renderAvatar(a,name,version);return a;};
+async function loadMyAvatar(){if(!me)return;try{const {profile:p}=await api('profile',{username:me.username});renderAvatar($('myAvatar'),me.username,p.avatar_version);renderAvatar($('headerAvatar'),me.username,p.avatar_version);renderAvatar($('composeAvatar'),me.username,p.avatar_version);$('myName').textContent=p.display_name;ownBadge(p.red_verified,p.verification);}catch{}}
 let avatarDraft=undefined,avatarPreviewUrl='',imageTask=0,imageBusy=false;
 function resetPicture(){
  imageTask++;imageBusy=false;avatarDraft=undefined;if(avatarPreviewUrl)URL.revokeObjectURL(avatarPreviewUrl);avatarPreviewUrl='';$('picture').value='';$('pictureStatus').textContent='';$('saveProfile').disabled=false;
@@ -75,11 +80,12 @@ function renderNotifications(r){
  const list=$('notificationList');list.replaceChildren();
  if(!r.items.length){list.append(el('div','notificationEmpty','You’re all caught up.'));return;}
  for(const item of r.items){
-  const row=el('a','notificationRow'+(item.read_at?'':' isUnread'));
+  const row=el('div','notificationRow'+(item.read_at?'':' isUnread'));
   const system=item.kind==='review';
-  row.href=system?'/feed?view=verification':item.kind==='missed'?'/messages?to='+encodeURIComponent(item.username):item.kind==='follow'?profileHref(item.username):'/feed?post='+encodeURIComponent(item.post_id);
-  if(item.comment_id)row.href=commentHref(item.post_id,item.comment_id);
-  const description=el('div','notificationDescription'),name=el('strong','',item.display_name||item.username);
+  const description=el('a','notificationDescription');
+  description.href=system?'/feed?view=verification':item.kind==='missed'?'/messages?to='+encodeURIComponent(item.username):item.kind==='follow'?profileHref(item.username):'/feed?post='+encodeURIComponent(item.post_id);
+  if(item.comment_id)description.href=commentHref(item.post_id,item.comment_id);
+  const name=el('strong','',item.display_name||item.username);
   let action;
   if(system)action=' · Your verification application was '+item.event+'.';
   else if(item.kind==='missed')action=item.audio_only?' · Missed audio call':' · Missed video call';
@@ -94,7 +100,7 @@ function renderNotifications(r){
   description.append(el('small','',displayTime(item.created_at)));
   row.append(system?el('span','avatar','B'):avatar(item.username,item.avatar_version),description);
   if(!item.read_at){const dot=el('span','notificationDot');dot.setAttribute('aria-label','Unread');row.append(dot);}
-  row.onclick=async e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||item.read_at)return;e.preventDefault();try{await api('notification_read',{id:item.id});}catch{}location.href=row.href;};
+  description.onclick=async e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||item.read_at)return;e.preventDefault();try{await api('notification_read',{id:item.id});}catch{}location.href=description.href;};
   list.append(row);
  }
 }
@@ -161,7 +167,7 @@ function showModeration(){
 $('cancelModAction').onclick=()=>{if(!actionBusy)$('modActionDialog').close();};
 $('modActionForm').onsubmit=async e=>{e.preventDefault();if(!actionDraft||actionBusy)return;actionBusy=true;$('confirmModAction').disabled=$('cancelModAction').disabled=true;try{const {action,...target}=actionDraft;if(target.verificationId)await verifyApi('admin_review',{id:target.verificationId,revision:target.revision,decision:target.decision,reason:$('modReason').value});else if(target.storyId)await storyApi(action,{id:target.storyId,reason:$('modReason').value});else await api(action,{...target,reason:$('modReason').value});$('modActionDialog').close();await loadModeration();}catch(e){$('modActionStatus').textContent=e.message;}finally{actionBusy=false;$('confirmModAction').disabled=$('cancelModAction').disabled=false;}};
 function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden=!me;$('topUser').hidden=!me;if(!me){window.bcAuthNavigation.requireSignIn();return;}$('identity').textContent='@'+me.username;window.bcHeaderAccount(me);$('myName').textContent=me.username;ownBadge(me.red_verified,me.verification);$('myHandle').textContent='@'+me.username;$('myAvatar').textContent=$('composeAvatar').textContent=initial(me.username);
- $('myProfile').href=$('myProfileButton').href=$('mobileProfile').href=profileHref(me.username);
+ $('myAvatar').href=$('composeAvatar').href=$('myProfile').href=$('myProfileButton').href=$('mobileProfile').href=profileHref(me.username);
  for(const link of document.querySelectorAll('[data-nav],[data-mobile]'))if((link.dataset.nav||link.dataset.mobile)===(mode==='latest'?'all':mode))link.setAttribute('aria-current','page');
  if(mode==='profile'&&profileUser===me.username){$('myProfileButton').setAttribute('aria-current','page');$('mobileProfile').setAttribute('aria-current','page');}
  $('feedTabs').hidden=mode==='explore'||mode==='profile'||mode==='post'||mode==='moderation'||mode==='clips'||mode==='privacy'||mode==='verification';
@@ -245,7 +251,7 @@ async function loadDiscovery(){
    if(!topics.length&&!exploreQuery){const empty=el('p','discoveryEmpty','Trending topics appear as people share hashtags.');tags.replaceChildren(empty);empty.classList.add('topicEmpty');}
    const creators=$('discoveryCreators');creators.replaceChildren();creators.classList.toggle('noCreators',!people.length);
    for(const p of people){
-     const card=el('article','creatorCard'),picture=avatar(p.username,p.avatar_version),title=el('span','nameRow');
+     const card=el('article','creatorCard'),picture=avatar(p.username,p.avatar_version,false),title=el('span','nameRow');
      title.append(profileLink(p.username,p.display_name));addBadge(title,p.red_verified,p.verification);
      const photoLink=profileLink(p.username,'','creatorPhotoLink');photoLink.setAttribute('aria-label','View @'+p.username);photoLink.append(picture);
      card.append(photoLink,title,el('small','','@'+p.username));
@@ -704,17 +710,73 @@ if(mode==='profile'){
     catch(e){setStatus(e.message);$('blockProfile').disabled=false;}
   };
 }
+// Only request a list when opened. Ignore responses from a closed or replaced dialog.
+let connectionRequest=0;
+const connectionDialog=$('connectionsDialog');
+$('closeConnections').onclick=()=>connectionDialog.close();
+connectionDialog.onclose=()=>{
+ connectionRequest++;
+ $('connectionsList').replaceChildren();
+ $('moreConnections').onclick=null;
+};
+function openConnections(name,label){
+ const list=$('connectionsList'),status=$('connectionsStatus'),more=$('moreConnections');
+ const request=++connectionRequest;
+ let after=null,loading=false;
+ $('connectionsTitle').textContent=label;
+ $('connectionsOwner').textContent='@'+name;
+ list.replaceChildren();
+ more.hidden=true;
+ connectionDialog.showModal();
+ list.parentElement.scrollTop=0;
+ async function loadPage(){
+  if(loading||!connectionDialog.open||request!==connectionRequest)return;
+  loading=true;more.disabled=true;status.textContent='Loading…';
+  try{
+   const data=await api('connections',{username:name,list:label.toLowerCase(),after});
+   if(request!==connectionRequest||!connectionDialog.open)return;
+   let first;
+   for(const person of data.people){
+    const row=el('li'),link=profileLink(person.username,'','connectionPerson');
+    const text=el('span','connectionText'),nameLine=el('span','connectionName');
+    nameLine.append(el('strong','',person.display_name));
+    const kind=badgeKind(person.red_verified,person.verification);
+    if(kind)nameLine.append(redBadge(kind,false));
+    text.append(nameLine,el('small','','@'+person.username));
+    link.append(avatar(person.username,person.avatar_version,false),text);
+    row.append(link);list.append(row);
+    first??=link;
+   }
+   if(after&&first)first.focus({preventScroll:true});
+   after=data.people.at(-1)?.username??after;
+   status.textContent=list.childElementCount?'':label==='Following'?'@'+name+' isn’t following anyone yet.':'No followers yet.';
+   more.textContent='Load more';more.hidden=!data.more;
+  }catch(e){
+   if(request!==connectionRequest||!connectionDialog.open)return;
+   list.replaceChildren();after=null;status.textContent=e.message;
+   more.hidden=false;more.textContent='Try again';
+  }finally{loading=false;if(request===connectionRequest)more.disabled=false;}
+ }
+ more.onclick=loadPage;
+ void loadPage();
+}
 const compactCount=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
 async function loadProfile(){
  try{
   const result=await api('profile',{username:profileUser});profile=result.profile;void loadHighlights();
-  $('profileCard').hidden=false;renderAvatar($('profileAvatar'),profile.username,profile.avatar_version);
+  $('profileCard').hidden=false;renderAvatar(linkAvatar($('profileAvatar'),profile.username),profile.username,profile.avatar_version);
   $('profileName').textContent=profile.display_name;addBadge($('profileName'),profile.red_verified,profile.verification);$('profileHandle').textContent='@'+profile.username;
   $('profileBio').textContent=profile.bio;
   const stats=$('profileStats');
   stats.replaceChildren();
   for(const [count,label] of [[profile.posts,'Posts'],[profile.followers,'Followers'],[profile.following,'Following']]){
-    const stat=el('span'),value=count??'—';
+    const canOpen=profile.can_view&&label!=='Posts';
+    const stat=canOpen?btn('','connectionStat'):el('span'),value=count??'—';
+    if(canOpen){
+      stat.setAttribute('aria-haspopup','dialog');
+      stat.setAttribute('aria-label',label+', '+count);
+      stat.onclick=()=>openConnections(profile.username,label);
+    }
     stat.title=value+' '+label;
     stat.append(el('strong','',value>=10000?compactCount.format(value):value),document.createTextNode(label));
     stats.append(stat);
@@ -903,7 +965,7 @@ function renderStories(){
  for(const s of storyRows.filter(liveStory)){if(!groups.has(s.username))groups.set(s.username,[]);groups.get(s.username).push(s);}
  for(const rows of groups.values()){
   rows.sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));const s=rows.at(-1),tile=btn('','storyTile'),ring=el('span','storyRing'+(rows.every(x=>x.seen||x.mine)?' seen':''));
-  ring.append(avatar(s.username,s.avatar_version));const label=el('span','storyLabel',s.mine?'My stories':s.display_name);tile.append(ring,label);tile.title='View stories by '+s.username;
+  ring.append(avatar(s.username,s.avatar_version,false));const label=el('span','storyLabel',s.mine?'My stories':s.display_name);tile.append(ring,label);tile.title='View stories by '+s.username;
   {const kind=badgeKind(s.red_verified,s.verification);if(kind)label.append(redBadge(kind,false));}
   tile.onclick=()=>openStory(rows);rail.append(tile);
  }
