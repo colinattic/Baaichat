@@ -70,14 +70,6 @@ html:has(body.clipsMode){scroll-snap-type:none}
 
 .clipRetry{background:var(--brand-blue)!important;color:#171717!important}
 
-/* The Home picker routes videos to the B-Clip studio. */
-.composeBottom .photoPick span{display:inline;color:inherit;font-size:12px}
-.composeBottom .photoPick{min-height:42px}
-@media(max-width:540px){
- .composeBottom{display:grid;grid-template-columns:auto 1fr auto;gap:6px}
- .composeBottom .photoPick+small{grid-column:1/-1;grid-row:1;max-width:none;font-size:11px}
- .composeBottom #counter{text-align:right;margin-right:4px}
-}
 .clipPreviewLink{cursor:pointer;isolation:isolate}
 .clipPreviewLink:focus-visible{outline:3px solid var(--action);outline-offset:3px}
 .clipPreviewLink .clipVideo{pointer-events:none;aspect-ratio:auto 16/10}

@@ -166,7 +166,18 @@ function showModeration(){
 }
 $('cancelModAction').onclick=()=>{if(!actionBusy)$('modActionDialog').close();};
 $('modActionForm').onsubmit=async e=>{e.preventDefault();if(!actionDraft||actionBusy)return;actionBusy=true;$('confirmModAction').disabled=$('cancelModAction').disabled=true;try{const {action,...target}=actionDraft;if(target.verificationId)await verifyApi('admin_review',{id:target.verificationId,revision:target.revision,decision:target.decision,reason:$('modReason').value});else if(target.storyId)await storyApi(action,{id:target.storyId,reason:$('modReason').value});else await api(action,{...target,reason:$('modReason').value});$('modActionDialog').close();await loadModeration();}catch(e){$('modActionStatus').textContent=e.message;}finally{actionBusy=false;$('confirmModAction').disabled=$('cancelModAction').disabled=false;}};
+const audienceLabels={public:'Everyone',followers:'Followers',only_me:'Only me'};
+function setupAudiences(){
+ for(const picker of [$('postAudience'),$('clipAudience')]){
+  picker.replaceChildren();
+  for(const [value,label] of Object.entries(audienceLabels)){
+   if(value==='public'&&me.private_profile!==false)continue;
+   picker.add(new Option(label,value));
+  }
+ }
+}
 function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden=!me;$('topUser').hidden=!me;if(!me){window.bcAuthNavigation.requireSignIn();return;}$('identity').textContent='@'+me.username;window.bcHeaderAccount(me);$('myName').textContent=me.username;ownBadge(me.red_verified,me.verification);$('myHandle').textContent='@'+me.username;$('myAvatar').textContent=$('composeAvatar').textContent=initial(me.username);
+ setupAudiences();
  $('myAvatar').href=$('composeAvatar').href=$('myProfile').href=$('myProfileButton').href=$('mobileProfile').href=profileHref(me.username);
  for(const link of document.querySelectorAll('[data-nav],[data-mobile]'))if((link.dataset.nav||link.dataset.mobile)===(mode==='latest'?'all':mode))link.setAttribute('aria-current','page');
  if(mode==='profile'&&profileUser===me.username){$('myProfileButton').setAttribute('aria-current','page');$('mobileProfile').setAttribute('aria-current','page');}
@@ -220,7 +231,27 @@ $('postPhoto').onchange=async()=>{const file=$('postPhoto').files[0];if(!file||p
  }catch(e){if(task===postPhotoTask){$('postPhotoStatus').textContent=e.message||'Unable to open image.';$('postPhoto').value='';}}finally{if(task===postPhotoTask){postPhotoBusy=false;$('publish').disabled=publishing;}}};
 $('removePostPhoto').onclick=()=>{if(!publishing)clearPostPhoto();};
 $('postBody').oninput=()=>{$('counter').textContent=$('postBody').value.length+'/1000';};
-$('postForm').onsubmit=async e=>{e.preventDefault();if(publishing||postPhotoBusy)return;const body=$('postBody').value.trim();if(!body&&!postPhotoDraft){$('postPhotoStatus').textContent='Write a message or add a photo or video.';return;}publishing=true;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=true;setStatus('');$('postPhotoStatus').textContent=postPhotoDraft?'Uploading photo…':'';try{await api('post',{body,...(postPhotoDraft?{photo:postPhotoDraft,alt:$('postPhotoAlt').value}:{})});$('postBody').value='';$('counter').textContent='0/1000';clearPostPhoto();await loadFeed();if(mode==='profile')void loadProfile();}catch(e){$('postPhotoStatus').textContent=e.message;}finally{publishing=false;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=false;}};
+$('postForm').onsubmit=async e=>{
+ e.preventDefault();
+ if(publishing||postPhotoBusy)return;
+ const body=$('postBody').value.trim(),audience=$('postAudience').value;
+ if(!body&&!postPhotoDraft){$('postPhotoStatus').textContent='Write a message or add a photo or video.';return;}
+ publishing=true;
+ const controls=[$('publish'),$('postPhoto'),$('removePostPhoto'),$('postAudience')];
+ controls.forEach(control=>control.disabled=true);
+ setStatus('');$('postPhotoStatus').textContent=postPhotoDraft?'Uploading photo…':'';
+ try{
+  const result=await api('post',{body,audience,...(postPhotoDraft?{photo:postPhotoDraft,alt:$('postPhotoAlt').value}:{})});
+  $('postBody').value='';$('counter').textContent='0/1000';clearPostPhoto();
+  if(result.audience!==audience&&result.audience==='followers'){
+   $('postAudience').value='followers';
+   $('postPhotoStatus').textContent='Shared with followers because your account is private.';
+  }
+  await loadFeed();
+  if(mode==='profile')void loadProfile();
+ }catch(e){$('postPhotoStatus').textContent=e.message;}
+ finally{publishing=false;controls.forEach(control=>control.disabled=false);}
+};
 $('peopleForm').onsubmit=async e=>{e.preventDefault();const box=$('peopleResult');box.textContent='Searching…';try{const {people}=await api('people',{username:$('findName').value.trim().replace(/^@/,'')});box.replaceChildren();if(!people.length){box.textContent='No matching user.';return;}for(const p of people){const row=el('div','person');row.append(avatar(p.username,p.avatar_version),profileLink(p.username));addBadge(row,p.red_verified,p.verification);if(!p.mine)row.append(privateLink(p.username));box.append(row);}}catch(e){box.textContent=e.message;}};
 // Explore uses real public activity; no synthetic trends or creators.
 let discoveryLoading=false;
@@ -645,6 +676,10 @@ async function watchClip(article){
 function renderPost(p){
  const article=el('article','card post'+(p.has_clip?' clipPost':'')),head=el('div','postTop'),meta=el('div','meta');
  const nameRow=el('span','nameRow');nameRow.append(profileLink(p.username,p.display_name||p.username));addBadge(nameRow,p.red_verified,p.verification);meta.append(nameRow,el('small','','@'+p.username+' · '+displayTime(p.created_at)));head.append(avatar(p.username,p.avatar_version),meta);
+ if(!p.removed&&p.audience&&(p.mine||p.audience!=='public')){
+  const label=p.audience==='followers'?'Followers only':audienceLabels[p.audience];
+  meta.append(el('small','postAudienceLabel',label));
+ }
  if(p.mine){const remove=btn('Delete','quiet');remove.onclick=async()=>{if(!confirm('Delete this post and its replies?'))return;remove.disabled=true;try{await api('delete',{postId:p.id});posts=posts.filter(x=>x.id!==p.id);article.remove();if(!posts.length)render();if(mode==='profile')void loadProfile();}catch(e){setStatus(e.message);}finally{remove.disabled=false;}};head.append(remove);}
  if(p.removed){article.append(head,el('p','postText removedNotice','This content has been removed by BaaiChat moderation.'));return article;}
  const actions=el('div','postActions'),like=btn(''),heart=el('span','heart'),count=el('span'),comment=btn(''),panel=el('section','comments');panel.hidden=true;let likes=p.likes,liked=p.liked,commentCount=p.comments;
@@ -761,11 +796,33 @@ function openConnections(name,label){
  void loadPage();
 }
 const compactCount=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
+const accountDetails=$('accountDetails');
+$('closeDetails').onclick=()=>accountDetails.close();
+accountDetails.addEventListener('click',e=>{
+ if(e.target!==accountDetails)return;
+ const rect=accountDetails.getBoundingClientRect();
+ if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)accountDetails.close();
+});
+function openAccountDetails(){
+ if(!profile||accountDetails.open)return;
+ renderAvatar($('aboutAvatar'),profile.username,profile.avatar_version);
+ $('aboutUsername').textContent=profile.username;
+ $('aboutJoined').textContent=profile.joined_month||'Unavailable';
+ $('aboutVerifiedRow').hidden=!(profile.red_verified||profile.verification);
+ $('aboutVerified').textContent=profile.verified_month||'Date unavailable';
+ $('aboutCountryRow').hidden=!profile.based_in;
+ $('aboutCountry').textContent=profile.based_in||'';
+ accountDetails.showModal();
+}
 async function loadProfile(){
  try{
   const result=await api('profile',{username:profileUser});profile=result.profile;void loadHighlights();
   $('profileCard').hidden=false;renderAvatar(linkAvatar($('profileAvatar'),profile.username),profile.username,profile.avatar_version);
-  const handle=el('span','',profile.username);
+  const handle=btn(profile.username,'profileUsername');
+  handle.setAttribute('aria-haspopup','dialog');
+  handle.setAttribute('aria-controls','accountDetails');
+  handle.title='About this account';
+  handle.onclick=openAccountDetails;
   handle.id='profileHandle';
   $('pageTitle').replaceChildren(handle);
   addBadge($('pageTitle'),profile.red_verified,profile.verification);
@@ -837,7 +894,7 @@ const clipType=file=>{const n=file.name.toLowerCase();if(n.endsWith('.webm')||fi
 function clipStatus(state,message){const box=$('clipUploadStatus');box.dataset.state=state;box.textContent=message;}
 function clipControls(enabled){
  $('publishClip').disabled=!enabled||clipUploading;
- $('clipFile').disabled=$('changeClip').disabled=$('cancelClip').disabled=$('closeClip').disabled=$('clipCaption').disabled=clipUploading;
+ $('clipFile').disabled=$('changeClip').disabled=$('cancelClip').disabled=$('closeClip').disabled=$('clipCaption').disabled=$('clipAudience').disabled=clipUploading;
 }
 function resetClip(){
  clipTask++;clearTimeout(clipTimer);clipDraft=null;clipReady=false;
@@ -851,6 +908,7 @@ let storageRequest=0,clipRemaining=null;
 async function openClipUpload(file=null,caption=''){
  for(const v of document.querySelectorAll('.clipVideo'))v.pause();
  resetClip();
+ $('clipAudience').value=$('postAudience').value;
  const storage=$('clipStorage'),requestId=++storageRequest;
  clipRemaining=null;storage.hidden=true;
  $('clipUploadDialog').showModal();
@@ -927,6 +985,7 @@ function uploadClipProgress(draft,caption){
  return new Promise((resolve,reject)=>{
   const xhr=new XMLHttpRequest();xhr.open('POST','/api/clip-upload');xhr.timeout=330000;
   xhr.setRequestHeader('Content-Type',draft.type);xhr.setRequestHeader('X-Clip-Caption',encodeURIComponent(caption));xhr.setRequestHeader('X-Clip-Upload-ID',draft.uploadId);
+  xhr.setRequestHeader('X-Post-Audience',$('clipAudience').value);
   xhr.upload.onprogress=e=>{if(e.lengthComputable){const percent=Math.min(100,Math.round(100*e.loaded/e.total));$('clipProgressBar').value=percent;$('clipProgressText').textContent=percent===100?'Checking and publishing…':'Uploading '+percent+'%';}};
   xhr.onload=()=>{let j;try{j=JSON.parse(xhr.responseText);}catch{}if(xhr.status>=200&&xhr.status<300&&j?.id)resolve(j);else reject(Error(j?.error||(xhr.status===413?'Video exceeds the server upload limit.':xhr.status===401?'Sign in again to publish.':'Upload failed. Please try again.')));};
   xhr.onerror=()=>reject(Error('Network interrupted. Check your connection and retry.'));
