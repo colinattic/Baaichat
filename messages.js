@@ -3,16 +3,20 @@ const $=id=>document.getElementById(id);
 function redMark(node,red,kind){const labels={red:['Red Verified',''],blue:['Blue Verified · Test subscription','badgeBlue'],gold:['Gold Verified · Test business subscription','badgeGold'],gray:['Gray Verified · Official government designation','badgeGray']};kind=red===true?'red':kind;const existing=node.querySelector('.redBadge');if(existing?.dataset.kind===kind)return;existing?.remove();if(!Object.hasOwn(labels,kind))return;const badge=document.createElement('span');badge.className='redBadge '+labels[kind][1];badge.dataset.kind=kind;badge.textContent='✓';badge.title=labels[kind][0];badge.setAttribute('aria-label',labels[kind][0]);node.append(badge);}
 
 let me,peer='',contacts=[],threadVersion=0,lastSignature='',polling=false,seenTimer,seenBusy=false,lastSeen=new Set(),historyRequest=0;
-async function request(path,action,extra={}){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({action,...extra})});const j=await r.json();if(!r.ok)throw Error(j.error||'Request failed');return j;}
-const api=(action,extra)=>request('/api/messages',action,extra);
+async function request(path,action,extra={},signal){const r=await fetch(path,{signal,method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({action,...extra})});const j=await r.json();if(!r.ok)throw Object.assign(Error(j.error||'Request failed'),{status:r.status});return j;}
+const api=(action,extra,signal)=>request('/api/messages',action,extra,signal);
+let pendingText=null,sendError='',keyError='';
 let ownKey=null,ownError='',currentCrypto=null,cryptoPeer=null,sendBusy=false,observer=null,urls=new Set(),pendingDecrypt=0;
 const C=globalThis.BaaiCrypto;
-function encryptionLabel(){const c=currentCrypto;$('securityDetails').hidden=!c;if(c){$('encryptionStatus').textContent=c.verified?'End-to-end encrypted preview · Contact verified':'End-to-end encrypted preview · Verify contact';$('contactCode').textContent=c.safety;$('verifyContact').disabled=c.verified;$('verifyContact').textContent=c.verified?'Verified on this browser':'Codes match';}else $('encryptionStatus').textContent=ownError||'Waiting for both browsers to enable encryption.';$('send').disabled=!c||sendBusy;$('fileAttach').disabled=!c||sendBusy;$('recordVoice').disabled=(!c||sendBusy||!globalThis.MediaRecorder||!navigator.mediaDevices?.getUserMedia)&&!recording;}
-async function prepareEncryption(other,version){if(!ownKey||!other?.key){currentCrypto=null;cryptoPeer=null;encryptionLabel();return;}if(currentCrypto&&cryptoPeer===other.key)return;try{const next=await C.contact(me.id,ownKey,other);if(version!==threadVersion)return;currentCrypto=next;cryptoPeer=other.key;encryptionLabel();}catch(e){if(version!==threadVersion)return;currentCrypto=null;cryptoPeer=null;encryptionLabel();$('encryptionStatus').textContent=e.message;}}
+function encryptionLabel(){const c=currentCrypto;$('securityDetails').hidden=!c;if(c){$('encryptionStatus').textContent=c.verified?'End-to-end encrypted preview · Contact verified':'End-to-end encrypted preview · Verify contact';$('contactCode').textContent=c.safety;$('verifyContact').disabled=c.verified;$('verifyContact').textContent=c.verified?'Verified on this browser':'Codes match';}else $('encryptionStatus').textContent=ownError||keyError||'Preparing secure messaging…';$('send').disabled=!c||sendBusy;$('fileAttach').disabled=!c||sendBusy;$('recordVoice').disabled=(!c||sendBusy||!globalThis.MediaRecorder||!navigator.mediaDevices?.getUserMedia)&&!recording;}
+async function prepareEncryption(other,version){if(!ownKey||!other?.key){
+ keyError=ownKey?'Ask @'+peer+' to open Messages once to set up encryption. This chat will update automatically.':'';
+ currentCrypto=null;cryptoPeer=null;encryptionLabel();return;
+}if(currentCrypto&&cryptoPeer===other.key)return;try{const next=await C.contact(me.id,ownKey,other);if(version!==threadVersion)return;currentCrypto=next;cryptoPeer=other.key;keyError='';encryptionLabel();}catch(e){if(version!==threadVersion)return;currentCrypto=null;cryptoPeer=null;keyError=e.message;encryptionLabel();}}
 $('verifyContact').onclick=async()=>{const ctx=currentCrypto,version=threadVersion;if(!ctx)return;try{await C.verify(ctx);if(version===threadVersion)encryptionLabel();}catch(e){$('encryptionStatus').textContent=e.message;}};
-function clearEncryptedView(){fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
+function clearEncryptedView(){keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
 function validMime(mime){return typeof mime==='string'&&/^audio\/(webm|ogg|mp4|mpeg|wav|x-m4a|aac)(;[^\r\n]{1,100})?$/i.test(mime);}
-async function sendEncrypted(name,ctx,value){if(!ctx)throw Error('Both participants must enable encryption first.');const encrypted=await C.seal(ctx.key,me.id,ctx.id,value);if(encrypted.length>3800000)throw Error('Attachment exceeds the encrypted size limit.');return api('send',{username:name,encrypted,senderId:me.id,recipientId:ctx.id,senderKey:ownKey.publicKey,recipientKey:ctx.pinnedKey});}
+async function sendEncrypted(name,ctx,value,signal){if(!ctx)throw Error('Both participants must enable encryption first.');const encrypted=await C.seal(ctx.key,me.id,ctx.id,value);if(encrypted.length>3800000)throw Error('Attachment exceeds the encrypted size limit.');return api('send',{username:name,encrypted,senderId:me.id,recipientId:ctx.id,senderKey:ownKey.publicKey,recipientKey:ctx.pinnedKey},signal);}
 
 let typingTimer,typingPeer='',lastTypingSent=0,typingQueue=Promise.resolve();
 function publishTyping(name,active){typingQueue=typingQueue.catch(()=>{}).then(()=>api('typing',{username:name,active})).catch(()=>{});}
@@ -56,10 +60,59 @@ function renderHistory(items){const box=$('history');const first=!lastSignature;
 function scheduleSeen(){clearTimeout(seenTimer);if(!peer||document.hidden||!document.hasFocus())return;seenTimer=setTimeout(markSeen,550);}
 async function markSeen(){if(seenBusy||!peer||document.hidden||!document.hasFocus()||$('thread').hidden)return;const box=$('history'),rect=box.getBoundingClientRect();if(rect.height<=0)return;const ids=Array.from(box.querySelectorAll('[data-unread=true]')).filter(row=>{const r=row.getBoundingClientRect();const visible=Math.min(r.bottom,rect.bottom)-Math.max(r.top,rect.top);return visible>Math.min(r.height*0.25,24)&&!lastSeen.has(row.dataset.id);}).map(row=>row.dataset.id).slice(0,100);if(!ids.length)return;seenBusy=true;const version=threadVersion,name=peer;try{await api('seen',{username:name,ids});if(version===threadVersion){ids.forEach(id=>lastSeen.add(id));for(const row of box.querySelectorAll('[data-unread=true]'))if(lastSeen.has(row.dataset.id))row.removeAttribute('data-unread');void refresh();}}catch{}finally{seenBusy=false;}}
 $('history').addEventListener('scroll',()=>{scheduleSeen();hydrateVisible();},{passive:true});window.addEventListener('focus',()=>{scheduleSeen();void refresh();});document.addEventListener('visibilitychange',()=>{if(!document.hidden){scheduleSeen();void refresh();}else{clearTimeout(seenTimer);stopTyping();showTyping(false);}});
-async function refreshHistory(){if(!peer||document.hidden)return;const version=threadVersion,name=peer,requestId=++historyRequest;try{const r=await api('history',{username:name});if(version===threadVersion&&requestId===historyRequest){await prepareEncryption(r.contact,version);if(version!==threadVersion||requestId!==historyRequest)return;redMark($('peer'),r.contact.red_verified,r.contact.verification);renderHistory(r.messages);showTyping(r.typing===true);$('threadStatus').textContent='';}}catch(e){if(version===threadVersion&&requestId===historyRequest)$('threadStatus').textContent=e.message;}}
+async function refreshHistory(){
+ // A poll started before the send may still contain the previous conversation.
+ if(!peer||document.hidden||pendingText?.version===threadVersion)return;const version=threadVersion,name=peer,requestId=++historyRequest;try{const r=await api('history',{username:name});if(version===threadVersion&&requestId===historyRequest){await prepareEncryption(r.contact,version);if(version!==threadVersion||requestId!==historyRequest)return;redMark($('peer'),r.contact.red_verified,r.contact.verification);renderHistory(r.messages);showTyping(r.typing===true);$('threadStatus').textContent=sendError;}}catch(e){if(version===threadVersion&&requestId===historyRequest)$('threadStatus').textContent=sendError||e.message;}}
 async function refresh(){if(polling||document.hidden)return;polling=true;try{const r=await api('list');const old=JSON.stringify(contacts);contacts=r.contacts;if(old!==JSON.stringify(contacts))renderContacts();$('sidebarStatus').textContent='';await refreshHistory();}catch(e){$('sidebarStatus').textContent=e.message;}finally{polling=false;}}
 $('search').onsubmit=async e=>{e.preventDefault();$('sidebarStatus').textContent='';try{const r=await api('find',{username:$('username').value});openThread(r.contact.username);}catch(e){$('sidebarStatus').textContent=e.message;}};
-$('composer').onsubmit=async e=>{e.preventDefault();if(!peer||$('send').disabled||!currentCrypto)return;const name=peer,body=$('body').value.trim(),version=threadVersion,ctx=currentCrypto;if(!body)return;stopTyping();sendBusy=true;encryptionLabel();try{await sendEncrypted(name,ctx,{type:'text',text:body});if(version===threadVersion){$('body').value='';await refreshHistory();$('history').scrollTop=$('history').scrollHeight;}await refresh();}catch(e){if(version===threadVersion)$('threadStatus').textContent=e.message;}finally{sendBusy=false;encryptionLabel();}};
+function sendingRow(text){
+ const box=$('history'),row=document.createElement('div'),bubble=document.createElement('div'),meta=document.createElement('div');
+ row.className='message-row mine';row.dataset.pending='true';
+ bubble.className='bubble';bubble.textContent=text;
+ meta.className='meta';meta.textContent='Sending…';
+ row.append(bubble,meta);
+ box.querySelector('.empty-message')?.remove();
+ box.append(row);box.scrollTop=box.scrollHeight;
+ return row;
+}
+function confirmText(row,message){
+ // Reuse this bubble on the next history refresh, keyed by the server's message ID.
+ const meta=row.querySelector('.meta'),time=document.createElement('time');
+ time.textContent=new Date(message.created_at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+ meta.replaceChildren(time);
+ delete row.dataset.pending;
+ row.dataset.id=String(message.id);row.dataset.encrypted='true';row.dataset.decoded='true';
+ receipt(row,{...message,mine:true});
+ $('history').scrollTop=$('history').scrollHeight;
+}
+$('composer').onsubmit=async e=>{
+ e.preventDefault();
+ if(!peer||sendBusy)return;
+ const input=$('body'),draft=input.value,text=draft.trim();
+ if(!text){input.focus();return}
+ if(!currentCrypto){encryptionLabel();return}
+ const name=peer,version=threadVersion,ctx=currentCrypto;
+ stopTyping();sendBusy=true;sendError='';$('threadStatus').textContent='';
+ historyRequest++;
+ const row=sendingRow(text);
+ pendingText={version};encryptionLabel();
+ const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),25000);
+ try{
+  const {message}=await sendEncrypted(name,ctx,{type:'text',text},controller.signal);
+  if(!message?.id)throw Error('Missing confirmation');
+  if(version!==threadVersion)return;
+  confirmText(row,message);
+  if(input.value===draft)input.value='';
+ }catch(error){
+  row.remove();
+  if(version!==threadVersion)return;
+  sendError=error.status?'Not sent. '+error.message:'Send unconfirmed. Check your connection and chat before trying again.';
+  $('threadStatus').textContent=sendError;
+ }finally{
+  clearTimeout(deadline);pendingText=null;sendBusy=false;encryptionLabel();
+  void refresh();
+ }
+};
 $('body').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('composer').requestSubmit();}});
 const fileUI=BaaiFiles.setup({
  button:$('fileAttach'),input:$('fileInput'),panel:$('filePanel'),caption:$('fileCaption'),send:$('fileSend'),cancel:$('fileCancel'),
