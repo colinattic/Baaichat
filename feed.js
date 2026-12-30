@@ -5,6 +5,7 @@ const params=new URLSearchParams(location.search);
 const profileUser=params.get('profile');
 const postId=params.get('post');
 const mode=postId?'post':profileUser?'profile':['latest','explore','following','saved','moderation','clips','privacy','verification'].includes(params.get('view'))?params.get('view'):'all';
+const clipHref=id=>'/feed?view=clips&clip='+encodeURIComponent(id);
 const exploreQuery=(params.get('q')||'').trim().slice(0,80);
 const exploreFilter=['popular','latest','clips'].includes(params.get('filter'))?params.get('filter'):exploreQuery?'latest':'popular';
 const exploreHref=(q='',filter='popular')=>'/feed?'+new URLSearchParams({view:'explore',...(q?{q}:{}),filter});
@@ -196,13 +197,24 @@ async function preparePostPhoto(file){
   return {blob,encoded:btoa(binary)};
  }finally{URL.revokeObjectURL(original);}
 }
-$('postPhoto').onchange=async()=>{const file=$('postPhoto').files[0];if(!file||publishing)return;const task=++postPhotoTask;postPhotoBusy=true;$('publish').disabled=true;$('postPhotoStatus').textContent='Preparing photo…';try{
+$('postPhoto').onchange=async()=>{const file=$('postPhoto').files[0];if(!file||publishing)return;
+ if(clipType(file)||file.type.startsWith('video/')){
+  // A video post uses the same publisher, privacy checks and post ID as any B-Clip.
+  $('postPhoto').value='';
+  const caption=$('postBody').value.trim();
+  if(postPhotoBusy||postPhotoDraft){$('postPhotoStatus').textContent='Remove the photo before adding a video.';return;}
+  if(caption.length>300){$('postPhotoStatus').textContent='Shorten your text to 300 characters for a B-Clip, then select the video again.';return;}
+  $('postPhotoStatus').textContent='';
+  void openClipUpload(file,caption);
+  return;
+ }
+ const task=++postPhotoTask;postPhotoBusy=true;$('publish').disabled=true;$('postPhotoStatus').textContent='Preparing photo…';try{
  const result=await preparePostPhoto(file);if(task!==postPhotoTask)return;
  if(postPhotoUrl)URL.revokeObjectURL(postPhotoUrl);postPhotoUrl=URL.createObjectURL(result.blob);postPhotoDraft=result.encoded;$('postPhotoImage').src=postPhotoUrl;$('postPhotoPreview').hidden=false;$('postPhotoStatus').textContent='';
  }catch(e){if(task===postPhotoTask){$('postPhotoStatus').textContent=e.message||'Unable to open image.';$('postPhoto').value='';}}finally{if(task===postPhotoTask){postPhotoBusy=false;$('publish').disabled=publishing;}}};
 $('removePostPhoto').onclick=()=>{if(!publishing)clearPostPhoto();};
 $('postBody').oninput=()=>{$('counter').textContent=$('postBody').value.length+'/1000';};
-$('postForm').onsubmit=async e=>{e.preventDefault();if(publishing||postPhotoBusy)return;const body=$('postBody').value.trim();if(!body&&!postPhotoDraft){$('postPhotoStatus').textContent='Write a message or add a photo.';return;}publishing=true;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=true;setStatus('');$('postPhotoStatus').textContent=postPhotoDraft?'Uploading photo…':'';try{await api('post',{body,...(postPhotoDraft?{photo:postPhotoDraft,alt:$('postPhotoAlt').value}:{})});$('postBody').value='';$('counter').textContent='0/1000';clearPostPhoto();await loadFeed();if(mode==='profile')void loadProfile();}catch(e){$('postPhotoStatus').textContent=e.message;}finally{publishing=false;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=false;}};
+$('postForm').onsubmit=async e=>{e.preventDefault();if(publishing||postPhotoBusy)return;const body=$('postBody').value.trim();if(!body&&!postPhotoDraft){$('postPhotoStatus').textContent='Write a message or add a photo or video.';return;}publishing=true;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=true;setStatus('');$('postPhotoStatus').textContent=postPhotoDraft?'Uploading photo…':'';try{await api('post',{body,...(postPhotoDraft?{photo:postPhotoDraft,alt:$('postPhotoAlt').value}:{})});$('postBody').value='';$('counter').textContent='0/1000';clearPostPhoto();await loadFeed();if(mode==='profile')void loadProfile();}catch(e){$('postPhotoStatus').textContent=e.message;}finally{publishing=false;$('publish').disabled=$('postPhoto').disabled=$('removePostPhoto').disabled=false;}};
 $('peopleForm').onsubmit=async e=>{e.preventDefault();const box=$('peopleResult');box.textContent='Searching…';try{const {people}=await api('people',{username:$('findName').value.trim().replace(/^@/,'')});box.replaceChildren();if(!people.length){box.textContent='No matching user.';return;}for(const p of people){const row=el('div','person');row.append(avatar(p.username,p.avatar_version),profileLink(p.username));addBadge(row,p.red_verified,p.verification);if(!p.mine)row.append(privateLink(p.username));box.append(row);}}catch(e){box.textContent=e.message;}};
 // Explore uses real public activity; no synthetic trends or creators.
 let discoveryLoading=false;
@@ -260,9 +272,31 @@ function postTextWithTags(text){
  p.append(document.createTextNode(text.slice(last)));return p;
 }
 async function loadFeed(append=false){if(busy||mode==='explore'&&exploreQuery.startsWith('@'))return;busy=true;$('refresh').disabled=$('more').disabled=true;setStatus('');try{const ranked=mode==='all'||mode==='explore';
-const r=ranked?await api('discover_feed',{kind:mode==='all'?'recommended':exploreFilter,q:mode==='explore'?exploreQuery:'',exclude:append?posts.map(p=>String(p.id)):[]}):await api('feed',{mode:mode==='latest'?'all':mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(!append&&mode==='clips'&&params.has('published')&&posts.some(p=>String(p.id)===params.get('published')))setStatus('B-Clip published successfully.');if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;}catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
+const r=ranked?await api('discover_feed',{kind:mode==='all'?'recommended':exploreFilter,q:mode==='explore'?exploreQuery:'',exclude:append?posts.map(p=>String(p.id)):[]}):await api('feed',{mode:mode==='latest'?'all':mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});
+ const target=!append&&mode==='clips'?params.get('clip'):null;
+ if(target!==null){
+  // A shared or ranked clip may be older than the newest page. Fetch just that
+  // post through the existing access-checked feed, never from an arbitrary URL.
+  const valid=/^[1-9]\d{0,18}$/.test(target)&&BigInt(target)<=9223372036854775807n;
+  if(valid&&!r.posts.some(p=>String(p.id)===target)){
+   const {posts:[match]}=await api('feed',{mode:'post',postId:target});
+   if(match?.has_clip&&!match.removed)r.posts.unshift(match);
+  }
+  params.delete('clip');
+ }
+ if(append&&mode==='clips')r.posts=r.posts.filter(item=>!posts.some(post=>post.id===item.id));
+ posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(!append&&mode==='clips'&&params.has('published')&&posts.some(p=>String(p.id)===params.get('published')))setStatus('B-Clip published successfully.');if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;
+ if(target!==null){
+  const article=Array.from($('posts').children).find(x=>clipCards.has(x)&&String(clipCards.get(x).p.id)===target);
+  if(article){
+   article.scrollIntoView({block:'center',behavior:'instant'});
+   await watchClip(article);
+   document.querySelector('.clipViewer')?.addEventListener('close',()=>history.replaceState(history.state,'','/feed?view=clips'),{once:true});
+  }else setStatus('This B-Clip is unavailable or private.');
+ }
+ }catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
 $('refresh').onclick=()=>{if(mode==='explore')void loadDiscovery();if(mode==='moderation')return loadModeration();if(mode==='privacy')return loadPrivacy();if(mode==='verification')return loadVerification();if(mode==='all'||mode==='latest'||mode==='following')void loadStories();return loadFeed();};$('more').onclick=()=>loadFeed(true);
-function render(){const box=$('posts');clipObserver?.disconnect();box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='explore'?(exploreQuery?'No matching public posts.':exploreFilter==='popular'?'No popular posts this week. Try Latest.':exploreFilter==='clips'?'No public B-Clips yet.':'No public posts yet.'):mode==='clips'?'No B-Clips yet. Create the first one.':mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
+function render(){const box=$('posts');clipObserver?.disconnect();previewObserver?.disconnect();box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='explore'?(exploreQuery?'No matching public posts.':exploreFilter==='popular'?'No popular posts this week. Try Latest.':exploreFilter==='clips'?'No public B-Clips yet.':'No public posts yet.'):mode==='clips'?'No B-Clips yet. Create the first one.':mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
 function attachComments(post,panel,toggle,updateCount){
  const list=el('div','commentList'),form=el('form','commentForm'),input=el('input');
  const send=el('button','','Send'),older=btn('Show older comments','quiet olderComments');
@@ -622,13 +656,26 @@ function renderPost(p){
  const image=el('img','postImage');image.src=link.href;image.alt=p.photo_alt||'Photo shared by @'+p.username;image.loading='lazy';image.decoding='async';image.onerror=()=>{link.replaceChildren(el('span','photoUnavailable','Photo unavailable'));link.removeAttribute('href');};link.append(image);article.append(link);
  }
  if(p.has_clip){
-  const media=el('div','clipMedia'),video=el('video','clipVideo');video.controls=true;video.playsInline=true;video.preload='none';video.loop=mode==='clips';video.muted=mode==='clips';video.src='/clip-video?id='+encodeURIComponent(p.id);
-  video.setAttribute('aria-label','B-Clip by @'+p.username);media.append(video);article.insertBefore(media,article.children[1]||null);
-  video.addEventListener('play',()=>{for(const other of document.querySelectorAll('.clipVideo'))if(other!==video)other.pause();});
-  video.addEventListener('error',()=>{if(media.querySelector('.clipError'))return;const problem=el('div','clipError');problem.append(el('span','','Could not play this video.'),el('small','','Check your connection or try another browser.'));const retry=btn('Retry playback','clipRetry');retry.onclick=()=>{problem.remove();video.load();video.play().catch(()=>{});};problem.append(retry);media.append(problem);});
-  video.addEventListener('playing',()=>media.querySelector('.clipError')?.remove());
+  const inline=mode==='clips',media=inline?el('div','clipMedia'):el('a','clipMedia clipPreviewLink');
+  const video=el('video','clipVideo');
+  video.playsInline=true;video.preload='none';video.muted=true;
+  media.append(video);article.insertBefore(media,article.children[1]||null);
+  if(inline){
+   video.controls=true;video.loop=true;video.src='/clip-video?id='+encodeURIComponent(p.id);
+   video.setAttribute('aria-label','B-Clip by @'+p.username);
+   video.addEventListener('play',()=>{for(const other of document.querySelectorAll('.clipVideo'))if(other!==video)other.pause();});
+   video.addEventListener('error',()=>{if(media.querySelector('.clipError'))return;const problem=el('div','clipError');problem.append(el('span','','Could not play this video.'),el('small','','Check your connection or try another browser.'));const retry=btn('Retry playback','clipRetry');retry.onclick=()=>{problem.remove();video.load();video.play().catch(()=>{});};problem.append(retry);media.append(problem);});
+   video.addEventListener('playing',()=>media.querySelector('.clipError')?.remove());
+  }else{
+   media.href=clipHref(p.id);
+   media.setAttribute('aria-label','Watch @'+p.username+' in B-Clips, '+p.clip_seconds+' seconds');
+   video.setAttribute('aria-hidden','true');
+   video.src='/clip-video?id='+encodeURIComponent(p.id)+'#t=0.1';
+   const play=el('span','clipPlayMark');play.setAttribute('aria-hidden','true');media.append(play);
+   if(previewObserver)previewObserver.observe(video);else video.preload='metadata';
+  }
   const tag=el('span','clipTag','B-CLIP · '+p.clip_seconds+'s');head.append(tag);
-  const share=btn('Share','action');share.onclick=async()=>{const url=location.origin+'/feed?post='+encodeURIComponent(p.id);try{if(navigator.share){await navigator.share({title:'B-Clip by @'+p.username,url});}else{await navigator.clipboard.writeText(url);share.textContent='Copied';setTimeout(()=>{share.textContent='Share';},1800);}}catch(e){if(e.name!=='AbortError')window.prompt('Copy this link',url);}};actions.append(share);
+  const share=btn('Share','action');share.onclick=async()=>{const url=location.origin+clipHref(p.id);try{if(navigator.share){await navigator.share({title:'B-Clip by @'+p.username,url});}else{await navigator.clipboard.writeText(url);share.textContent='Copied';setTimeout(()=>{share.textContent='Share';},1800);}}catch(e){if(e.name!=='AbortError')window.prompt('Copy this link',url);}};actions.append(share);
   if(!p.mine){const follow=btn(p.followed?'Following':'Follow','clipFollow');follow.onclick=async()=>{follow.disabled=true;try{const active=!p.followed;const r=await api('follow',{username:p.username,active});for(const item of posts)if(item.username===p.username)item.followed=r.followed;p.followed=r.followed;for(const x of document.querySelectorAll('.clipFollow'))if(x.dataset.username===p.username)x.textContent=r.followed?'Following':r.requested?'Requested':'Follow';}catch(e){setStatus(e.message);}finally{follow.disabled=false;}};follow.dataset.username=p.username;head.append(follow);}
   if(mode==='clips'){
    const launch=btn('▶ Watch · '+p.clip_seconds+'s','clipWatch');
@@ -701,9 +748,17 @@ async function loadProfile(){
 }
 $('cancelEdit').onclick=()=>{resetPicture();$('profileEdit').hidden=true;document.querySelector('.profileEditButton')?.focus();};
 $('profileEdit').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(button?.disabled||imageBusy)return;if(button)button.disabled=true;$('picture').disabled=$('removePicture').disabled=$('cancelEdit').disabled=true;try{await api('edit_profile',{displayName:$('displayName').value,bio:$('bio').value,...(avatarDraft!==undefined?{avatar:avatarDraft}:{})});$('profileEdit').hidden=true;await loadProfile();resetPicture();await loadMyAvatar();await loadFeed();}catch(e){setStatus(e.message);}finally{if(button)button.disabled=false;$('picture').disabled=$('cancelEdit').disabled=false;$('removePicture').disabled=avatarDraft===null||avatarDraft===undefined&&!profile?.avatar_version;}};
+// Request a still frame only as a linked preview approaches the viewport.
+const previewObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
+ for(const {target,isIntersecting} of entries){
+  if(!isIntersecting)continue;
+  previewObserver.unobserve(target);
+  target.preload='metadata';
+ }
+},{rootMargin:'200px 0px'}):null;
 // Only the visible clip plays. Native controls allow pause, sound, seeking and fullscreen.
 const clipObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
- for(const entry of entries){const v=entry.target.querySelector('video');if(!v)continue;if(entry.isIntersecting&&entry.intersectionRatio>=.65&&!document.hidden&&!document.querySelector('.clipViewer')){v.play().catch(()=>{});}else v.pause();}
+ for(const entry of entries){const v=entry.target.querySelector('video');if(!v)continue;if(entry.isIntersecting&&entry.intersectionRatio>=.65&&!openingPlayer&&!document.hidden&&!document.querySelector('.clipViewer')){v.play().catch(()=>{});}else v.pause();}
 },{threshold:[0,.65]}):null;
 document.addEventListener('visibilitychange',()=>{if(document.hidden)for(const v of document.querySelectorAll('.clipVideo'))v.pause();});
 // B-Clips studio: selection, validation and upload are separate, visible states.
@@ -726,12 +781,17 @@ function resetClip(){
  clipStatus('empty','Choose a video to enable publishing.');clipControls(false);
 }
 let storageRequest=0,clipRemaining=null;
-async function openClipUpload(){
+async function openClipUpload(file=null,caption=''){
  for(const v of document.querySelectorAll('.clipVideo'))v.pause();
  resetClip();
  const storage=$('clipStorage'),requestId=++storageRequest;
  clipRemaining=null;storage.hidden=true;
  $('clipUploadDialog').showModal();
+ if(file){
+  $('clipCaption').value=caption;
+  $('clipCounter').textContent=caption.length+'/300';
+  void selectClip(file);
+ }
  try{
   const {used,limit}=await api('clip_storage');
   if(requestId!==storageRequest||!Number.isFinite(used)||!Number.isFinite(limit))return;
@@ -742,12 +802,17 @@ async function openClipUpload(){
   storage.hidden=false;
  }catch{} // The upload endpoint enforces storage limits even if this hint is unavailable.
 }
-$('uploadClip').onclick=openClipUpload;
+$('uploadClip').onclick=()=>openClipUpload();
 $('cancelClip').onclick=$('closeClip').onclick=()=>{if(!clipUploading)$('clipUploadDialog').close();};
 $('changeClip').onclick=()=>{if(!clipUploading){$('clipFile').value='';$('clipFile').click();}};
 $('clipUploadDialog').addEventListener('cancel',e=>{if(clipUploading)e.preventDefault();});
 $('clipUploadDialog').addEventListener('close',resetClip);
 $('clipCaption').oninput=()=>{$('clipCounter').textContent=$('clipCaption').value.length+'/300';};
+function fitsClipStorage(file){
+ if(clipRemaining===null||file.size<=clipRemaining)return true;
+ clipStatus('error','This video needs more space than you have left. Choose a smaller video or delete an old B-Clip.');
+ return false;
+}
 async function selectClip(file){
  if(!file||clipUploading)return;
  const task=++clipTask,v=$('clipPreview'),type=clipType(file);clipDraft=null;clipReady=false;clipControls(false);clearTimeout(clipTimer);
@@ -756,7 +821,7 @@ async function selectClip(file){
  $('clipSelected').hidden=true;$('clipPickLabel').hidden=false;
  if(!type){clipStatus('error','Unsupported file. Choose an MP4, MOV or WebM video.');return;}
  if(file.size>clipLimit){clipStatus('error','This video is too large. Choose a smaller file (50 MB maximum).');return;}
- if(clipRemaining!==null&&file.size>clipRemaining){clipStatus('error','This video needs more space than you have left. Choose a smaller video or delete an old B-Clip.');return;}
+ if(!fitsClipStorage(file))return;
  if(file.size<128){clipStatus('error','This video file is empty or damaged. Choose another file.');return;}
  clipStatus('checking','Checking video format and duration…');
  try{
@@ -803,7 +868,7 @@ function uploadClipProgress(draft,caption){
  });
 }
 $('clipForm').onsubmit=async e=>{
- e.preventDefault();if(!clipReady||!clipDraft||clipUploading)return;
+ e.preventDefault();if(!clipReady||!clipDraft||clipUploading||!fitsClipStorage(clipDraft.file))return;
  clipUploading=true;clipControls(false);$('clipProgress').hidden=false;$('clipProgressBar').value=0;$('clipProgressText').textContent='Starting upload…';clipStatus('checking','Keep this window open while publishing.');
  try{
   const result=await uploadClipProgress(clipDraft,$('clipCaption').value.trim());

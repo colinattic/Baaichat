@@ -69,3 +69,18 @@ html:has(body.clipsMode){scroll-snap-type:none}
 .clipsMode .clipIntro button{scroll-margin-top:85px}
 
 .clipRetry{background:#d4af37!important;color:#171717!important}
+
+/* The Home picker routes videos to the B-Clip studio. */
+.composeBottom .photoPick span{display:inline;color:inherit;font-size:12px}
+.composeBottom .photoPick{min-height:42px}
+@media(max-width:540px){
+ .composeBottom{display:grid;grid-template-columns:auto 1fr auto;gap:6px}
+ .composeBottom .photoPick+small{grid-column:1/-1;grid-row:1;max-width:none;font-size:11px}
+ .composeBottom #counter{text-align:right;margin-right:4px}
+}
+.clipPreviewLink{cursor:pointer;isolation:isolate}
+.clipPreviewLink:focus-visible{outline:3px solid var(--purple);outline-offset:3px}
+.clipPreviewLink .clipVideo{pointer-events:none;aspect-ratio:auto 16/10}
+.clipPlayMark{position:absolute;display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:rgba(17,17,17,.64);border:1px solid #ffffff9e;box-shadow:0 2px 12px #0003;backdrop-filter:blur(8px)}
+.clipPlayMark::before{content:"";margin-left:4px;border-left:16px solid white;border-top:10px solid transparent;border-bottom:10px solid transparent}
+.clipPreviewLink:is(:hover,:focus-visible) .clipPlayMark{background:#171717e6;border-color:#f8ce68}
