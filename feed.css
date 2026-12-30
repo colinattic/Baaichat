@@ -600,3 +600,22 @@ html:has(#connectionsDialog[open],#accountDetails[open]) { overflow:hidden; }
   .clipThread[open] { animation: thread-in .2s ease-out; }
   @keyframes thread-in { from { opacity: .6; transform: translateY(24px); } }
 }
+
+/* B-Clips order and private recommendation controls */
+.clipsMode .clipOrder{display:flex;align-items:center;gap:20px}
+.clipsMode .clipOrder a{display:flex;align-items:center;min-height:44px;color:var(--muted);text-decoration:none;font-size:15px;font-weight:700;border-bottom:3px solid transparent}
+.clipsMode .clipOrder [aria-current]{color:var(--brand-link);border-color:var(--brand-blue)}
+.clipsMode .clipReset{padding:5px 4px;color:var(--brand-link);font:inherit;font-weight:700;min-height:32px;background:transparent;border:0;cursor:pointer}
+.clipsMode .clipDismiss{position:absolute;right:10px;top:10px;display:grid;place-items:center;width:40px;height:40px;padding:0;border:1px solid #ffffff42;border-radius:50%;color:white;background:#071522aa;backdrop-filter:blur(12px);cursor:pointer}
+.clipsMode .clipDismiss::before{content:"";width:17px;height:17px;border:2px solid currentColor;border-radius:50%;background:linear-gradient(currentColor,currentColor) center/10px 2px no-repeat}
+.clipsMode .clipDismiss:hover{background:#071522}
+.clipsMode .clipDismissed{display:flex;align-items:center;justify-content:space-between;font-size:14px;color:var(--muted)}
+.clipsMode .clipDismissed[hidden],.clipsMode .isDismissed>:not(.clipDismissed){display:none!important}
+@media(max-width:380px){.clipsMode .clipOrder{gap:12px}.clipsMode .clipOrder a{font-size:14px}.clipsMode .clipIntro #uploadClip{padding-inline:8px;font-size:12px}}
+@media(max-width:680px){
+ .clipsMode .clipPost .postTop{gap:7px}
+ .clipsMode .clipPost .postTop .meta{flex:1 1 54px;min-width:0;flex-direction:column;gap:2px}
+ .clipsMode .clipPost .postTop :is(.nameLink,small){overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ .clipsMode .clipPost .clipWatch{padding:7px 10px;font-size:12px;min-height:36px}
+ .clipsMode .clipPost .clipFollow{min-height:36px}
+}

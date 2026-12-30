@@ -1,5 +1,5 @@
 // Isolated player for the already-authorized posts on this page.
-export async function openPlayer(cards, selected, create){
+export async function openPlayer(cards, selected, create, order){
  const host=document.createElement('dialog');
  host.className='clipViewer';
  host.setAttribute('aria-label','B-Clips');
@@ -77,6 +77,11 @@ export async function openPlayer(cards, selected, create){
  const el=(tag,cn,value)=>{const x=document.createElement(tag);x.className=cn;if(value!==undefined)x.textContent=value;return x};
  const panel=$('panel'),contents=$('contents'),seek=$('seek'),reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
  let vid=$('video'),c,pos=0,items=[],muted=true,rate=1,tap,delay,tab='all',resume=false,auto=!reduce;
+ const personalized=order?.title==='For You';
+ const label=order?.title||'All clips';
+ root.querySelector('[data-tab=all]').lastChild.textContent=label;
+ $('back').textContent=label;
+ let leaveClip,loading=false;
  const fmt=t=>Math.floor((t||0)/60)+':'+String(Math.floor((t||0)%60)).padStart(2,'0');
  const abort=new AbortController();
  const watch=new MutationObserver(()=>update());
@@ -228,14 +233,15 @@ $('focus').onclick=focusMode;
  }
  for(const k of ['save','follow','like'])$(k).onclick=()=>act(k);
  function render(index,dir=0){
-  clearTimeout(tap);tap=null;vid.pause();watch.disconnect();
+  clearTimeout(tap);tap=null;vid.pause();watch.disconnect();leaveClip=null;
   $('notice').textContent='';$('strip').replaceChildren();
   const n=items.length;$('stage').hidden=!n;$('empty').hidden=!!n;
   if(!n){
    shell.classList.remove('cinema');
    c=null;vid.removeAttribute('src');vid.load();
    $('emptyTitle').textContent='No matches here';
-   $('emptyNote').textContent='This filter applies to the clips currently loaded. Return to the feed to load more.';
+   $('emptyNote').textContent=tab==='all'?'Return to the feed to load more or undo a hidden clip.':'Try another filter or load more clips.';
+   $('back').textContent=tab==='all'?'Back to feed':label;
    return
   }
   pos=(index+n)%n;c=items[pos];
@@ -256,6 +262,7 @@ $('focus').onclick=focusMode;
   v.onloadedmetadata=()=>{v.classList.toggle('portrait',v.videoHeight>v.videoWidth*1.35);syncTime()};
   v.onerror=()=>{if(v===vid&&host.open)notify('Playback unavailable')};
   v.onplay=v.onpause=v.onvolumechange=showState;v.ontimeupdate=syncTime;
+  if(personalized&&tab==='all')leaveClip=order.observe(v,p,()=>v===vid&&host.open&&!panel.open&&!thread.open);
   gestures(v);showState();syncTime();
   if(n>1)items.forEach((item,i)=>{
    if(Math.abs(i-pos)>4&&n>9)return;
@@ -266,12 +273,53 @@ $('focus').onclick=focusMode;
  }
  function view(k,selected){
   tab=k;items=cards.filter(x=>x.article.isConnected&&(k==='all'||(k==='following'?x.p.followed:x.p.saved)));
+  if(personalized&&k==='all'){
+   const rest=order.rank(items.filter(x=>x!==selected),selected?.p.username);
+   items=selected?[selected,...rest]:rest;
+  }
   root.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===k));
   render(Math.max(0,items.indexOf(selected)))
  }
  root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>view(b.dataset.tab));
- $('back').onclick=()=>view('all');
- function move(d){if(!panel.open&&!thread.open&&items.length>1)render(pos+d,d)}
+ $('back').onclick=()=>tab==='all'?exit():view('all');
+ // Only reorder the upcoming queue. Back always leads to the clip just played.
+ async function move(d){
+  if(loading||panel.open||thread.open||!c)return;
+  if(d>0&&tab==='all'&&order){
+   const current=c;
+   if(pos>=items.length-2){
+    loading=true;
+    let extra;
+    try{extra=await order.more()}finally{loading=false}
+    if(!host.open)return;
+    cards.push(...extra);
+    if(tab!=='all')return;
+    items.push(...extra);
+    if(current!==c||thread.open||panel.open)return;
+   }
+   if(items.length<2)return;
+   leaveClip?.();
+   if(personalized){
+    const next=pos+1;
+    if(next===items.length){
+     items=[...order.rank(items.filter(x=>x!==c),c.p.username),c].filter(x=>!order.hidden(x.p));
+     return render(0,1);
+    }
+    items=[...items.slice(0,next),...order.rank(items.slice(next),c.p.username)];
+   }
+  }
+  if(items.length>1)render(pos+d,d)
+ }
+ function dismiss(){
+  const old=c;
+  resume=false;panel.close();old.hide(true);
+  const before=items.slice(0,pos);
+  const upcoming=order.rank(items.slice(pos+1),before.at(-1)?.p.username);
+  items=[...before,...upcoming];
+  render(upcoming.length?before.length:0,1);
+  if(!items.length)return;
+  notify('Hidden from For You');
+ }
  $('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);
  function gestures(vid){
 function love(){
@@ -313,11 +361,12 @@ vid.onpointerup=e=>{
   row('Playback speed · '+rate+'×',()=>{rate=rate===1?1.25:rate===1.25?1.5:rate===1.5 ? .75 : 1;vid.playbackRate=rate;settings()});
   row('Autoplay · '+(auto?'On':'Off'),()=>{auto=!auto;resume=auto;settings()});
   if(c){
+   if(tab==='all'&&c.hide&&!order.hidden(c.p))row('Not interested',dismiss);
    row('View full post',()=>returnToPost());
    if(!c.p.mine)row('Report clip',()=>returnToPost(x=>x.article.querySelector('.reportAction')?.click()));
   }
   row('Return to feed',()=>exit());
-  contents.append(el('small','','Following and Saved filter the clips loaded on this page.'))
+  contents.append(el('small','',personalized?'For You uses likes, watch time and skips in this tab. Reset or switch to Latest in the B-Clips feed.':'Following and Saved filter the clips loaded on this page.'))
  }
  $('prefs').onclick=$('options').onclick=settings;
  view('all',selected)

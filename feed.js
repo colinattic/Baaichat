@@ -186,12 +186,12 @@ function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden
  $('composerCard').hidden=mode==='explore'||mode==='saved'||mode==='post'||mode==='moderation'||mode==='clips'||mode==='privacy'||mode==='verification'||mode==='profile'&&profileUser!==me.username;
  const moderator=me.is_moderator===true&&me.red_verified===true;$('adminNav').hidden=$('adminTop').hidden=!moderator;
  if(mode==='moderation'){$('pageTitle').textContent='Moderation';$('pageSubtitle').textContent='Review reports and manage platform safety.';$('modPanel').hidden=false;$('modControls').hidden=!moderator;$('posts').hidden=true;if(moderator)void loadModeration();else $('modStatus').textContent='Moderator access required.';}
- else if(mode==='verification'){$('pageTitle').textContent='Verification';$('pageSubtitle').textContent='Build trust with your community.';$('verificationPanel').hidden=false;$('posts').hidden=true;void loadVerification().then(async()=>{if(params.get('billing')==='returned'&&verifyState?.application){try{await verifyApi('refresh');await loadVerification();void loadMyAvatar();}catch(e){$('verificationStatus').textContent=e.message;}}});}else if(mode==='privacy'){$('pageTitle').textContent='Privacy & safety';$('pageSubtitle').textContent='Manage who can see your content and contact you.';$('privacyPanel').hidden=false;$('posts').hidden=true;void loadPrivacy();}else if(mode==='clips'){document.body.classList.add('clipsMode');$('pageTitle').textContent='B-Clips';$('pageSubtitle').textContent='Short videos. Real moments.';$('clipTools').hidden=false;$('newPost').textContent='Create clip ＋';}else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){document.body.classList.add('profileMode');$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='explore'){document.body.classList.add('exploreMode');$('pageTitle').textContent='Explore';$('pageSubtitle').textContent='Find people, topics and new perspectives.';initExplore();}else if(mode==='latest'){$('pageTitle').textContent='Latest';$('pageSubtitle').textContent='Newest posts first.';}else if(mode==='all'){$('pageSubtitle').textContent='Recommended based on follows, likes and saves.';}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
+ else if(mode==='verification'){$('pageTitle').textContent='Verification';$('pageSubtitle').textContent='Build trust with your community.';$('verificationPanel').hidden=false;$('posts').hidden=true;void loadVerification().then(async()=>{if(params.get('billing')==='returned'&&verifyState?.application){try{await verifyApi('refresh');await loadVerification();void loadMyAvatar();}catch(e){$('verificationStatus').textContent=e.message;}}});}else if(mode==='privacy'){$('pageTitle').textContent='Privacy & safety';$('pageSubtitle').textContent='Manage who can see your content and contact you.';$('privacyPanel').hidden=false;$('posts').hidden=true;void loadPrivacy();}else if(mode==='clips'){document.body.classList.add('clipsMode');setupClipOrder();$('pageTitle').textContent='B-Clips';$('pageSubtitle').textContent='Short videos. Real moments.';$('clipTools').hidden=false;$('newPost').textContent='Create clip ＋';}else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){document.body.classList.add('profileMode');$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='explore'){document.body.classList.add('exploreMode');$('pageTitle').textContent='Explore';$('pageSubtitle').textContent='Find people, topics and new perspectives.';initExplore();}else if(mode==='latest'){$('pageTitle').textContent='Latest';$('pageSubtitle').textContent='Newest posts first.';}else if(mode==='all'){$('pageSubtitle').textContent='Recommended based on follows, likes and saves.';}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
  if(mode==='all'||mode==='latest'||mode==='following'){$('storyShelf').hidden=false;void loadStories();}if(mode!=='moderation'&&mode!=='privacy'&&mode!=='verification')void loadFeed();void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},6000);if(location.hash==='#compose')focusComposer();if(location.hash==='#real-time')openNotifications();}
 
 function focusComposer(){if(mode==='clips'){openClipUpload();return;}if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
 $('newPost').onclick=$('mobilePost').onclick=focusComposer;
-$('logout').onclick=async()=>{try{await request('/api/account','logout');location.reload();}catch(e){setStatus(e.message);}};
+$('logout').onclick=async()=>{try{await request('/api/account','logout');clipSession.reset();location.reload();}catch(e){setStatus(e.message);}};
 let postPhotoDraft=null,postPhotoUrl='',postPhotoTask=0,postPhotoBusy=false,publishing=false;
 function clearPostPhoto(){
  postPhotoTask++;postPhotoBusy=false;postPhotoDraft=null;
@@ -308,8 +308,167 @@ function postTextWithTags(text){
  }
  p.append(document.createTextNode(text.slice(last)));return p;
 }
+// For You ranks only posts already returned by the access-checked clips feed.
+// Keep coarse playback buckets in this tab, without sending watch events to the server.
+function createClipSession(){
+ const key='bc.clips.v1',history=new Map(),hidden=new Set();
+ let owner,enabled=true,epoch=0;
+ const persist=()=>{
+  try{
+   if(owner)sessionStorage.setItem(key,JSON.stringify({owner,history:[...history],hidden:[...hidden]}));
+  }catch{} // Private browsing may block storage. In-memory ranking still works.
+ };
+ function reset(){
+  epoch++;history.clear();hidden.clear();
+  try{sessionStorage.removeItem(key)}catch{}
+ }
+ function start(id,active=true){
+  owner=id;enabled=active;epoch++;history.clear();hidden.clear();
+  try{
+   const data=JSON.parse(sessionStorage.getItem(key));
+   if(!data)return;
+   if(!id||data.owner!==id)return reset();
+   for(const [post,points] of data.history.slice(-150)){
+    if(typeof post==='string'&&[-4,0,2,5].includes(points))history.set(post,points);
+   }
+   for(const post of data.hidden.slice(-100))if(typeof post==='string')hidden.add(post);
+  }catch{reset()}
+ }
+ function dismiss(p,value=true){
+  const id=String(p.id);
+  if(value&&!p.mine){
+   hidden.add(id);
+   if(hidden.size>100)hidden.delete(hidden.values().next().value);
+  }else hidden.delete(id);
+  persist();
+ }
+ const dismissed=p=>hidden.has(String(p.id));
+ const seen=p=>history.has(String(p.id))||!!p.liked||!!p.saved;
+ function record(post,seconds,duration,skipped=false){
+  if(!enabled||dismissed(post)||!Number.isFinite(duration)||duration<=0||!Number.isFinite(seconds)||seconds<.25)return;
+  const ratio=seconds/duration;
+  const points=ratio>=.85?5:ratio>=.5||seconds>=15?2:skipped&&seconds<2&&ratio<.25?-4:seconds>=2?0:null;
+  const id=String(post.id),old=history.get(id);
+  if(points===null||points===old||old>0&&points<old)return;
+  history.delete(id);history.set(id,points);
+  if(history.size>150)history.delete(history.keys().next().value);
+  persist();
+ }
+ function observe(video,p,visible){
+  let last=null,total=0,generation=epoch;
+  function sample(){
+   if(generation!==epoch){last=null;total=0;generation=epoch}
+   if(!enabled||document.hidden||video.paused||video.seeking||video.error||!visible()){last=null;return}
+   const now=performance.now(),pos=video.currentTime;
+   if(last){
+    const dt=(now-last.now)/1000,delta=pos-last.pos;
+    if(dt>0&&dt<1.5&&delta>0&&delta<=dt*video.playbackRate+.12){
+     total+=delta;
+     record(p,total,video.duration);
+    }
+   }
+   last={now,pos};
+  }
+  for(const type of ['playing','timeupdate'])video.addEventListener(type,sample);
+  for(const type of ['pause','seeking','waiting','error'])video.addEventListener(type,()=>{last=null});
+  return ()=>{
+   if(generation===epoch&&!document.hidden&&!video.error)record(p,total,video.duration,true);
+   last=null;total=0;
+  };
+ }
+ // A like or a long watch favors other clips by that creator and related tags.
+ // Each clip contributes once, even if it loops. No popularity threshold for discovery.
+ function rank(rows,previous,context=rows,selected=null){
+  if(!enabled)return rows;
+  const creators=new Map(),topics=new Map();
+  const tags=p=>new Set((p.body||'').toLowerCase().match(/#[a-z0-9_]{2,32}\b/g)?.slice(0,6));
+  const add=(map,k,n)=>map.set(k,(map.get(k)||0)+n);
+  for(const p of context){
+   if(p.mine)continue;
+   const points=dismissed(p)?-10:p.liked?7:p.saved?5:history.get(String(p.id))||0;
+   if(!points)continue;
+   add(creators,p.username,points);
+   for(const tag of tags(p))add(topics,tag,points);
+  }
+  const queue=rows.filter(p=>!dismissed(p)||String(p.id)===selected).map((p,i)=>{
+   const author=creators.get(p.username)||0;
+   let related=0;
+   for(const tag of tags(p))related+=topics.get(tag)||0;
+   const watched=seen(p);
+   const score=Math.max(-10,Math.min(9,author))+Math.max(-5,Math.min(5,related*.6))
+    +(p.followed?2:0)+Math.min(2,Math.log1p((p.likes||0)+(p.comments||0))*.55)
+    -Math.min(i*.16,4);
+   return {p,seen:watched,score,fresh:!p.mine&&!p.followed&&!watched&&author===0&&related>=0};
+  }).sort((a,b)=>Number(a.seen)-Number(b.seen)||b.score-a.score);
+  const result=[],used=new Set();
+  while(queue.length){
+   const unseen=!queue[0].seen;
+   let idx=-1;
+   // Leave space for an unfamiliar, low-exposure creator every fifth slot.
+   if(unseen&&result.length%5===4)idx=queue.findIndex(x=>x.fresh&&!used.has(x.p.username)&&x.p.username!==previous);
+   if(idx<0)idx=queue.findIndex(x=>x.seen===queue[0].seen&&x.p.username!==previous);
+   const [{p}]=queue.splice(Math.max(idx,0),1);
+   result.push(p);used.add(p.username);previous=p.username;
+  }
+  return result;
+ }
+ return {start,record,observe,dismiss,dismissed,rank,reset,
+  needsMore:rows=>enabled&&rows.filter(p=>!seen(p)&&!dismissed(p)).length<5};
+}
+const clipSession=createClipSession();
+const forYou=params.get('order')!=='latest';
+let clipCursor,clipContext=[];
+function setupClipOrder(){
+ clipSession.start(me.id,forYou);
+ const nav=el('nav','clipOrder');
+ nav.setAttribute('aria-label','B-Clips order');
+ for(const [title,href,active] of [['For You','/feed?view=clips',forYou],['Latest','/feed?view=clips&order=latest',!forYou]]){
+  const a=el('a','',title);a.href=href;
+  if(active)a.setAttribute('aria-current','page');
+  nav.append(a);
+ }
+ document.querySelector('.clipIntro p').replaceWith(nav);
+ const hint=document.querySelector('.clipHint');
+ hint.textContent=forYou?'Likes, watch time & skips · This tab only. ':'Newest first. Watch history is paused.';
+ if(forYou){
+  const reset=btn('Reset','clipReset');
+  reset.setAttribute('aria-label','Reset watch history and hidden clips');
+  reset.onclick=()=>{clipSession.reset();location.assign('/feed?view=clips')};
+  hint.append(reset);
+ }
+}
+function clipFeedback(article,media,video,p){
+ const button=btn('','clipDismiss');
+ button.title='Not interested';button.setAttribute('aria-label',button.title);
+ media.append(button);
+ const note=el('div','clipDismissed'),undo=btn('Undo','clipReset');
+ note.setAttribute('role','status');note.hidden=true;
+ note.append('Hidden from For You',undo);article.append(note);
+ function hide(value){
+  clipSession.dismiss(p,value);
+  if(value){video.pause();clipObserver?.unobserve(media)}
+  else clipObserver?.observe(media);
+  article.classList.toggle('isDismissed',value);
+  note.hidden=!value;
+ }
+ button.onclick=()=>{hide(true);undo.focus({preventScroll:true})};
+ undo.onclick=()=>{hide(false);button.focus({preventScroll:true})};
+ return hide;
+}
 async function loadFeed(append=false){if(busy||mode==='explore'&&exploreQuery.startsWith('@'))return;busy=true;$('refresh').disabled=$('more').disabled=true;setStatus('');try{const ranked=mode==='all'||mode==='explore';
-const r=ranked?await api('discover_feed',{kind:mode==='all'?'recommended':exploreFilter,q:mode==='explore'?exploreQuery:'',exclude:append?posts.map(p=>String(p.id)):[]}):await api('feed',{mode:mode==='latest'?'all':mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&posts.length?{before:posts.at(-1).id}:{})});
+const r=ranked?await api('discover_feed',{kind:mode==='all'?'recommended':exploreFilter,q:mode==='explore'?exploreQuery:'',exclude:append?posts.map(p=>String(p.id)):[]}):await api('feed',{mode:mode==='latest'?'all':mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&mode==='clips'?{before:clipCursor}:append&&posts.length?{before:posts.at(-1).id}:{})});
+ // Preserve the original server cursor before ranking or inserting a shared clip.
+ if(mode==='clips'){
+  // Look one page further when the first batch has few new recommendations.
+  const before=r.posts.at(-1)?.id;
+  if(before&&r.more&&clipSession.needsMore?.(r.posts)){
+   try{
+    const next=await api('feed',{mode:'clips',before});
+    r.posts.push(...next.posts);r.more=next.more;
+   }catch{} // A failed prefetch can be retried from Load more.
+  }
+  clipCursor=r.posts.at(-1)?.id;
+ }
  const target=!append&&mode==='clips'?params.get('clip'):null;
  if(target!==null){
   // A shared or ranked clip may be older than the newest page. Fetch just that
@@ -321,7 +480,11 @@ const r=ranked?await api('discover_feed',{kind:mode==='all'?'recommended':explor
   }
   params.delete('clip');
  }
- if(append&&mode==='clips')r.posts=r.posts.filter(item=>!posts.some(post=>post.id===item.id));
+ if(mode==='clips'){
+  if(append)r.posts=r.posts.filter(item=>!posts.some(post=>post.id===item.id));
+  clipContext=append?[...clipContext,...r.posts]:r.posts;
+  r.posts=clipSession.rank(r.posts,append?posts.at(-1)?.username:null,clipContext,target);
+ }
  posts=append?[...posts,...r.posts]:r.posts;more=r.more;if(!append&&mode==='clips'&&params.has('published')&&posts.some(p=>String(p.id)===params.get('published')))setStatus('B-Clip published successfully.');if(append){for(const p of r.posts)$('posts').append(renderPost(p));}else render();$('more').hidden=!more;
  if(target!==null){
   const article=Array.from($('posts').children).find(x=>clipCards.has(x)&&String(clipCards.get(x).p.id)===target);
@@ -333,7 +496,7 @@ const r=ranked?await api('discover_feed',{kind:mode==='all'?'recommended':explor
  }
  }catch(e){setStatus(e.message);}finally{busy=false;$('refresh').disabled=$('more').disabled=false;}}
 $('refresh').onclick=()=>{if(mode==='explore')void loadDiscovery();if(mode==='moderation')return loadModeration();if(mode==='privacy')return loadPrivacy();if(mode==='verification')return loadVerification();if(mode==='all'||mode==='latest'||mode==='following')void loadStories();return loadFeed();};$('more').onclick=()=>loadFeed(true);
-function render(){const box=$('posts');clipObserver?.disconnect();previewObserver?.disconnect();box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='explore'?(exploreQuery?'No matching public posts.':exploreFilter==='popular'?'No popular posts this week. Try Latest.':exploreFilter==='clips'?'No public B-Clips yet.':'No public posts yet.'):mode==='clips'?'No B-Clips yet. Create the first one.':mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
+function render(){const box=$('posts');clipObserver?.disconnect();previewObserver?.disconnect();box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='explore'?(exploreQuery?'No matching public posts.':exploreFilter==='popular'?'No popular posts this week. Try Latest.':exploreFilter==='clips'?'No public B-Clips yet.':'No public posts yet.'):mode==='clips'?'No clips to show here. Try Latest or load more.':mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
 function attachComments(post,panel,toggle,updateCount){
  const list=el('div','commentList'),form=el('form','commentForm'),input=el('input');
  const send=el('button','','Send'),older=btn('Show older comments','quiet olderComments');
@@ -683,7 +846,22 @@ async function watchClip(article){
   const {openPlayer}=await import('/clips-player.js');
   const cards=Array.from($('posts').children,x=>clipCards.get(x)).filter(Boolean);
   const selected=clipCards.get(article);
-  if(cards.includes(selected))await openPlayer(cards,selected,openClipUpload);
+  const order={
+   title:forYou?'For You':'Latest',
+   observe:clipSession.observe,
+   hidden:clipSession.dismissed,
+   rank(list,previous){
+    const byPost=new Map(list.map(x=>[x.p,x]));
+    return clipSession.rank([...byPost.keys()],previous,clipContext).map(p=>byPost.get(p));
+   },
+   async more(){
+    if(!more||busy)return [];
+    const start=$('posts').children.length;
+    await loadFeed(true);
+    return Array.from($('posts').children).slice(start).map(x=>clipCards.get(x)).filter(Boolean);
+   }
+  };
+  if(cards.includes(selected))await openPlayer(cards,selected,openClipUpload,order);
  }catch{setStatus('The full player could not open. Use the video controls below.')}
  finally{openingPlayer=false}
 }
@@ -716,6 +894,7 @@ function renderPost(p){
   video.playsInline=true;video.preload='none';video.muted=true;
   media.append(video);article.insertBefore(media,article.children[1]||null);
   if(inline){
+   if(forYou)video.leaveClip=clipSession.observe(video,p,()=>video.inView&&!openingPlayer&&!document.querySelector('.clipViewer'));
    video.controls=true;video.loop=true;video.src='/clip-video?id='+encodeURIComponent(p.id);
    video.setAttribute('aria-label','B-Clip by @'+p.username);
    video.addEventListener('play',()=>{for(const other of document.querySelectorAll('.clipVideo'))if(other!==video)other.pause();});
@@ -737,7 +916,8 @@ function renderPost(p){
    launch.setAttribute('aria-label','Open B-Clips player for @'+p.username);
    launch.onclick=()=>watchClip(article);
    tag.replaceWith(launch);
-   clipCards.set(article,{p,article,video,like,comment,mountComments,save,share,follow:head.querySelector('.clipFollow')});
+   const hide=forYou&&!p.mine?clipFeedback(article,media,video,p):null;
+   clipCards.set(article,{p,article,video,hide,like,comment,mountComments,save,share,follow:head.querySelector('.clipFollow')});
    clipObserver?.observe(media);}
  }
  article.append(actions,panel);return article;
@@ -896,7 +1076,11 @@ const previewObserver=typeof IntersectionObserver==='function'?new IntersectionO
 },{rootMargin:'200px 0px'}):null;
 // Only the visible clip plays. Native controls allow pause, sound, seeking and fullscreen.
 const clipObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
- for(const entry of entries){const v=entry.target.querySelector('video');if(!v)continue;if(entry.isIntersecting&&entry.intersectionRatio>=.65&&!openingPlayer&&!document.hidden&&!document.querySelector('.clipViewer')){v.play().catch(()=>{});}else v.pause();}
+ for(const entry of entries){const v=entry.target.querySelector('video');if(!v)continue;
+  const visible=entry.isIntersecting&&entry.intersectionRatio>=.65;
+  if(!visible&&v.inView&&!openingPlayer&&!document.querySelector('.clipViewer'))v.leaveClip?.();
+  v.inView=visible;
+  if(visible&&!openingPlayer&&!document.hidden&&!document.querySelector('.clipViewer')){v.play().catch(()=>{});}else v.pause();}
 },{threshold:[0,.65]}):null;
 document.addEventListener('visibilitychange',()=>{if(document.hidden)for(const v of document.querySelectorAll('.clipVideo'))v.pause();});
 // B-Clips studio: selection, validation and upload are separate, visible states.
