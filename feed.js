@@ -589,6 +589,19 @@ function attachComments(post,panel,toggle,updateCount){
  };
 }
 
+const clipCards=new WeakMap();
+let openingPlayer=false;
+async function watchClip(article){
+ if(openingPlayer||document.querySelector('.clipViewer'))return;
+ openingPlayer=true;
+ try{
+  const {openPlayer}=await import('/clips-player.js');
+  const cards=Array.from($('posts').children,x=>clipCards.get(x)).filter(Boolean);
+  const selected=clipCards.get(article);
+  if(cards.includes(selected))await openPlayer(cards,selected,openClipUpload);
+ }catch{setStatus('The full player could not open. Use the video controls below.')}
+ finally{openingPlayer=false}
+}
 function renderPost(p){
  const article=el('article','card post'+(p.has_clip?' clipPost':'')),head=el('div','postTop'),meta=el('div','meta');
  const nameRow=el('span','nameRow');nameRow.append(profileLink(p.username,p.display_name||p.username));addBadge(nameRow,p.red_verified,p.verification);meta.append(nameRow,el('small','','@'+p.username+' · '+displayTime(p.created_at)));head.append(avatar(p.username,p.avatar_version),meta);
@@ -617,7 +630,13 @@ function renderPost(p){
   const tag=el('span','clipTag','B-CLIP · '+p.clip_seconds+'s');head.append(tag);
   const share=btn('Share','action');share.onclick=async()=>{const url=location.origin+'/feed?post='+encodeURIComponent(p.id);try{if(navigator.share){await navigator.share({title:'B-Clip by @'+p.username,url});}else{await navigator.clipboard.writeText(url);share.textContent='Copied';setTimeout(()=>{share.textContent='Share';},1800);}}catch(e){if(e.name!=='AbortError')window.prompt('Copy this link',url);}};actions.append(share);
   if(!p.mine){const follow=btn(p.followed?'Following':'Follow','clipFollow');follow.onclick=async()=>{follow.disabled=true;try{const active=!p.followed;const r=await api('follow',{username:p.username,active});for(const item of posts)if(item.username===p.username)item.followed=r.followed;p.followed=r.followed;for(const x of document.querySelectorAll('.clipFollow'))if(x.dataset.username===p.username)x.textContent=r.followed?'Following':r.requested?'Requested':'Follow';}catch(e){setStatus(e.message);}finally{follow.disabled=false;}};follow.dataset.username=p.username;head.append(follow);}
-  if(mode==='clips')clipObserver?.observe(media);
+  if(mode==='clips'){
+   const launch=btn('▶ Watch · '+p.clip_seconds+'s','clipWatch');
+   launch.setAttribute('aria-label','Open B-Clips player for @'+p.username);
+   launch.onclick=()=>watchClip(article);
+   tag.replaceWith(launch);
+   clipCards.set(article,{p,article,video,like,comment,save,share,follow:head.querySelector('.clipFollow')});
+   clipObserver?.observe(media);}
  }
  article.append(actions,panel);return article;
 }
@@ -684,7 +703,7 @@ $('cancelEdit').onclick=()=>{resetPicture();$('profileEdit').hidden=true;documen
 $('profileEdit').onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(button?.disabled||imageBusy)return;if(button)button.disabled=true;$('picture').disabled=$('removePicture').disabled=$('cancelEdit').disabled=true;try{await api('edit_profile',{displayName:$('displayName').value,bio:$('bio').value,...(avatarDraft!==undefined?{avatar:avatarDraft}:{})});$('profileEdit').hidden=true;await loadProfile();resetPicture();await loadMyAvatar();await loadFeed();}catch(e){setStatus(e.message);}finally{if(button)button.disabled=false;$('picture').disabled=$('cancelEdit').disabled=false;$('removePicture').disabled=avatarDraft===null||avatarDraft===undefined&&!profile?.avatar_version;}};
 // Only the visible clip plays. Native controls allow pause, sound, seeking and fullscreen.
 const clipObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
- for(const entry of entries){const v=entry.target.querySelector('video');if(!v)continue;if(entry.isIntersecting&&entry.intersectionRatio>=.65&&!document.hidden){v.play().catch(()=>{});}else v.pause();}
+ for(const entry of entries){const v=entry.target.querySelector('video');if(!v)continue;if(entry.isIntersecting&&entry.intersectionRatio>=.65&&!document.hidden&&!document.querySelector('.clipViewer')){v.play().catch(()=>{});}else v.pause();}
 },{threshold:[0,.65]}):null;
 document.addEventListener('visibilitychange',()=>{if(document.hidden)for(const v of document.querySelectorAll('.clipVideo'))v.pause();});
 // B-Clips studio: selection, validation and upload are separate, visible states.
