@@ -231,3 +231,13 @@ h2{font-size:21px;letter-spacing:-.65px}
    width: var(--thread-video); margin-right: calc(var(--thread-width) + var(--thread-gap)); border-radius: 20px;
  }
 }
+
+/* Moving frames stay inside the player. Controls and comments stay fixed. */
+.player video.queued,.player video.outgoing{object-fit:contain;background:#090909;pointer-events:none}
+.player video.portrait{object-fit:cover}
+.player video.outgoing{z-index:-2}
+#video{touch-action:pan-x pinch-zoom}
+#player:focus{outline:none}
+#buffering{position:absolute;inset:0;margin:auto;width:32px;height:32px;border:3px solid #ffffff55;border-top-color:white;border-radius:50%;pointer-events:none;animation:bufferSpin .8s .3s linear infinite backwards}
+@keyframes bufferSpin{from{transform:rotate(0);opacity:0}5%,100%{opacity:1}to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){#buffering{animation:none}}

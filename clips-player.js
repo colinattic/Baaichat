@@ -45,10 +45,11 @@ export async function openPlayer(cards, selected, create, order){
 <div id="empty" hidden><div id="emptyIcon"></div><h2 id="emptyTitle"></h2><p id="emptyNote"></p><button class="primary" id="back">All clips</button></div>
 <main class="stage" id="stage" aria-label="Clip player">
 <button class="wing" id="prev"></button>
-<article class="player" id="player">
+<article class="player" id="player" tabindex="-1" autofocus aria-label="B-Clip">
 <video id="video" muted playsinline loop preload="auto"></video>
 <div class="overlay">
 <div class="meta"><div class="location"><span id="place"></span></div><button id="sound" class="iconOnly"></button><button id="options" class="iconOnly" aria-label="More options"><i data-svg="more"></i></button></div>
+<div id="buffering" role="status" aria-label="Loading video" hidden></div>
 <div id="paused" hidden class="glass"><i data-svg="play"></i></div>
 <div id="burst"><i data-svg="heart"></i></div>
 <div class="rail">
@@ -81,7 +82,47 @@ export async function openPlayer(cards, selected, create, order){
  const label=order?.title||'All clips';
  root.querySelector('[data-tab=all]').lastChild.textContent=label;
  $('back').textContent=label;
- let leaveClip,loading=false;
+ let leaveClip,loading=false,pageRequest=null;
+ const player=$('player'),previews=new Map();
+ let offset=0,departing=null;
+ const translate=y=>'translate3d(0,'+y+'px,0)';
+ function release(v){
+  v.pause();v.remove();v.removeAttribute('src');v.load();
+ }
+ function clearPreviews(){
+  for(const v of previews.values())release(v);
+  previews.clear();
+ }
+ // Reuse a neighbor's buffered video as the active one, without another src assignment.
+ function swapVideo(item,dir){
+  const previous=vid,v=previews.get(item)||el('video','');
+  previews.delete(item);
+  clearPreviews();
+  if(departing){release(departing);departing=null}
+  previous.onplay=previous.onpause=previous.onvolumechange=previous.ontimeupdate=previous.onerror=previous.onloadedmetadata=null;
+  previous.onwaiting=previous.onplaying=null;
+  $('buffering').hidden=true;
+  previous.removeAttribute('id');previous.classList.add('outgoing');
+  v.classList.remove('still','queued');v.removeAttribute('aria-hidden');
+  v.id='video';v.muted=muted;v.playsInline=true;v.loop=true;v.playbackRate=rate;
+  v.preload='auto';if(!v.hasAttribute('src')||v.error)v.src=item.video.src;
+  v.style.transform='';v.setAttribute('aria-label','Clip by '+item.p.username);
+  if(v.parentNode!==player)player.insertBefore(v,player.firstChild);
+  vid=v;
+  if(dir&&!reduce&&previous.hasAttribute('src')){
+   const height=player.clientHeight,remaining=1-Math.min(1,Math.abs(offset)/height);
+   const timing={duration:Math.round(160+135*remaining),easing:'cubic-bezier(.2,.72,.24,1)'};
+   const slide=(node,from,to)=>node.animate([{transform:translate(from)},{transform:translate(to)}],timing);
+   departing=previous;
+   slide(v,dir*height+offset,0);
+   slide(previous,offset,-dir*height).onfinish=()=>{
+    if(departing===previous){release(previous);departing=null}
+   };
+   player.querySelector('.byline').animate([{opacity:.25},{opacity:1}],timing);
+  }else release(previous);
+  offset=0;
+  return v;
+ }
  const fmt=t=>Math.floor((t||0)/60)+':'+String(Math.floor((t||0)%60)).padStart(2,'0');
  const abort=new AbortController();
  const watch=new MutationObserver(()=>update());
@@ -91,7 +132,7 @@ export async function openPlayer(cards, selected, create, order){
   if(panel.open)panel.close();
   if(thread.open)thread.close();
   restoreThread();
-  abort.abort();clearTimeout(tap);clearTimeout(delay);watch.disconnect();
+  clearPreviews();departing=null;abort.abort();clearTimeout(tap);clearTimeout(delay);watch.disconnect();
   root.querySelectorAll('video').forEach(v=>{v.pause();v.removeAttribute('src');v.load()});
   host.remove();
   if(afterClose)afterClose()
@@ -170,6 +211,7 @@ function showState(){
  const p=vid.paused;
  icon('play',p?'play':'pause',p?'Play':'Pause');
  $('paused').hidden=!p||panel.open;
+ if(p)$('buffering').hidden=true;
  icon('sound',vid.muted?'muted':'sound',vid.muted?'Unmute':'Mute');
 }
 function play(){
@@ -197,13 +239,20 @@ $('focus').onclick=focusMode;
 
  function neighbor(id,x){
   const side=$(id);
-  const old=side.querySelector('video');
-  if(old){old.removeAttribute('src');old.load()}
+
   side.replaceChildren();side.hidden=!x;
   if(!x)return;
   side.ariaLabel=(id==='next'?'Next':'Previous')+' clip by '+x.p.username;
-  if(matchMedia('(min-width:701px)').matches&&!navigator.connection?.saveData){
-   const thumb=el('video','still');thumb.playsInline=true;thumb.muted=true;thumb.preload='metadata';thumb.src=x.video.src+'#t=0.1';side.append(thumb)
+  const wide=matchMedia('(min-width:701px)').matches;
+  if(!navigator.connection?.saveData&&!previews.has(x)){
+   const thumb=el('video',wide?'still':'queued');
+   thumb.setAttribute('aria-hidden','true');thumb.playsInline=true;thumb.muted=true;thumb.preload='metadata';
+   thumb.onloadedmetadata=()=>thumb.classList.toggle('portrait',thumb.videoHeight>thumb.videoWidth*1.35);
+   thumb.src=x.video.src;
+   thumb.dataset.side=id==='next'?'1':'-1';
+   if(wide)side.append(thumb);
+   else{thumb.style.transform='translateY('+(id==='next'?100:-100)+'%)';player.prepend(thumb)}
+   previews.set(x,thumb);
   }
   const hit=el('span','sideGo');hit.innerHTML=svg(id);
   const time=el('span','sideTime');time.textContent=fmt(x.p.clip_seconds);
@@ -237,7 +286,7 @@ $('focus').onclick=focusMode;
   $('notice').textContent='';$('strip').replaceChildren();
   const n=items.length;$('stage').hidden=!n;$('empty').hidden=!!n;
   if(!n){
-   shell.classList.remove('cinema');
+   clearPreviews();offset=0;shell.classList.remove('cinema');
    c=null;vid.removeAttribute('src');vid.load();
    $('emptyTitle').textContent='No matches here';
    $('emptyNote').textContent=tab==='all'?'Return to the feed to load more or undo a hidden clip.':'Try another filter or load more clips.';
@@ -245,7 +294,7 @@ $('focus').onclick=focusMode;
    return
   }
   pos=(index+n)%n;c=items[pos];
-  const p=c.p;
+  const p=c.p,v=swapVideo(c,dir);
   neighbor('prev',n>2?items[(pos-1+n)%n]:null);
   neighbor('next',n>1?items[(pos+1)%n]:null);
   $('place').textContent='B-Clips · '+(pos+1)+' / '+n;
@@ -255,12 +304,11 @@ $('focus').onclick=focusMode;
   $('name').textContent='@'+p.username;$('caption').textContent=p.body||'';
   update();
   watch.observe(c.article,{attributes:true,subtree:true,childList:true});
-  const v=el('video','');v.id='video';v.muted=muted;v.playsInline=true;v.loop=true;v.src=c.video.src;v.playbackRate=rate;
-  v.setAttribute('aria-label','Clip by '+p.username);
-  const oldVideo=vid;vid.replaceWith(v);vid=v;
-  oldVideo.removeAttribute('src');oldVideo.load();
   v.onloadedmetadata=()=>{v.classList.toggle('portrait',v.videoHeight>v.videoWidth*1.35);syncTime()};
-  v.onerror=()=>{if(v===vid&&host.open)notify('Playback unavailable')};
+  if(v.readyState>=1)v.onloadedmetadata();
+  v.onwaiting=()=>{$('buffering').hidden=v.paused};
+  v.onplaying=()=>{$('buffering').hidden=true};
+  v.onerror=()=>{if(v===vid&&host.open){$('buffering').hidden=true;notify('Playback unavailable')}};
   v.onplay=v.onpause=v.onvolumechange=showState;v.ontimeupdate=syncTime;
   if(personalized&&tab==='all')leaveClip=order.observe(v,p,()=>v===vid&&host.open&&!panel.open&&!thread.open);
   gestures(v);showState();syncTime();
@@ -268,8 +316,11 @@ $('focus').onclick=focusMode;
    if(Math.abs(i-pos)>4&&n>9)return;
    const b=el('button','');b.ariaLabel='Play clip '+(i+1);b.setAttribute('aria-current',i===pos);b.onclick=()=>render(i,Math.sign(i-pos));$('strip').append(b)
   });
-  if(!reduce&&dir)$('player').animate([{opacity:.6,transform:'translateY('+dir*12+'px)'},{opacity:1,transform:'none'}],{duration:230});
-  if(auto)play()
+  if(auto)play();
+  if(tab==='all'&&n-pos<=4&&order?.hasMore?.()){
+   // Start fetching before the last swipe, once the initial feed request is done.
+   requestAnimationFrame(()=>{if(host.open&&tab==='all'&&c?.p===p)void moreClips()});
+  }
  }
  function view(k,selected){
   tab=k;items=cards.filter(x=>x.article.isConnected&&(k==='all'||(k==='following'?x.p.followed:x.p.saved)));
@@ -282,33 +333,41 @@ $('focus').onclick=focusMode;
  }
  root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>view(b.dataset.tab));
  $('back').onclick=()=>tab==='all'?exit():view('all');
- // Only reorder the upcoming queue. Back always leads to the clip just played.
+ function moreClips(){
+  if(pageRequest)return pageRequest;
+  if(!order?.hasMore?.())return Promise.resolve();
+  pageRequest=order.more().then(extra=>{
+   if(!host.open||!extra.length)return;
+   cards.push(...extra);
+   if(tab==='all')items.push(...extra);
+  }).finally(()=>{pageRequest=null});
+  return pageRequest;
+ }
+ // Only reorder upcoming clips. Once a clip is visible in a swipe, keep it as the destination.
  async function move(d){
-  if(loading||panel.open||thread.open||!c)return;
+  if(loading||panel.open||thread.open||!c){springBack();return}
   if(d>0&&tab==='all'&&order){
    const current=c;
-   if(pos>=items.length-2){
+   if(pos===items.length-1&&order.hasMore?.()){
     loading=true;
-    let extra;
-    try{extra=await order.more()}finally{loading=false}
-    if(!host.open)return;
-    cards.push(...extra);
-    if(tab!=='all')return;
-    items.push(...extra);
-    if(current!==c||thread.open||panel.open)return;
+    try{await moreClips()}finally{loading=false}
+    if(!host.open||tab!=='all'||current!==c||thread.open||panel.open){springBack();return}
    }
-   if(items.length<2)return;
+   if(items.length<2){springBack();return}
    leaveClip?.();
    if(personalized){
     const next=pos+1;
     if(next===items.length){
-     items=[...order.rank(items.filter(x=>x!==c),c.p.username),c].filter(x=>!order.hidden(x.p));
+     const first=items[0];
+     const rest=order.rank(items.slice(1,pos),first.p.username);
+     items=[first,...rest,c].filter(x=>!order.hidden(x.p));
      return render(0,1);
     }
-    items=[...items.slice(0,next),...order.rank(items.slice(next),c.p.username)];
+    const head=items.slice(0,next+1);
+    items=[...head,...order.rank(items.slice(next+1),head.at(-1).p.username)];
    }
   }
-  if(items.length>1)render(pos+d,d)
+  if(items.length>1)render(pos+d,d);else springBack()
  }
  function dismiss(){
   const old=c;
@@ -327,23 +386,66 @@ function love(){
  if(reduce){return}
  $('burst').animate([{opacity:0,transform:'translate(-50%,-50%) scale(.2)'},{opacity:1,transform:'translate(-50%,-50%) scale(1.1) rotate(-9deg)',offset:.38},{opacity:0,transform:'translate(-50%,-90%) scale(.9)'}],{duration:680,easing:'ease-out'})
 }
-for(const b of document.querySelectorAll('button[aria-label]'))if(!b.title)b.title=b.ariaLabel;
-let origin=null;
-vid.addEventListener('pointerdown',e=>{if(e.isPrimary&&e.button===0){origin=[e.clientX,e.clientY];vid.setPointerCapture(e.pointerId)}});
-vid.onpointercancel=()=>origin=null;
-vid.onpointerup=e=>{
- if(!origin||!e.isPrimary)return;
- const dy=origin[1]-e.clientY,dx=origin[0]-e.clientX;origin=null;
- if(Math.abs(dy)>42&&Math.abs(dy)>Math.abs(dx)){move(Math.sign(dy));return}
- if(Math.abs(dy)+Math.abs(dx)>18)return;
- if(tap){clearTimeout(tap);tap=null;love()}else tap=setTimeout(()=>{tap=null;toggle()},270);
-};
-
+ let origin=null;
+ vid.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0||loading)return;
+  origin={x:e.clientX,y:e.clientY,time:e.timeStamp,height:player.clientHeight};
+  vid.setPointerCapture(e.pointerId);
+ };
+ vid.onpointermove=e=>{
+  if(!origin||!e.isPrimary||reduce||items.length<2)return;
+  const y=e.clientY-origin.y;
+  if(!offset&&(Math.abs(y)<7||Math.abs(y)<=Math.abs(e.clientX-origin.x)))return;
+  clearTimeout(tap);tap=null;
+  const h=origin.height;
+  offset=Math.max(-h,Math.min(h,y));
+  vid.style.transform=translate(offset);
+  for(const node of previews.values()){
+   if(node.parentNode!==player)continue;
+   if(items.length===2)node.dataset.side=offset>0?'-1':'1';
+   const side=Number(node.dataset.side);
+   node.style.transform=translate(offset+side*h);
+  }
+ };
+ vid.onpointercancel=()=>{origin=null;springBack()};
+ vid.onpointerup=e=>{
+  if(!origin||!e.isPrimary)return;
+  const dy=origin.y-e.clientY,dx=origin.x-e.clientX;
+  const speed=Math.abs(dy)/Math.max(1,e.timeStamp-origin.time);
+  const enough=Math.abs(dy)>=Math.min(90,origin.height*.14)||Math.abs(dy)>=30&&speed>.32;
+  origin=null;
+  if(enough&&Math.abs(dy)>Math.abs(dx)){clearTimeout(tap);tap=null;void move(Math.sign(dy));return}
+  springBack();
+  if(Math.abs(dy)+Math.abs(dx)>18)return;
+  if(tap){clearTimeout(tap);tap=null;love()}else tap=setTimeout(()=>{tap=null;toggle()},270);
+ };
  }
- let last=0;
+ function springBack(){
+  if(!offset)return;
+  const h=player.clientHeight;
+  function returnTo(node,to){
+   const from=node.style.transform;
+   node.style.transform=to;
+   node.animate([{transform:from},{transform:to}],{duration:180,easing:'ease-out'});
+  }
+  returnTo(vid,translate(0));
+  for(const node of previews.values()){
+   if(node.parentNode===player)returnTo(node,translate(Number(node.dataset.side)*h));
+  }
+  offset=0;
+ }
+ // Trackpads send many small deltas, followed by momentum. Consume one gesture per clip.
+ let lastWheel=-Infinity,wheelDistance=0,consumed=false;
  $('stage').addEventListener('wheel',e=>{
-  if(Math.abs(e.deltaY)<14||e.ctrlKey||panel.open)return;
-  const now=performance.now();if(now-last>420)move(Math.sign(e.deltaY));last=now
+  if(e.ctrlKey||panel.open||thread.open||Math.abs(e.deltaY)<=Math.abs(e.deltaX))return;
+  const now=performance.now(),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?player.clientHeight:1);
+  if(now-lastWheel>150||Math.sign(delta)!==Math.sign(wheelDistance)&&Math.abs(delta)>8){
+   consumed=false;wheelDistance=0;
+  }
+  lastWheel=now;
+  if(consumed)return;
+  wheelDistance+=delta;
+  if(Math.abs(wheelDistance)>=36){consumed=true;void move(Math.sign(wheelDistance))}
  },{passive:true});
  host.addEventListener('keydown',e=>{
   if(thread.open||panel.open||!c||root.activeElement===seek||e.altKey||e.ctrlKey||e.metaKey)return;

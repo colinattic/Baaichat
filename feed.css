@@ -619,3 +619,10 @@ html:has(#connectionsDialog[open],#accountDetails[open]) { overflow:hidden; }
  .clipsMode .clipPost .clipWatch{padding:7px 10px;font-size:12px;min-height:36px}
  .clipsMode .clipPost .clipFollow{min-height:36px}
 }
+
+/* Cover the underlying feed until the full-screen player or empty state is ready. */
+body.openingClips::before,body.openingClips::after{content:"";position:fixed;inset:0;z-index:2147483645}
+body.openingClips::before{background:radial-gradient(ellipse at center,#10293e,#06090d 76%)}
+body.openingClips::after{margin:auto;width:34px;height:34px;border-radius:50%;border:3px solid #ffffff24;border-top-color:#51b4f7;animation:clipLoading .8s linear infinite}
+@keyframes clipLoading{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){body.openingClips::after{animation:none}}

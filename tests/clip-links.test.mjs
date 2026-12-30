@@ -17,7 +17,7 @@ function feed(target,lookup){
  const context={
   mode:'clips',params:new URLSearchParams({clip:target}),busy:false,posts:[],more:false,
   clipCards,clipSession:{rank:items=>items},clipCursor:null,syncSponsors(){},
-  $:()=>box,document:{querySelector:()=>null},renderPost,
+  $:()=>box,document:{body:{classList:{remove(){}}},querySelector:()=>null},renderPost,
   setStatus:message=>{context.status=message},
   render:()=>{box.children=context.posts.map(renderPost)},
   watchClip:card=>opened.push(clipCards.get(card).p.id),
@@ -59,4 +59,31 @@ test('unavailable, non-video or malformed links never open another clip',async()
   assert.match(context.status,/unavailable or private/);
   if(id==='bad')assert.equal(queries.length,1);
  }
+});
+
+test('entering B-Clips opens the first ranked clip once, never again on append or refresh',async()=>{
+ const {context,opened}=feed('unused');
+ context.params.delete('clip');
+ context.clipSession.rank=rows=>rows.reverse();
+ await context.loadFeed(false,true);
+ assert.deepEqual(opened,['3']);
+ await context.loadFeed(true);
+ await context.loadFeed();
+ assert.deepEqual(opened,['3']);
+});
+
+test('after publishing, the new clip opens even if another ranks first',async()=>{
+ const {context,opened}=feed('unused');
+ context.params=new URLSearchParams({published:'3'});
+ await context.loadFeed(false,true);
+ assert.deepEqual(opened,['3']);
+});
+
+test('an empty B-Clips tab stays usable without launching a blank player',async()=>{
+ const {context,opened}=feed('unused');
+ context.params.delete('clip');
+ context.api=async()=>({posts:[],more:false});
+ await context.loadFeed(false,true);
+ assert.deepEqual(opened,[]);
+ assert.equal(context.status,'');
 });
