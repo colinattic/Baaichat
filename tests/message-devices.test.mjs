@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {initMessageDevices,initDirectSessions,deviceAction,validDelivery} from '../message-devices.mjs';
+import {initHistoryCopies,historyTransfer,initMessageDevices,initDirectSessions,deviceAction,validDelivery} from '../message-devices.mjs';
 
 const C=globalThis.BaaiCrypto;
 const v1=box=>JSON.parse(box).v===1;
@@ -107,6 +107,58 @@ test('Direct replies are scoped to the peer and end on expiry, removal or sign-o
   assert.deepEqual(await keys(b),[]);
   await pool.query('DELETE FROM sessions');
   assert.equal((await pool.query('SELECT * FROM bc_dm_sessions')).rowCount,0);
+ }finally{
+  try{await pool.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE')}finally{await pool.end()}
+ }
+});
+
+test('History approval is restricted to one device and the original seven-day retention window',
+ {skip:!process.env.BC_DEVICES_TEST_DB},async()=>{
+ const {Pool}=await import('pg');
+ const pool=new Pool({connectionString:process.env.BC_DEVICES_TEST_DB,max:1});
+ const schema='history_'+randomUUID().replaceAll('-','');
+ const [a,b,peer]=await Promise.all([C.generate(),C.generate(),C.generate()]);
+ const actor={id:randomUUID()},other={id:randomUUID()},key=b.publicKey;
+ const call=(action,data={})=>deviceAction(pool,actor,{action,...data},'Browser',k=>k===key);
+ const confirm=async(operation,extra={})=>{
+  const r=await call('device_challenge',{operation,key,...extra});
+  const {proof}=await C.open(await C.shared(a,r.ephemeral),'device:'+operation+':'+key,actor.id,r.encrypted);
+  return call('device_confirm',{proof,includeHistory:true});
+ };
+ try{
+  await pool.query('CREATE SCHEMA '+schema);
+  await pool.query('SET search_path TO '+schema);
+  await pool.query(`CREATE TABLE accounts(id uuid PRIMARY KEY,message_key text,suspended_at timestamptz);
+   CREATE TABLE sessions(token_hash varchar(64) PRIMARY KEY,account_id uuid,expires_at timestamptz);
+   CREATE TABLE private_test_messages(id bigserial PRIMARY KEY,sender uuid,recipient uuid,
+     encrypted_payload text,dm_session_sender text,created_at timestamptz);
+   CREATE FUNCTION bc_blocked(uuid,uuid) RETURNS boolean AS $$ SELECT false $$ LANGUAGE sql`);
+  await pool.query('INSERT INTO accounts(id,message_key) VALUES($1,$2),($3,$4)',[actor.id,a.publicKey,other.id,peer.publicKey]);
+  await initMessageDevices(pool);
+  await initDirectSessions(pool);
+  await initHistoryCopies(pool);
+  await initHistoryCopies(pool);
+  const payload=await C.seal(await C.shared(a,peer.publicKey),actor.id,other.id,value);
+  await pool.query(`INSERT INTO private_test_messages(sender,recipient,encrypted_payload,created_at)
+   VALUES($1,$2,$3,now()-interval '1 day'),($1,$2,$3,now()-interval '8 days'),($2,$2,$3,now()-interval '1 day')`,[actor.id,other.id,payload]);
+  const grant=await confirm('link',await call('device_request',{key}));
+  const request={action:'history_batch',ticket:grant.ticket,key};
+  const transfer=(params={},user=actor)=>historyTransfer(pool,user,{...request,...params},v1);
+  await assert.rejects(transfer({},other),/expired/);
+  await assert.rejects(transfer({key:peer.publicKey}),/expired/);
+  assert.deepEqual((await transfer()).rows.map(r=>r.id),['1']);
+  const box=await C.seal(await C.shared(a,key),'history','target',value);
+  const write={action:'history_store',copies:['1','2','3'].map(id=>({id,box}))};
+  assert.equal((await transfer(write)).saved,1);
+  assert.equal((await transfer(write)).saved,0);
+  assert.equal((await transfer()).rows.length,0);
+  const renewed=await confirm('sync');
+  await assert.rejects(transfer(),/expired/);
+  request.ticket=renewed.ticket;
+  assert.equal((await transfer()).rows.length,0);
+  await confirm('remove');
+  assert.equal((await pool.query('SELECT * FROM bc_dm_history_copies')).rowCount,0);
+  await assert.rejects(transfer(write),/expired/);
  }finally{
   try{await pool.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE')}finally{await pool.end()}
  }

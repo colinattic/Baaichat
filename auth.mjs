@@ -1,4 +1,4 @@
-import {initDirectSessions,initMessageDevices,deviceAction,validDelivery} from './message-devices.mjs';
+import {initHistoryCopies,historyTransfer,initDirectSessions,initMessageDevices,deviceAction,validDelivery} from './message-devices.mjs';
 import {initializeRecovery,pruneRecovery,createRecoveryService,createResendDelivery,normalizeEmail} from './recovery.mjs';
 import {initializeOnboarding,validateRegistration,createAccount} from './onboarding.mjs';
 import {initializeSecurity,pruneSecurityEvents,deviceLabel,issueSession,securityAction} from './security.mjs';
@@ -60,6 +60,7 @@ await pool.query("CREATE TABLE IF NOT EXISTS private_test_messages (id BIGSERIAL
 await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ");
 await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS encrypted_payload TEXT");
 await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS dm_session_sender TEXT");
+await initHistoryCopies(pool);
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_pair ON private_test_messages(sender,recipient,id DESC)");
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_recipient ON private_test_messages(recipient,id DESC)");
 await pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'");
@@ -151,6 +152,7 @@ function validEncrypted(payload){
 export async function messages(caller,b,ua,req){
  if(['device_status','device_request','device_challenge','device_confirm'].includes(b.action))
   return deviceAction(pool,caller,b,deviceLabel(ua),validMessageKey);
+ if(b.action==='history_batch'||b.action==='history_store')return historyTransfer(pool,caller,b,validEncrypted);
  if(b.action==='key_register'){
   if(!validMessageKey(b.key))throw dmError('Invalid encryption key.');
   await pool.query('UPDATE accounts SET message_key=$2 WHERE id=$1 AND message_key IS NULL',[caller.id,b.key]);
@@ -164,8 +166,9 @@ export async function messages(caller,b,ua,req){
  }
  if(b.action==='payload'){
   if(typeof b.id!=='string'||!/^([1-9][0-9]{0,18})$/.test(b.id)||BigInt(b.id)>9223372036854775807n)throw dmError('Invalid message.');
-  const r=await pool.query("SELECT encrypted_payload,dm_session_sender FROM private_test_messages WHERE id=$1 AND (sender=$2 OR recipient=$2) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=sender AND a.suspended_at IS NULL) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=recipient AND a.suspended_at IS NULL) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days'",[b.id,caller.id]);
+  const r=await pool.query("SELECT encrypted_payload,dm_session_sender,(SELECT ciphertext FROM bc_dm_history_copies WHERE account_id=$2 AND device_key=$3 AND message_id=$1) AS copy FROM private_test_messages WHERE id=$1 AND (sender=$2 OR recipient=$2) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=sender AND a.suspended_at IS NULL) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=recipient AND a.suspended_at IS NULL) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days'",[b.id,caller.id,typeof b.device==='string'?b.device:null]);
   if(!r.rows[0]?.encrypted_payload)throw dmError('Message unavailable.',404);
+  if(r.rows[0].copy)return {historyCopy:r.rows[0].copy};
   return {payload:r.rows[0].encrypted_payload,sessionSender:r.rows[0].dm_session_sender};
  }
  if(b.action==='find'){const contact=await findContact(b.username,caller);const {rows:[keys]}=await pool.query('SELECT bc_dm_keys($1,$2) AS mine,bc_dm_keys($2,$1) AS theirs',[caller.id,contact.id]);contact.senderLinked=keys.mine;contact.linked=keys.theirs;return {contact};}
@@ -176,16 +179,21 @@ export async function messages(caller,b,ua,req){
   GROUP BY a.id,a.username,a.red_verified ORDER BY latest DESC LIMIT 50`,[caller.id]);return {contacts:r.rows};
  }
  if(b.action==='history'){
+  if(b.before!=null&&(typeof b.before!=='string'||!/^[1-9][0-9]{0,18}$/.test(b.before)||BigInt(b.before)>9223372036854775807n))
+   throw dmError('Invalid history page.');
   const contact=await findContact(b.username,caller);
-  const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at, encrypted_payload IS NOT NULL AS encrypted,COALESCE(octet_length(encrypted_payload)>700000,false) AS large FROM private_test_messages
-  WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days' ORDER BY id DESC LIMIT 100`,[caller.id,contact.id]);
+  const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at,
+   EXISTS(SELECT 1 FROM bc_dm_history_copies c WHERE c.account_id=$1 AND c.device_key=$3 AND c.message_id=private_test_messages.id) AS synced,
+   encrypted_payload IS NOT NULL AS encrypted,COALESCE(octet_length(encrypted_payload)>700000,false) AS large FROM private_test_messages
+  WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days' AND ($4::bigint IS NULL OR id<$4)
+  ORDER BY id DESC LIMIT 101`,[caller.id,contact.id,typeof b.device==='string'?b.device:null,b.before??null]);
   const {rows:[self]}=await pool.query(`SELECT message_key AS primary_key,bc_linked_keys(id) AS linked,
    bc_dm_keys(id,$2) AS direct,bc_dm_keys($2,id) AS theirs,
    EXISTS(SELECT 1 FROM bc_dm_removed WHERE account_id=$1 AND device_key=$3) AS removed
    FROM accounts WHERE id=$1`,[caller.id,contact.id,typeof b.device==='string'?b.device:null]);
   contact.linked=self.theirs;
   delete self.theirs;
-  return {messages:r.rows.reverse(),self,contact:{id:contact.id,username:contact.username,key:contact.message_key,linked:contact.linked,red_verified:contact.red_verified,verification:contact.verification}};
+  return {hasMore:r.rows.length>100,messages:r.rows.slice(0,100).reverse(),self,contact:{id:contact.id,username:contact.username,key:contact.message_key,linked:contact.linked,red_verified:contact.red_verified,verification:contact.verification}};
  }
  if(b.action==='seen'){
   const contact=await findContact(b.username,caller);

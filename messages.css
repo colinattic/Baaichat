@@ -123,3 +123,9 @@ body.messagesPage{background:#f7fafd}
 #history .priorDevice{align-self:center;max-width:100%;align-items:center}
 #history .priorDevice .bubble{background:transparent;color:#526678;border:0;padding:7px 0;font-size:12px;line-height:1.4;text-align:center}
 #history .priorDevice .meta,#history .priorDevice+.priorDevice{display:none}
+
+#history .syncEarlier,#deviceBody .deviceActions button:first-child{border:0;background:#e8f4ff;color:#005b94;border-radius:20px;font:650 13px system-ui;padding:10px 15px;cursor:pointer}
+#history .syncEarlier:hover,#deviceBody .deviceActions button:first-child:hover{background:#d5ecff}
+#deviceBody .deviceRow{flex-wrap:wrap;gap:9px}
+.deviceActions{display:flex;flex-wrap:wrap;gap:8px}
+#history .olderPage{flex:none;align-self:center}

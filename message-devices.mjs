@@ -11,6 +11,8 @@ export async function initMessageDevices(pool){
   account_id uuid REFERENCES accounts(id) ON DELETE CASCADE, device_key text NOT NULL,
   label text NOT NULL, linked_at timestamptz, code_hash text, expires_at timestamptz,
   PRIMARY KEY(account_id,device_key))`);
+ await pool.query(`ALTER TABLE bc_message_devices ADD COLUMN IF NOT EXISTS sync_hash text,
+  ADD COLUMN IF NOT EXISTS sync_until timestamptz`);
  await pool.query(`CREATE TABLE IF NOT EXISTS bc_dm_removed(
   account_id uuid REFERENCES accounts(id) ON DELETE CASCADE,device_key text NOT NULL,
   PRIMARY KEY(account_id,device_key))`);
@@ -69,7 +71,7 @@ export async function deviceAction(pool,actor,b,label,validKey){
    const op=b.operation;
    const device=op==='link'&&typeof b.code==='string'&&/^[A-F0-9]{10}$/.test(b.code)?
     rows.find(r=>!r.linked_at&&r.code_hash===hash(b.code)):
-    op==='remove'&&rows.find(r=>r.linked_at&&r.device_key===b.key);
+    (op==='remove'||op==='sync')&&rows.find(r=>r.linked_at&&r.device_key===b.key);
    if(!device)throw invalid();
    const ephemeral=await C.generate(),proof=randomBytes(32).toString('hex');
    const key=await C.shared(ephemeral,a.message_key);
@@ -90,11 +92,18 @@ export async function deviceAction(pool,actor,b,label,validKey){
      WHERE account_id=$1 AND device_key=$2 AND code_hash=$3 AND expires_at>now()`,[id,proof.device_key,proof.code_hash]);
     if(!link.rowCount)throw invalid();
     await db.query('DELETE FROM bc_dm_removed WHERE account_id=$1 AND device_key=$2',[id,proof.device_key]);
-   }else{
+   }else if(proof.operation==='remove'){
     await db.query('INSERT INTO bc_dm_removed(account_id,device_key) VALUES($1,$2) ON CONFLICT DO NOTHING',[id,proof.device_key]);
     await db.query('DELETE FROM bc_message_devices WHERE account_id=$1 AND device_key=$2',[id,proof.device_key]);
    }
    result={ok:true};
+   if(proof.operation==='sync'||(proof.operation==='link'&&b.includeHistory===true)){
+    const ticket=randomBytes(32).toString('hex');
+    const grant=await db.query(`UPDATE bc_message_devices SET sync_hash=$3,sync_until=now()+interval '15 minutes'
+     WHERE account_id=$1 AND device_key=$2 AND linked_at IS NOT NULL`,[id,proof.device_key,hash(ticket)]);
+    if(!grant.rowCount)throw invalid();
+    result.ticket=ticket;
+   }
   }else throw fail('Invalid device action.');
   await db.query('COMMIT');
   return result;
@@ -112,4 +121,58 @@ export function validDelivery(payload,from,targets,validV1,allowLegacy){
   return e.v===2&&e.from===from&&validV1(e.body)&&Array.isArray(e.wraps)&&e.wraps.length===keys.length&&
    keys.every(key=>e.wraps.some(w=>w.key===key&&typeof w.box==='string'&&w.box.length<=512&&validV1(w.box)));
  }catch{return false}
+}
+
+
+// History is sealed in the original browser for exactly one approved device.
+// Removing a device or deleting the underlying message also deletes its copies.
+export async function initHistoryCopies(pool){
+ await pool.query(`CREATE TABLE IF NOT EXISTS bc_dm_history_copies(
+  account_id uuid NOT NULL, device_key text NOT NULL,
+  message_id bigint REFERENCES private_test_messages(id) ON DELETE CASCADE,
+  ciphertext text NOT NULL,
+  PRIMARY KEY(account_id,device_key,message_id),
+  FOREIGN KEY(account_id,device_key) REFERENCES bc_message_devices(account_id,device_key) ON DELETE CASCADE)`);
+ await pool.query('CREATE INDEX IF NOT EXISTS bc_history_message ON bc_dm_history_copies(message_id)');
+}
+
+const eligible=`(m.sender=$1 OR m.recipient=$1) AND m.encrypted_payload IS NOT NULL
+ AND m.created_at>=now()-interval '7 days' AND m.created_at<=d.linked_at
+ AND NOT bc_blocked(m.sender,m.recipient) AND a.suspended_at IS NULL`;
+const messageId=id=>typeof id==='string'&&/^[1-9][0-9]{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n;
+export async function historyTransfer(pool,actor,b,validEncrypted){
+ if(typeof b.ticket!=='string'||!/^[a-f0-9]{64}$/.test(b.ticket)||typeof b.key!=='string'||b.key.length>200)
+  throw fail('Invalid history request.');
+ const ids=[actor.id,b.key,hash(b.ticket)];
+ const grant=`d.account_id=$1 AND d.device_key=$2 AND d.sync_hash=$3 AND d.sync_until>now() AND d.linked_at IS NOT NULL`;
+ const authorized=await pool.query('SELECT 1 FROM bc_message_devices d WHERE '+grant,ids);
+ if(!authorized.rowCount)throw fail('Sync expired. Start again from Devices.',403);
+ if(b.action==='history_batch'){
+  if(b.before!=null&&!messageId(b.before))throw fail('Invalid history page.');
+  // Bound response size even for a page containing large files.
+  const {rows}=await pool.query(`WITH candidates AS MATERIALIZED (
+   SELECT m.id,octet_length(m.encrypted_payload) AS bytes
+   FROM private_test_messages m JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
+   JOIN bc_message_devices d ON ${grant}
+   WHERE ${eligible} AND ($4::bigint IS NULL OR m.id<$4)
+    AND NOT EXISTS(SELECT 1 FROM bc_dm_history_copies c WHERE c.account_id=$1 AND c.device_key=$2 AND c.message_id=m.id)
+   ORDER BY m.id DESC LIMIT 40
+  ), page AS (SELECT id,sum(bytes) OVER(ORDER BY id DESC) AS total FROM candidates)
+  SELECT m.id,m.sender,m.recipient,m.encrypted_payload AS payload,m.dm_session_sender AS "sessionSender",
+    a.id AS peer,a.message_key AS key,bc_dm_keys(a.id,$1) AS linked
+   FROM page JOIN private_test_messages m ON m.id=page.id
+   JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
+   WHERE page.total<=3850000 ORDER BY m.id DESC`,[...ids,b.before??null]);
+  return {rows};
+ }
+ if(b.action!=='history_store'||!Array.isArray(b.copies)||!b.copies.length||b.copies.length>40||
+  !b.copies.every(c=>messageId(c?.id)&&validEncrypted(c.box)))throw fail('Invalid encrypted history.');
+ const saved=await pool.query(`INSERT INTO bc_dm_history_copies(account_id,device_key,message_id,ciphertext)
+  SELECT $1,$2,m.id,x.box FROM jsonb_to_recordset($4::jsonb) AS x(id bigint,box text)
+  JOIN private_test_messages m ON m.id=x.id
+  JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
+  JOIN bc_message_devices d ON ${grant}
+  WHERE ${eligible} AND octet_length(x.box)<=octet_length(m.encrypted_payload)+64
+  ON CONFLICT DO NOTHING`,[...ids,JSON.stringify(b.copies)]);
+ return {saved:saved.rowCount};
 }

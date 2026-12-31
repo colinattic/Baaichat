@@ -238,7 +238,7 @@ if(path==='/api/social'){
 }
 if(path==='/api/messages'){
  const max=['device_challenge','device_request','device_confirm'].includes(b.action)?6:b.action==='send'?20:b.action==='find'?15:b.action==='typing'?60:b.action==='payload'?180:b.action==='key_register'?8:100;
- if(!takeLimit('dm:'+caller.id+':'+(['send','find','list','history','seen','typing','payload','key_register','device_status','device_request','device_challenge','device_confirm'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
+ if(!takeLimit('dm:'+caller.id+':'+(['send','find','list','history','seen','typing','payload','key_register','history_batch','history_store','device_status','device_request','device_challenge','device_confirm'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
  try{
    if(b.action==='send'&&typeof b.encrypted==='string'&&b.encrypted.length>16000&&!takeLimit('dm:large:'+caller.id,5,now))return json(res,429,{error:'Too many large messages. Try again in a minute.'});
    if(b.action==='typing'){
