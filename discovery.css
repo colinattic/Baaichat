@@ -61,3 +61,27 @@
 #discoveryQuery::-webkit-search-cancel-button{cursor:pointer}
 
 #discoveryStatus:empty{display:none}
+
+/* Marketplace controls share the feed's theme and mobile layout. */
+#shopTools{padding:14px 16px;border-bottom:1px solid var(--line)}
+.shopRow,#shopTools nav,#shopTools form,.listingDetails{display:flex;align-items:center;gap:10px}
+.shopRow{justify-content:space-between}
+#shopTools nav a{color:var(--muted);font-size:14px;font-weight:650;padding:9px 4px;border-bottom:2px solid transparent}
+#shopTools nav a[aria-current]{border-color:var(--brand-blue);color:var(--action)}
+#shopTools form{margin-top:14px}
+#shopSearch,#listingPrice{width:100%;min-width:0;border-radius:12px;border:1px solid var(--line);padding:10px 12px;font:inherit;background:var(--soft);color:inherit}
+#listingFields label{display:block;font-size:14px;font-weight:700;margin-bottom:6px}
+#shopTools p,#listingFields p{font-size:13px;line-height:1.5;color:var(--muted);margin:10px 0 0}
+.listingDetails{flex-wrap:wrap;margin:12px 0;padding:12px;border-radius:14px;background:var(--soft)}
+.listingDetails strong{font-size:19px;letter-spacing:-.4px}
+.listingDetails span{font-size:13px;color:var(--muted)}
+.listingDetails :is(a,button,small){margin-left:auto}
+.listingDetails .messageLink{font-size:14px;color:var(--action);font-weight:700;padding:9px 0}
+@media(max-width:480px){#feedTabs a{font-size:12px;padding-inline:2px}#shopTools{padding-inline:10px}}
+#weeklyBudget{padding:16px;margin-bottom:18px;border:1px solid var(--line);border-radius:14px}
+#weeklyBudget summary{cursor:pointer;font-weight:700}
+#weeklyBudget p{font-size:13px;line-height:1.5;color:var(--muted)}
+#weeklyBudget #profitCheck{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px}
+#weeklyBudget label{font-size:14px;display:grid;gap:6px}
+#weeklyBudget input{min-width:0;width:100%;padding:9px;border-radius:10px;border:1px solid var(--line)}
+#profitResult{display:block;font-weight:650;line-height:1.5}

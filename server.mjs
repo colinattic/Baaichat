@@ -6,7 +6,7 @@ import http from 'node:http';
 import {pipeline} from 'node:stream/promises';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {groups,managePush,sendCallPush,callFace,missedHistory,missedCall,account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,commentMedia,clipUpload,clipRead,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook,accountSupport,accountSecurity,accountRecovery} from './auth.mjs';
+import {groups,managePush,sendCallPush,callFace,missedHistory,missedCall,account,user,available,initialize,messages,findContact,sendPrivate,socialAction,avatarImage,postPhoto,commentMedia,clipUpload,clipRead,reserveDelivery,storyUpload,storyRead,storiesAction,accountPrivacy,canContact,accountVerification,stripeWebhook,accountSupport,accountSecurity,accountRecovery} from './auth.mjs';
 await initialize();
 const assets = new Map(await Promise.all([['/sign-in','sign-in.html','text/html'],['/create-account','create-account.html','text/html'],['/auth-page.css','auth-page.css','text/css'],['/auth-page.js','auth-page.js','text/javascript'],['/auth-navigation.js','auth-navigation.js','text/javascript'],['/forgot-password','forgot-password.html','text/html'],['/reset-password','reset-password.html','text/html'],['/verify-email','verify-email.html','text/html'],['/recovery-page.js','recovery-page.js','text/javascript'],['/header.js','header.js','text/javascript'],['/security','security.html','text/html'],['/security.css','security.css','text/css'],['/security.js','security.js','text/javascript'],['/info.css','info.css','text/css'],['/support.js','support.js','text/javascript'],['/clip-studio.css','clip-studio.css','text/css'],['/discovery.css','discovery.css','text/css'],['/attachments.js','attachments.js','text/javascript'],['/attachments.css','attachments.css','text/css'],['/groups.js','groups.js','text/javascript'],['/groups.css','groups.css','text/css'],['/app.webmanifest','app.webmanifest','application/manifest+json'],['/app-icon.svg','app-icon.svg','image/svg+xml'],['/app-icon-192.png','app-icon-192.png','image/png'],['/app-icon-512.png','app-icon-512.png','image/png'],['/app-icon-maskable.png','app-icon-maskable.png','image/png'],['/header-mark.svg','header-mark.svg','image/svg+xml'],['/call-alerts.js','call-alerts.js','text/javascript'],['/phone.svg','phone.svg','image/svg+xml'],['/ring.css','ring.css','text/css'],['/ring.js','ring.js','text/javascript'],['/camera.svg','camera.svg','image/svg+xml'],['/mic.svg','mic.svg','image/svg+xml'],['/hangup.svg','hangup.svg','image/svg+xml'],['/realtime.js','realtime.js','text/javascript'],['/realtime.css','realtime.css','text/css'],['/','call.html','text/html'],['/feed','feed.html','text/html'],['/feed.js','feed.js','text/javascript'],['/clips-player.js','clips-player.js','text/javascript'],['/clips-player.css','clips-player.css','text/css'],['/feed.css','feed.css','text/css'],['/call.js','call.js','text/javascript'],['/call.css','call.css','text/css'],['/messages','messages.html','text/html'],['/messages.js','messages.js','text/javascript'],['/message-crypto.js','message-crypto.js','text/javascript'],['/messages.css','messages.css','text/css']].map(async ([route,file,type])=>[route,[await readFile(new URL(file,import.meta.url)),type]])));
 const rooms=new Map(), limits=new Map(), typing=new Map();
@@ -86,6 +86,7 @@ if(path==='/clip-video'||path==='/story-media'){
  if(!takeLimit('clip-read:'+actor.id,180,Date.now()))return json(res,429,{error:'Too many video requests'});
  const id=new URL(req.url,'http://localhost').searchParams.get('id');const v=await (path==='/story-media'?storyRead:clipRead)(id,actor,req.headers.range);
  if(v.invalid){res.writeHead(416,{'Content-Range':'bytes */'+v.total});return res.end();}
+ if(path==='/clip-video'&&req.method==='GET')await reserveDelivery(v.end-v.start+1);
  const headers={'Content-Type':v.kind||'video/mp4','Accept-Ranges':'bytes','Content-Length':v.end-v.start+1};
  if(v.partial)headers['Content-Range']='bytes '+v.start+'-'+v.end+'/'+v.total;
  res.writeHead(v.partial?206:200,headers);
@@ -139,7 +140,7 @@ if(req.method==='POST'&&['/api/clip-upload','/api/story-upload'].includes(path))
  const story=path==='/api/story-upload',cap=story?MAX_STORY:MAX_CLIP,kind=req.headers['content-type'];
  if(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')return json(res,403,{error:'Cross-origin request denied'});
  if(story?!['image/jpeg','video/mp4'].includes(kind):!CLIP_TYPES.has(kind))return json(res,415,{error:story?'JPEG or MP4 required':'MP4, MOV or WebM video required'});
- const length=Number(req.headers['content-length']),tooLarge=story?'Story exceeds 3 MB':'Video exceeds 50 MB';
+ const length=Number(req.headers['content-length']),tooLarge=story?'Story exceeds 3 MB':'Video exceeds 15 MB';
  if(length>cap)return json(res,413,{error:tooLarge});
  if(clipUploadBusy>=2)return json(res,503,{error:'Upload service busy. Try again.'});clipUploadBusy++;
  try{const actor=available?await user(req):null;if(!actor)return json(res,401,{error:'Sign in required'});
@@ -228,7 +229,7 @@ if(path==='/api/stories'){
 }
 if(path==='/api/social'){
  if(b.media!==undefined)return json(res,400,{error:'Use the comment upload form.'});
- const actions=['clip_storage','discover_feed','discover_summary','feed','post','people','delete','like','comments','comment','edit_comment','delete_comment','like_comment','pin_comment','profile','connections','edit_profile','follow','save','notifications','notification_read','report','mod_list','mod_remove','mod_restore','mod_dismiss','mod_suspend','mod_unsuspend'];
+ const actions=['clip_storage','discover_feed','discover_summary','feed','post','listing_status','feature_listing','featured_item','people','delete','like','comments','comment','edit_comment','delete_comment','like_comment','pin_comment','profile','connections','edit_profile','follow','save','notifications','notification_read','report','mod_list','mod_remove','mod_restore','mod_dismiss','mod_suspend','mod_unsuspend'];
  if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
  const max=b.action.startsWith('mod_')?20:b.action==='report'?8:b.action==='post'?8:['comment','edit_comment'].includes(b.action)?15:['people','discover_feed','discover_summary'].includes(b.action)?15:b.action==='edit_profile'?8:60;
  if(!takeLimit('social:'+caller.id+':'+b.action,max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});

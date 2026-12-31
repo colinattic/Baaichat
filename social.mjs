@@ -158,6 +158,12 @@ export async function initializeSocial(pool){
  const expireAlerts=()=>pool.query("DELETE FROM realtime_alerts WHERE created_at<now()-interval '30 days'");
  await expireAlerts();setInterval(()=>expireAlerts().catch(()=>{}),3600000).unref();
  await initializeModeration(pool);
+ // A physical item is a regular post with a USD price. Access and media rules stay shared.
+ await pool.query(`ALTER TABLE social_posts
+   ADD COLUMN IF NOT EXISTS price_cents INTEGER CHECK(price_cents BETWEEN 1 AND 99999999),
+   ADD COLUMN IF NOT EXISTS featured_until TIMESTAMPTZ,
+   ADD COLUMN IF NOT EXISTS sold BOOLEAN NOT NULL DEFAULT false`);
+ await pool.query('CREATE INDEX IF NOT EXISTS shop_recent ON social_posts(id DESC) WHERE price_cents IS NOT NULL AND removed_at IS NULL');
  await initializeClips(pool);
  await initDiscovery(pool);
  setInterval(()=>pool.query("DELETE FROM social_notifications WHERE created_at<now()-interval '30 days'").catch(()=>{}),3600000).unref();
@@ -216,11 +222,25 @@ export async function social(pool,caller,b){
   }
   return {ok:true};
  }
+ // Trial placements are independent of payments and expire automatically.
+ if(b.action==='featured_item'){
+  const promo=await pool.query(`SELECT p.id,left(p.body,110) AS title,p.price_cents,a.username
+    FROM social_posts p JOIN accounts a ON p.author=a.id
+    WHERE p.featured_until>now() AND p.removed_at IS NULL AND NOT p.sold
+    AND p.price_cents IS NOT NULL AND p.author<>$1 AND p.audience='public'
+    AND NOT a.private_profile AND a.suspended_at IS NULL AND bc_can_view_post($1,p.author,p.audience)
+    ORDER BY p.featured_until DESC LIMIT 1`,[id]);
+  return {item:promo.rows[0]??null};
+ }
  if(b.action==='feed'){
   const before=b.before??null;if(before!==null&&!validId(before))throw fail('Invalid page.');
-  const mode=b.mode??'all';if(!['all','following','saved','profile','post','clips'].includes(mode))throw fail('Invalid feed.');
+  const mode=b.mode??'all';if(!['all','following','saved','profile','post','clips','shop'].includes(mode))throw fail('Invalid feed.');
+  const query=mode==='shop'?optional(b.q??'',60):'';
   const name=mode==='profile'?username(b.username):null;const postId=mode==='post'?b.postId:null;if(mode==='post'&&!validId(postId))throw fail('Invalid post.');
-  const result=await pool.query(`SELECT p.id,bc_post_audience(a.private_profile,p.audience) AS audience,CASE WHEN p.removed_at IS NULL THEN p.body ELSE '' END AS body,p.created_at,(p.removed_at IS NULL AND p.photo_jpeg IS NOT NULL) AS has_photo,CASE WHEN p.removed_at IS NULL THEN p.photo_alt ELSE '' END AS photo_alt,p.removed_at IS NOT NULL AS removed,(p.removed_at IS NULL AND p.clip_mp4 IS NOT NULL) AS has_clip,p.clip_seconds,a.username,a.red_verified,bc_badge(a.id) AS verification,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
+  const result=await pool.query(`SELECT p.id,CASE WHEN p.removed_at IS NULL THEN p.price_cents END AS price_cents,p.sold,
+   (p.featured_until>now() AND NOT a.private_profile AND p.audience='public' AND NOT p.sold) IS TRUE AS featured,
+   CASE WHEN p.price_cents IS NOT NULL AND p.removed_at IS NULL THEN bc_can_contact($1,p.author,'dm') END AS can_message,
+   bc_post_audience(a.private_profile,p.audience) AS audience,CASE WHEN p.removed_at IS NULL THEN p.body ELSE '' END AS body,p.created_at,(p.removed_at IS NULL AND p.photo_jpeg IS NOT NULL) AS has_photo,CASE WHEN p.removed_at IS NULL THEN p.photo_alt ELSE '' END AS photo_alt,p.removed_at IS NOT NULL AS removed,(p.removed_at IS NULL AND p.clip_mp4 IS NOT NULL) AS has_clip,p.clip_seconds,a.username,a.red_verified,bc_badge(a.id) AS verification,p.author=$1 AS mine,COALESCE(NULLIF(pr.display_name,''),a.username) AS display_name,pr.avatar_version,
    EXISTS(SELECT 1 FROM social_saved sv WHERE sv.post_id=p.id AND sv.account_id=$1) AS saved,
    EXISTS(SELECT 1 FROM social_follows f WHERE f.follower=$1 AND f.followed=p.author) AS followed,
    (SELECT count(*)::int FROM social_likes l WHERE l.post_id=p.id) AS likes,
@@ -228,19 +248,28 @@ export async function social(pool,caller,b){
    (SELECT count(*)::int FROM social_comments c JOIN accounts ca ON ca.id=c.author WHERE c.post_id=p.id AND ca.suspended_at IS NULL AND NOT bc_blocked($1,c.author)) AS comments
    FROM social_posts p JOIN accounts a ON p.author=a.id LEFT JOIN social_profiles pr ON pr.account_id=a.id
    WHERE ($2::bigint IS NULL OR p.id<$2) AND a.suspended_at IS NULL AND bc_can_view_post($1,p.author,p.audience) AND (p.removed_at IS NULL OR p.author=$1)
-   AND ($3::text='all' OR ($3='clips' AND p.clip_mp4 IS NOT NULL AND p.removed_at IS NULL) OR ($3='following' AND (p.author=$1 OR EXISTS(SELECT 1 FROM social_follows f WHERE f.follower=$1 AND f.followed=p.author)))
+   AND (($3::text='shop' AND p.price_cents IS NOT NULL AND p.removed_at IS NULL
+      AND (CASE WHEN $6::boolean THEN p.author=$1 ELSE NOT p.sold END)
+      AND ($7::text='' OR strpos(lower(p.body),lower($7))>0))
+    OR $3='all' OR ($3='clips' AND p.clip_mp4 IS NOT NULL AND p.removed_at IS NULL) OR ($3='following' AND (p.author=$1 OR EXISTS(SELECT 1 FROM social_follows f WHERE f.follower=$1 AND f.followed=p.author)))
     OR ($3='saved' AND EXISTS(SELECT 1 FROM social_saved sv WHERE sv.account_id=$1 AND sv.post_id=p.id))
     OR ($3='profile' AND a.username=$4::text) OR ($3='post' AND p.id=$5::bigint))
-   ORDER BY p.id DESC LIMIT 21`,[id,before,mode,name,postId]);
+   ORDER BY p.id DESC LIMIT 21`,[id,before,mode,name,postId,b.mine===true,query]);
   return {posts:result.rows.slice(0,20),more:result.rows.length>20};
  }
  if(b.action==='post'){
   const audience=postAudience(b.audience);
+  let price=null;
+  if(Object.hasOwn(b,'priceCents')){
+   if(!Number.isSafeInteger(b.priceCents)||b.priceCents<1||b.priceCents>99999999)throw fail('Enter a valid USD price.');
+   clean(b.body,1000);
+   price=b.priceCents;
+  }
   if(!Object.hasOwn(b,'photo')){
    const body=clean(b.body,1000);
-   const r=await pool.query(`INSERT INTO social_posts(author,body,audience)
-     SELECT id,$2,bc_post_audience(private_profile,$3) FROM accounts
-     WHERE id=$1 AND suspended_at IS NULL RETURNING id,audience`,[id,body,audience]);
+   const r=await pool.query(`INSERT INTO social_posts(author,body,audience,price_cents)
+     SELECT id,$2,bc_post_audience(private_profile,$3),$4 FROM accounts
+     WHERE id=$1 AND suspended_at IS NULL RETURNING id,audience`,[id,body,audience,price]);
    if(!r.rowCount)throw fail('Account unavailable.',403);
    return r.rows[0];
   }
@@ -253,9 +282,9 @@ export async function social(pool,caller,b){
    const q=await client.query('SELECT COALESCE(sum(octet_length(photo_jpeg)),0) AS total,COALESCE(sum(octet_length(photo_jpeg)) FILTER (WHERE author=$1),0) AS personal FROM social_posts WHERE photo_jpeg IS NOT NULL',[id]);
    if(Number(q.rows[0].personal)+bytes.length>8000000)throw fail('Your test photo storage limit is reached. Delete an old photo post to free space.',429);
    if(Number(q.rows[0].total)+bytes.length>100000000)throw fail('The test photo storage limit is reached.',429);
-   const r=await client.query(`INSERT INTO social_posts(author,body,photo_jpeg,photo_alt,audience)
-     SELECT id,$2,$3,$4,bc_post_audience(private_profile,$5) FROM accounts
-     WHERE id=$1 AND suspended_at IS NULL RETURNING id,audience`,[id,body,bytes,alt,audience]);
+   const r=await client.query(`INSERT INTO social_posts(author,body,photo_jpeg,photo_alt,audience,price_cents)
+     SELECT id,$2,$3,$4,bc_post_audience(private_profile,$5),$6 FROM accounts
+     WHERE id=$1 AND suspended_at IS NULL RETURNING id,audience`,[id,body,bytes,alt,audience,price]);
    if(!r.rowCount)throw fail('Account unavailable.',403);
    await client.query('COMMIT');return r.rows[0];
   }catch(e){try{await client.query('ROLLBACK');}catch{}throw e;}finally{client.release();}
@@ -322,6 +351,22 @@ export async function social(pool,caller,b){
  if(b.action!=='delete'&&b.action!=='delete_comment'){
   const visible=await pool.query('SELECT 1 FROM social_posts p JOIN accounts a ON p.author=a.id WHERE p.id=$1 AND p.removed_at IS NULL AND a.suspended_at IS NULL AND bc_can_view_post($2,p.author,p.audience)',[b.postId,id]);
   if(!visible.rowCount)throw fail('This post is unavailable.',404);
+ }
+ if(b.action==='feature_listing'){
+  if(!caller.is_moderator||!caller.red_verified)throw fail('Moderator access required.',403);
+  if(typeof b.active!=='boolean')throw fail('Choose a listing.');
+  const result=await pool.query(`UPDATE social_posts p SET featured_until=CASE WHEN $2 THEN now()+interval '7 days' ELSE NULL END
+   FROM accounts a WHERE p.id=$1 AND p.author=a.id AND p.removed_at IS NULL AND p.price_cents IS NOT NULL
+   AND NOT p.sold AND NOT a.private_profile AND p.audience='public' AND a.suspended_at IS NULL RETURNING p.id`,[b.postId,b.active]);
+  if(!result.rowCount)throw fail('Only available public listings can be featured.',404);
+  return {featured:b.active};
+ }
+ if(b.action==='listing_status'){
+  if(typeof b.sold!=='boolean')throw fail('Select a listing status.');
+  const changed=await pool.query(`UPDATE social_posts SET sold=$3,featured_until=CASE WHEN $3 THEN NULL ELSE featured_until END
+   WHERE id=$1 AND author=$2 AND price_cents IS NOT NULL AND removed_at IS NULL RETURNING sold`,[b.postId,id,b.sold]);
+  if(!changed.rowCount)throw fail('Listing unavailable.',404);
+  return changed.rows[0];
  }
  if(b.action==='save'){
   if(typeof b.active!=='boolean')throw fail('Invalid saved state.');

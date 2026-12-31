@@ -2,7 +2,8 @@ import {postAudience} from './privacy.mjs';
 import {reviewablePost} from './moderation.mjs';
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const MB=1_000_000;
-export const MAX_CLIP=50*MB;
+// The database retains its original ceiling so existing clips remain playable.
+export const MAX_CLIP=15*MB;
 const ACCOUNT_CLIP_BYTES=150*MB, SHARED_CLIP_BYTES=300*MB;
 const READ_CHUNK=2*MB;
 export const CLIP_TYPES=new Set(['video/mp4','video/quicktime','video/webm']);
@@ -24,10 +25,10 @@ function duration(b,x){
  if(v===0&&x.end-p>=20){scale=b.readUInt32BE(p+12);ticks=b.readUInt32BE(p+16);}
  else if(v===1&&x.end-p>=32){scale=b.readUInt32BE(p+20);ticks=Number(b.readBigUInt64BE(p+24));}
  else throw fail('Invalid video duration.');
- const seconds=ticks/scale;if(!Number.isFinite(seconds)||seconds<=0||seconds>180)throw fail('Clips must be between 0 and 180 seconds.');return seconds;
+ const seconds=ticks/scale;if(!Number.isFinite(seconds)||seconds<=0||seconds>60)throw fail('Clips must be between 0 and 60 seconds.');return seconds;
 }
 export function inspectClip(b){
- if(!Buffer.isBuffer(b)||b.length<128||b.length>MAX_CLIP)throw fail('Choose an MP4 or MOV video up to 50 MB.');
+ if(!Buffer.isBuffer(b)||b.length<128||b.length>MAX_CLIP)throw fail('Choose an MP4 or MOV video up to 15 MB.');
  const top=boxes(b,0,b.length);child(top,'ftyp');
  if(top.some(x=>x.type==='moof')||!top.some(x=>x.type==='mdat'&&x.end>x.start))throw fail('Export a regular, non-fragmented MP4 video.');
  const moov=child(top,'moov'),children=boxes(b,moov.start,moov.end);
@@ -70,7 +71,7 @@ function webmNumber(b,el){
  return b.readUIntBE(el.start,el.end-el.start);
 }
 function inspectWebm(b){
- if(!Buffer.isBuffer(b)||b.length<128||b.length>MAX_CLIP)throw fail('Choose a WebM video up to 50 MB.');
+ if(!Buffer.isBuffer(b)||b.length<128||b.length>MAX_CLIP)throw fail('Choose a WebM video up to 15 MB.');
  const top=webmElements(b,0,b.length),header=top.find(e=>e.id===0x1a45dfa3),segment=top.find(e=>e.id===0x18538067);
  if(!header||!segment)throw fail('Choose a valid WebM video.');
  const doc=webmElements(b,header.start,header.end).find(e=>e.id===0x4282);
@@ -82,7 +83,7 @@ function inspectWebm(b){
  const d=fields.find(e=>e.id===0x4489);
  if(!d||![4,8].includes(d.end-d.start))throw fail('WebM duration is missing. Export a finalized WebM or MP4 video.');
  const seconds=(d.end-d.start===4?b.readFloatBE(d.start):b.readDoubleBE(d.start))*scale/1e9;
- if(!Number.isFinite(seconds)||seconds<=0||seconds>180)throw fail('Clips must be between 0 and 180 seconds.');
+ if(!Number.isFinite(seconds)||seconds<=0||seconds>60)throw fail('Clips must be between 0 and 60 seconds.');
  const video=webmElements(b,tracks.start,tracks.end).filter(e=>e.id===0xae).some(track=>{
   const t=webmElements(b,track.start,track.end),type=t.find(e=>e.id===0x83),codec=t.find(e=>e.id===0x86),v=t.find(e=>e.id===0xe0);
   if(!type||webmNumber(b,type)!==1||!codec||!v||!['V_VP8','V_VP9','V_AV1'].includes(b.toString('ascii',codec.start,codec.end)))return false;
@@ -92,7 +93,21 @@ function inspectWebm(b){
  if(!video)throw fail('WebM must contain a supported VP8, VP9 or AV1 video track.');
  return Math.ceil(seconds);
 }
+// Reserve the entire requested range before delivery. Interrupted downloads
+// count in full. A shared database counter survives restarts and concurrent reads.
+export async function reserveClipBytes(pool,size,setting=process.env.CLIP_MONTHLY_LIMIT_MB){
+ if(setting===undefined||setting==='')return;
+ if(!/^(0|[1-9][0-9]{0,8})$/.test(setting))throw fail('Invalid clip delivery limit.',503);
+ const limit=Number(setting)*1000000;
+ if(!Number.isSafeInteger(size)||size<=0||size>limit)throw fail('Monthly clip playback limit reached.',429);
+ const q=await pool.query(`INSERT INTO clip_delivery_months(month_start,bytes_reserved)
+   VALUES(date_trunc('month',now() AT TIME ZONE 'UTC')::date,$1)
+   ON CONFLICT(month_start) DO UPDATE SET bytes_reserved=clip_delivery_months.bytes_reserved+excluded.bytes_reserved
+   WHERE clip_delivery_months.bytes_reserved+excluded.bytes_reserved<=$2 RETURNING month_start`,[size,limit]);
+ if(!q.rowCount)throw fail('Monthly clip playback limit reached.',429);
+}
 export async function initializeClips(pool){
+ await pool.query('CREATE TABLE IF NOT EXISTS clip_delivery_months(month_start date PRIMARY KEY,bytes_reserved bigint NOT NULL CHECK(bytes_reserved>=0))');
  await pool.query('ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS clip_mp4 BYTEA');
  await pool.query('ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS clip_seconds INTEGER CHECK(clip_seconds BETWEEN 1 AND 180)');
  await pool.query("ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS clip_type TEXT NOT NULL DEFAULT 'video/mp4' CHECK(clip_type IN ('video/mp4','video/quicktime','video/webm'))");
@@ -100,7 +115,7 @@ export async function initializeClips(pool){
  // Install replacements before dropping previous checks. Idempotent on existing data.
  await pool.query(`DO $$ BEGIN
   IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='social_posts'::regclass AND conname='social_posts_clip_size_v3') THEN
-   ALTER TABLE social_posts ADD CONSTRAINT social_posts_clip_size_v3 CHECK(octet_length(clip_mp4)<=${MAX_CLIP});
+   ALTER TABLE social_posts ADD CONSTRAINT social_posts_clip_size_v3 CHECK(octet_length(clip_mp4)<=50000000);
   END IF;
   ALTER TABLE social_posts DROP CONSTRAINT IF EXISTS social_posts_clip_size_v2;
   IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='social_posts'::regclass AND conname='social_posts_content_v2') THEN

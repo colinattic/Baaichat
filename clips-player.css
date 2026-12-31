@@ -241,3 +241,10 @@ h2{font-size:21px;letter-spacing:-.65px}
 #buffering{position:absolute;inset:0;margin:auto;width:32px;height:32px;border:3px solid #ffffff55;border-top-color:white;border-radius:50%;pointer-events:none;animation:bufferSpin .8s .3s linear infinite backwards}
 @keyframes bufferSpin{from{transform:rotate(0);opacity:0}5%,100%{opacity:1}to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){#buffering{animation:none}}
+
+dialog.shopPreview{max-width:min(380px,90vw);padding:24px;border:0;border-radius:20px;background:white;color:#16191c;overflow-wrap:anywhere}
+dialog.shopPreview::backdrop{background:#000b}
+.shopPreview small{color:#505963;font-weight:600}
+.shopPreview h2{font-size:20px;line-height:1.35;margin:14px 0}
+.shopPreview a,.shopPreview button{display:block;width:100%;padding:13px 8px;text-align:center;font:600 15px system-ui;text-decoration:none;border-radius:12px;color:#111;background:#eef3f7;box-sizing:border-box}
+.shopPreview a{color:white;background:#0069ad;margin-bottom:8px}

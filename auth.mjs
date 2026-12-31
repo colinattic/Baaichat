@@ -12,7 +12,7 @@ export const sendCallPush=(...args)=>push.ring(...args);
 import {initializeVerification,verificationAction,handleStripeWebhook} from './verification.mjs';
 import {initializePrivacy,privacyAction,contactAllowed} from './privacy.mjs';
 import {initializeStories,uploadStory,readStory,storyAction} from './stories.mjs';
-import {uploadClip,readClip} from './clips.mjs';
+import {uploadClip,readClip,reserveClipBytes} from './clips.mjs';
 import pg from 'pg';
 import {initializeSocial,social,readAvatar,readCommentMedia,readPostPhoto} from './social.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual,createPublicKey} from 'node:crypto';
@@ -264,6 +264,7 @@ export const postPhoto=(id,actor)=>readPostPhoto(pool,id,actor);
 
 
 export const clipUpload=(actor,caption,bytes,kind,uploadId,audience)=>uploadClip(pool,actor,caption,bytes,kind,uploadId,audience);
+export const reserveDelivery=size=>reserveClipBytes(pool,size);
 export const clipRead=(id,actor,range)=>readClip(pool,id,actor,range);
 
 export const storiesAction=(actor,b)=>storyAction(pool,actor,b);

@@ -4,7 +4,7 @@ let me=null,posts=[],busy=false,more=false;
 const params=new URLSearchParams(location.search);
 const profileUser=params.get('profile');
 const postId=params.get('post');
-const mode=postId?'post':profileUser?'profile':['latest','explore','following','saved','moderation','clips','privacy','verification'].includes(params.get('view'))?params.get('view'):'all';
+const mode=postId?'post':profileUser?'profile':['latest','explore','following','saved','shop','moderation','clips','privacy','verification'].includes(params.get('view'))?params.get('view'):'all';
 // A tab visit opens the player once. Refresh, pagination, and View post stay in the list.
 const enterClips=mode==='clips'&&!['#compose','#real-time'].includes(location.hash);
 if(enterClips){
@@ -204,6 +204,48 @@ function setupAudiences(){
   }
  }
 }
+const myListings=params.get('mine')==='1';
+const shopQuery=(params.get('q')||'').trim().slice(0,60);
+function openListing(show){
+ $('composerCard').hidden=!show;
+ $('sellItem').setAttribute('aria-expanded',String(show));
+ $('sellItem').textContent=show?'Close':'＋ Sell';
+ if(show)$('listingPrice').focus();
+}
+function calculateWeek(){
+ const form=$('profitCheck'),output=$('profitResult');
+ if(!form.checkValidity()){output.textContent='Enter all four values, including zeros.';return;}
+ const [users,ads,fees,costs]=Array.from(form.querySelectorAll('input'),field=>field.valueAsNumber);
+ const revenue=Math.round(ads*100)+Math.round(fees*100),spent=Math.round(costs*100);
+ const net=revenue-spent,target=Math.floor(revenue*0.8);
+ const dollars=cents=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(cents/100);
+ const decision=revenue>0&&spent<=target?'20% margin target met.':'Hold expansion.';
+ output.textContent=decision+' Weekly result '+dollars(net)+'. Revenue per active user '+dollars(revenue/users)+
+  '. Cost per active user '+dollars(spent/users)+'. Spending target '+dollars(target)+' or less.';
+}
+$('profitCheck').oninput=calculateWeek;
+$('profitCheck').onsubmit=e=>{e.preventDefault();calculateWeek();};
+function setupShop(){
+ $('pageTitle').textContent='Shop';
+ $('pageSubtitle').textContent='Find items from your community.';
+ $('shopTools').hidden=$('listingFields').hidden=false;
+ $('listingPrice').disabled=false;
+ $('listingPrice').required=$('postBody').required=true;
+ $('postBody').placeholder='What are you selling? Include condition and pickup or shipping options.';
+ $('postBody').setAttribute('aria-label','Item name and description');
+ $('postPhoto').accept='image/jpeg,image/png,image/webp';
+ $('postPhoto').setAttribute('aria-label','Add photo');
+ const pick=$('postPhoto').closest('label');
+ pick.title=pick.querySelector('span').textContent='Add photo';
+ $('newPost').textContent='Sell an item ＋';
+ $('mobilePost').setAttribute('aria-label','Sell an item');
+ $('publish').textContent='List item';
+ $('shopSearch').value=shopQuery;
+ $('mineFilter').disabled=!myListings;
+ $(myListings?'shopMine':'shopBrowse').setAttribute('aria-current','page');
+ $('sellItem').onclick=()=>openListing($('composerCard').hidden);
+ openListing(false);
+}
 function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden=!me;$('topUser').hidden=!me;if(!me){document.body.classList.remove('openingClips');window.bcAuthNavigation.requireSignIn();return;}$('identity').textContent='@'+me.username;window.bcHeaderAccount(me);$('myName').textContent=me.username;ownBadge(me.red_verified,me.verification);$('myHandle').textContent='@'+me.username;$('myAvatar').textContent=$('composeAvatar').textContent=initial(me.username);
  setupAudiences();
  $('myAvatar').href=$('composeAvatar').href=$('myProfile').href=$('myProfileButton').href=$('mobileProfile').href=profileHref(me.username);
@@ -214,10 +256,10 @@ function signedIn(user){me=user;$('signedOut').hidden=!!me;$('workspace').hidden
  $('composerCard').hidden=mode==='explore'||mode==='saved'||mode==='post'||mode==='moderation'||mode==='clips'||mode==='privacy'||mode==='verification'||mode==='profile'&&profileUser!==me.username;
  const moderator=me.is_moderator===true&&me.red_verified===true;$('adminNav').hidden=$('adminTop').hidden=!moderator;
  if(mode==='moderation'){$('pageTitle').textContent='Moderation';$('pageSubtitle').textContent='Review reports and manage platform safety.';$('modPanel').hidden=false;$('modControls').hidden=!moderator;$('posts').hidden=true;if(moderator)void loadModeration();else $('modStatus').textContent='Moderator access required.';}
- else if(mode==='verification'){$('pageTitle').textContent='Verification';$('pageSubtitle').textContent='Build trust with your community.';$('verificationPanel').hidden=false;$('posts').hidden=true;void loadVerification().then(async()=>{if(params.get('billing')==='returned'&&verifyState?.application&&!verifyState.application.payment_waived){try{await verifyApi('refresh');await loadVerification();void loadMyAvatar();}catch(e){$('verificationStatus').textContent=e.message;}}});}else if(mode==='privacy'){$('pageTitle').textContent='Privacy & safety';$('pageSubtitle').textContent='Manage who can see your content and contact you.';$('privacyPanel').hidden=false;$('posts').hidden=true;void loadPrivacy();}else if(mode==='clips'){document.body.classList.add('clipsMode');setupClipOrder();$('pageTitle').textContent='B-Clips';$('pageSubtitle').textContent='Short videos. Real moments.';$('clipTools').hidden=false;$('newPost').textContent='Create clip ＋';}else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){document.body.classList.add('profileMode');$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='explore'){document.body.classList.add('exploreMode');$('pageTitle').textContent='Explore';$('pageSubtitle').textContent='Find people, topics and new perspectives.';initExplore();}else if(mode==='latest'){$('pageTitle').textContent='Latest';$('pageSubtitle').textContent='Newest posts first.';}else if(mode==='all'){$('pageSubtitle').textContent='Recommended based on follows, likes and saves.';}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
+ else if(mode==='verification'){$('pageTitle').textContent='Verification';$('pageSubtitle').textContent='Build trust with your community.';$('verificationPanel').hidden=false;$('posts').hidden=true;void loadVerification().then(async()=>{if(params.get('billing')==='returned'&&verifyState?.application&&!verifyState.application.payment_waived){try{await verifyApi('refresh');await loadVerification();void loadMyAvatar();}catch(e){$('verificationStatus').textContent=e.message;}}});}else if(mode==='shop'){setupShop();}else if(mode==='privacy'){$('pageTitle').textContent='Privacy & safety';$('pageSubtitle').textContent='Manage who can see your content and contact you.';$('privacyPanel').hidden=false;$('posts').hidden=true;void loadPrivacy();}else if(mode==='clips'){document.body.classList.add('clipsMode');setupClipOrder();$('pageTitle').textContent='B-Clips';$('pageSubtitle').textContent='Short videos. Real moments.';$('clipTools').hidden=false;$('newPost').textContent='Create clip ＋';}else if(mode==='post'){$('pageTitle').textContent='Post';$('pageSubtitle').textContent='';}else if(mode==='profile'){document.body.classList.add('profileMode');$('pageTitle').textContent='Profile';$('pageSubtitle').textContent='';void loadProfile();}else if(mode==='explore'){document.body.classList.add('exploreMode');$('pageTitle').textContent='Explore';$('pageSubtitle').textContent='Find people, topics and new perspectives.';initExplore();}else if(mode==='latest'){$('pageTitle').textContent='Latest';$('pageSubtitle').textContent='Newest posts first.';}else if(mode==='all'){$('pageSubtitle').textContent='Recommended based on follows, likes and saves.';}else if(mode==='saved'){$('pageTitle').textContent='Saved posts';$('pageSubtitle').textContent='Only you can see your saved list.';}else if(mode==='following'){$('pageTitle').textContent='Following';$('pageSubtitle').textContent='Updates from people you follow, plus your own.';}
  if(mode==='all'||mode==='latest'||mode==='following'){$('storyShelf').hidden=false;void loadStories();}if(mode!=='moderation'&&mode!=='privacy'&&mode!=='verification')void loadFeed(false,enterClips);void loadMyAvatar();void refreshNotifications();clearInterval(notificationTimer);notificationTimer=setInterval(()=>{if(!document.hidden)void refreshNotifications();},6000);if(location.hash==='#compose')focusComposer();if(location.hash==='#real-time')openNotifications();}
 
-function focusComposer(){if(mode==='clips'){openClipUpload();return;}if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
+function focusComposer(){if(mode==='shop'){openListing(true);return;}if(mode==='clips'){openClipUpload();return;}if($('composerCard').hidden){location.href='/feed#compose';return;}$('composerCard').scrollIntoView({block:'center',behavior:'smooth'});$('postBody').focus({preventScroll:true});}
 $('newPost').onclick=$('mobilePost').onclick=focusComposer;
 $('logout').onclick=async()=>{try{await request('/api/account','logout');clipSession.reset();location.reload();}catch(e){setStatus(e.message);}};
 let postPhotoDraft=null,postPhotoUrl='',postPhotoTask=0,postPhotoBusy=false,publishing=false;
@@ -244,6 +286,7 @@ async function preparePostPhoto(file){
 }
 $('postPhoto').onchange=async()=>{const file=$('postPhoto').files[0];if(!file||publishing)return;
  if(clipType(file)||file.type.startsWith('video/')){
+  if(mode==='shop'){$('postPhoto').value='';$('postPhotoStatus').textContent='Choose a photo for your listing.';return;}
   // A video post uses the same publisher, privacy checks and post ID as any B-Clip.
   $('postPhoto').value='';
   const caption=$('postBody').value.trim();
@@ -265,12 +308,17 @@ $('postForm').onsubmit=async e=>{
  const body=$('postBody').value.trim(),audience=$('postAudience').value;
  if(!body&&!postPhotoDraft){$('postPhotoStatus').textContent='Write a message or add a photo or video.';return;}
  publishing=true;
- const controls=[$('publish'),$('postPhoto'),$('removePostPhoto'),$('postAudience')];
+ const controls=[...(mode==='shop'?[$('listingPrice'),$('postBody'),$('sellItem')]:[]),$('publish'),$('postPhoto'),$('removePostPhoto'),$('postAudience')];
  controls.forEach(control=>control.disabled=true);
  setStatus('');$('postPhotoStatus').textContent=postPhotoDraft?'Uploading photo…':'';
  try{
-  const result=await api('post',{body,audience,...(postPhotoDraft?{photo:postPhotoDraft,alt:$('postPhotoAlt').value}:{})});
+  const result=await api('post',{body,audience,...(mode==='shop'?{priceCents:Math.round($('listingPrice').valueAsNumber*100)}:{}),...(postPhotoDraft?{photo:postPhotoDraft,alt:$('postPhotoAlt').value}:{})});
   $('postBody').value='';$('counter').textContent='0/1000';clearPostPhoto();
+  if(mode==='shop'){
+   $('listingPrice').value='';
+   location.assign('/feed?view=shop&mine=1');
+   return;
+  }
   if(result.audience!==audience&&result.audience==='followers'){
    $('postAudience').value='followers';
    $('postPhotoStatus').textContent='Shared with followers because your account is private.';
@@ -484,7 +532,7 @@ function clipFeedback(article,media,video,p){
  return hide;
 }
 async function loadFeed(append=false,launch=false){if(busy||mode==='explore'&&exploreQuery.startsWith('@'))return;busy=true;$('refresh').disabled=$('more').disabled=true;setStatus('');try{const ranked=mode==='all'||mode==='explore';
-const r=ranked?await api('discover_feed',{kind:mode==='all'?'recommended':exploreFilter,q:mode==='explore'?exploreQuery:'',exclude:append?posts.map(p=>String(p.id)):[]}):await api('feed',{mode:mode==='latest'?'all':mode,...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&mode==='clips'?{before:clipCursor}:append&&posts.length?{before:posts.at(-1).id}:{})});
+const r=ranked?await api('discover_feed',{kind:mode==='all'?'recommended':exploreFilter,q:mode==='explore'?exploreQuery:'',exclude:append?posts.map(p=>String(p.id)):[]}):await api('feed',{mode:mode==='latest'?'all':mode,...(mode==='shop'?{mine:myListings,q:shopQuery}:{}),...(mode==='profile'?{username:profileUser}:mode==='post'?{postId}:{}),...(append&&mode==='clips'?{before:clipCursor}:append&&posts.length?{before:posts.at(-1).id}:{})});
  // Preserve the original server cursor before ranking or inserting a shared clip.
  if(mode==='clips'){
   // Look one page further when the first batch has few new recommendations.
@@ -528,7 +576,7 @@ const r=ranked?await api('discover_feed',{kind:mode==='all'?'recommended':explor
  }
  }catch(e){setStatus(e.message);}finally{if(launch)document.body.classList.remove('openingClips');busy=false;$('refresh').disabled=$('more').disabled=false;}}
 $('refresh').onclick=()=>{if(mode==='explore')void loadDiscovery();if(mode==='moderation')return loadModeration();if(mode==='privacy')return loadPrivacy();if(mode==='verification')return loadVerification();if(mode==='all'||mode==='latest'||mode==='following')void loadStories();return loadFeed();};$('more').onclick=()=>loadFeed(true);
-function render(){const box=$('posts');clipObserver?.disconnect();previewObserver?.disconnect();box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='explore'?(exploreQuery?'No matching public posts.':exploreFilter==='popular'?'No popular posts this week. Try Latest.':exploreFilter==='clips'?'No public B-Clips yet.':'No public posts yet.'):mode==='clips'?'No clips to show here. Try Latest or load more.':mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
+function render(){const box=$('posts');clipObserver?.disconnect();previewObserver?.disconnect();box.replaceChildren();if(!posts.length){box.append(el('div','card empty',mode==='shop'?(shopQuery?'No matching items. Try a different search.':myListings?'You have no listings yet. Choose Sell to list an item.':'No items for sale yet. Be the first to list one.'):mode==='explore'?(exploreQuery?'No matching public posts.':exploreFilter==='popular'?'No popular posts this week. Try Latest.':exploreFilter==='clips'?'No public B-Clips yet.':'No public posts yet.'):mode==='clips'?'No clips to show here. Try Latest or load more.':mode==='saved'?'No saved posts yet.':mode==='following'?'Follow people to see their updates here.':mode==='profile'?'No posts yet.':mode==='post'?'This post is no longer available.':'No posts yet. Share the first update.'));return;}for(const p of posts)box.append(renderPost(p));}
 function attachComments(post,panel,toggle,updateCount){
  const list=el('div','commentList'),form=el('form','commentForm'),input=el('input');
  const send=el('button','','Send'),older=btn('Show older comments','quiet olderComments');
@@ -898,6 +946,42 @@ async function watchClip(article){
  }catch{setStatus('The full player could not open. Use the video controls below.')}
  finally{openingPlayer=false}
 }
+function listingDetails(p){
+ const row=el('div','listingDetails');
+ const price=el('strong','',new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(p.price_cents/100)+' USD');
+ row.append(price,el('span','',p.sold?'Sold':p.featured?'Featured':'For sale'));
+ if(p.mine){
+  const toggle=btn(p.sold?'Relist':'Mark sold','secondary');
+  toggle.onclick=async()=>{
+   toggle.disabled=true;
+   try{
+    const result=await api('listing_status',{postId:p.id,sold:!p.sold});
+    p.sold=result.sold;if(p.sold)p.featured=false;
+    if(mode==='shop'&&!myListings&&p.sold){
+     posts=posts.filter(item=>item.id!==p.id);
+     row.closest('article').remove();
+     if(!posts.length)void loadFeed();
+    }else row.replaceWith(listingDetails(p));
+   }catch(e){setStatus(e.message);toggle.disabled=false;}
+  };
+  row.append(toggle);
+ }else if(!p.sold){
+  row.append(p.can_message?privateLink(p.username,'Message seller'):el('small','','Messages closed'));
+ }
+ if(mode==='shop'&&!p.sold&&p.audience==='public'&&me.is_moderator&&me.red_verified){
+  const feature=btn(p.featured?'End feature':'Feature for 7 days','secondary');
+  feature.onclick=async()=>{
+   feature.disabled=true;
+   try{
+    const result=await api('feature_listing',{postId:p.id,active:!p.featured});
+    p.featured=result.featured;
+    row.replaceWith(listingDetails(p));
+   }catch(e){setStatus(e.message);feature.disabled=false;}
+  };
+  row.append(feature);
+ }
+ return row;
+}
 function renderPost(p){
  const article=el('article','card post'+(p.has_clip?' clipPost':'')),head=el('div','postTop'),meta=el('div','meta');
  const nameRow=el('span','nameRow');nameRow.append(profileLink(p.username,p.display_name||p.username));addBadge(nameRow,p.red_verified,p.verification);meta.append(nameRow,el('small','','@'+p.username+' · '+displayTime(p.created_at)));head.append(avatar(p.username,p.avatar_version),meta);
@@ -917,7 +1001,7 @@ function renderPost(p){
  });
  const save=btn('');const saveIcon=el('i','toolIcon saveIcon');saveIcon.setAttribute('aria-hidden','true');save.append(saveIcon);const updateSave=()=>{save.setAttribute('aria-label',p.saved?'Remove from saved posts':'Save post');save.title=p.saved?'Remove from saved posts':'Save post';save.classList.toggle('saved',!!p.saved);save.setAttribute('aria-pressed',String(!!p.saved));};updateSave();
  save.onclick=async()=>{if(save.disabled)return;save.disabled=true;try{const r=await api('save',{postId:p.id,active:!p.saved});p.saved=r.saved;updateSave();if(mode==='saved'&&!p.saved){posts=posts.filter(x=>x.id!==p.id);article.remove();if(!posts.length)render();}}catch(e){setStatus(e.message);}finally{save.disabled=false;}};
- actions.append(comment,like,save);if(!p.mine){actions.append(privateLink(p.username));const report=btn('Report','action reportAction');report.onclick=()=>openReport(p.id);actions.append(report);}article.append(head);if(p.body)article.append(postTextWithTags(p.body));if(p.has_photo){
+ actions.append(comment,like,save);if(!p.mine){if(!p.price_cents)actions.append(privateLink(p.username));const report=btn('Report','action reportAction');report.onclick=()=>openReport(p.id);actions.append(report);}article.append(head);if(p.price_cents)article.append(listingDetails(p));if(p.body)article.append(postTextWithTags(p.body));if(p.has_photo){
  const link=el('a','postMedia');link.href='/post-photo?id='+encodeURIComponent(p.id);link.target='_blank';link.rel='noopener';link.setAttribute('aria-label','Open photo in full size');
  const image=el('img','postImage');image.src=link.href;image.alt=p.photo_alt||'Photo shared by @'+p.username;image.loading='lazy';image.decoding='async';image.onerror=()=>{link.replaceChildren(el('span','photoUnavailable','Photo unavailable'));link.removeAttribute('href');};link.append(image);article.append(link);
  }
@@ -1119,7 +1203,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)for(const v
 // B-Clips studio: selection, validation and upload are separate, visible states.
 // The server verifies container metadata even when a browser cannot render a preview.
 let clipPreviewUrl='',clipReady=false,clipUploading=false,clipTask=0,clipDraft=null,clipTimer=null;
-const clipLimit=50000000;
+const clipLimit=15000000;
 const clipSize=n=>n<1000000?Math.max(1,Math.ceil(n/1000))+' KB':(n/1000000).toFixed(2)+' MB';
 const clipType=file=>{const n=file.name.toLowerCase();if(n.endsWith('.webm')||file.type==='video/webm')return 'video/webm';if(n.endsWith('.mov')||file.type==='video/quicktime')return 'video/quicktime';if(/\.(mp4|m4v)$/.test(n)||file.type==='video/mp4')return 'video/mp4';return ''};
 function clipStatus(state,message){const box=$('clipUploadStatus');box.dataset.state=state;box.textContent=message;}
@@ -1176,7 +1260,7 @@ async function selectClip(file){
  if(clipPreviewUrl)URL.revokeObjectURL(clipPreviewUrl);clipPreviewUrl='';
  $('clipSelected').hidden=true;$('clipPickLabel').hidden=false;
  if(!type){clipStatus('error','Unsupported file. Choose an MP4, MOV or WebM video.');return;}
- if(file.size>clipLimit){clipStatus('error','This video is too large. Choose a smaller file (50 MB maximum).');return;}
+ if(file.size>clipLimit){clipStatus('error','This video is too large. Choose a smaller file (15 MB maximum).');return;}
  if(!fitsClipStorage(file))return;
  if(file.size<128){clipStatus('error','This video file is empty or damaged. Choose another file.');return;}
  clipStatus('checking','Checking video format and duration…');
@@ -1199,7 +1283,7 @@ async function selectClip(file){
    if(task!==clipTask||settled)return;
    if(!v.videoWidth||!Number.isFinite(v.duration)||v.duration<=0){fallback();return;}
    settled=true;clearTimeout(clipTimer);
-   if(v.duration>180){clipReady=false;clipControls(false);v.hidden=false;clipStatus('error','This video is '+Math.ceil(v.duration)+' seconds long. Trim to 3 minutes.');return;}
+   if(v.duration>60){clipReady=false;clipControls(false);v.hidden=false;clipStatus('error','This video is '+Math.ceil(v.duration)+' seconds long. Trim to 60 seconds.');return;}
    clipReady=true;v.hidden=false;$('clipPreviewFallback').hidden=true;clipControls(true);
    $('clipFileDetails').textContent=Math.ceil(v.duration)+' sec · '+clipSize(file.size)+' · '+v.videoWidth+' × '+v.videoHeight;
    clipStatus('ready','Ready to publish.');

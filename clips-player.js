@@ -343,6 +343,40 @@ $('focus').onclick=focusMode;
   }).finally(()=>{pageRequest=null});
   return pageRequest;
  }
+ // At most one optional, first-party Shop preview per player visit.
+ let forwardMoves=0;
+ async function offerPreview(){
+  const current=c;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),900);
+  loading=true;
+  try{
+   const res=await fetch('/api/social',{method:'POST',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({action:'featured_item'}),signal:controller.signal,cache:'no-store'});
+   if(!res.ok)return;
+   const {item}=await res.json();
+   if(!item||!host.open||current!==c||panel.open||thread.open||document.hidden)return;
+   const promo=el('dialog','shopPreview');
+   promo.setAttribute('aria-label','Featured Shop item');
+   const label=el('small',''),title=el('h2',''),link=el('a',''),skip=el('button','');
+   label.textContent='Featured · Shop · @'+item.username;
+   title.textContent=item.title;
+   link.textContent='View item · $'+(item.price_cents/100).toFixed(2)+' USD';
+   link.href='/feed?post='+encodeURIComponent(item.id);
+   skip.textContent='Continue to next clip';
+   skip.onclick=()=>promo.close();
+   promo.append(label,title,link,skip);
+   root.append(promo);
+   vid.pause();springBack();
+   await new Promise(resolve=>{
+    promo.onclose=resolve;
+    host.addEventListener('close',resolve,{once:true});
+    promo.showModal();skip.focus();
+   });
+   promo.remove();
+  }catch{/* Unavailable promotions must never block playback. */}
+  finally{clearTimeout(timer);loading=false;}
+ }
  // Only reorder upcoming clips. Once a clip is visible in a swipe, keep it as the destination.
  async function move(d){
   if(loading||panel.open||thread.open||!c){springBack();return}
@@ -354,6 +388,10 @@ $('focus').onclick=focusMode;
     if(!host.open||tab!=='all'||current!==c||thread.open||panel.open){springBack();return}
    }
    if(items.length<2){springBack();return}
+   if(++forwardMoves===5){
+    await offerPreview();
+    if(!host.open||current!==c||tab!=='all'||thread.open||panel.open)return;
+   }
    leaveClip?.();
    if(personalized){
     const next=pos+1;
@@ -448,7 +486,7 @@ function love(){
   if(Math.abs(wheelDistance)>=36){consumed=true;void move(Math.sign(wheelDistance))}
  },{passive:true});
  host.addEventListener('keydown',e=>{
-  if(thread.open||panel.open||!c||root.activeElement===seek||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(loading||thread.open||panel.open||!c||root.activeElement===seek||e.altKey||e.ctrlKey||e.metaKey)return;
   if(['ArrowUp','ArrowLeft','ArrowRight','ArrowDown'].includes(e.key)){e.preventDefault();move(['ArrowUp','ArrowLeft'].includes(e.key)?-1:1)}
   if(e.key==='m')$('sound').click()
  });
