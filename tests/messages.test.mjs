@@ -51,3 +51,54 @@ test('late confirmation cannot modify a different conversation',async()=>{
  assert.equal(c.row.id,undefined);
  assert.equal(c.ui.body.value,'Another draft');
 });
+
+function phone(overrides={}){
+ const ui={};
+ const $=id=>ui[id]??={textContent:'',hidden:false,disabled:false};
+ $('body').value='Unsent draft';
+ const state={
+  $,sendBusy:false,keyBusy:false,currentCrypto:null,needsLink:false,ownError:'',keyError:'',historyError:'',
+  recording:null,stopTyping(){},navigator:{},...overrides
+ };
+ vm.runInNewContext(source.slice(source.indexOf('function sendState()'),source.indexOf('async function prepareEncryption')),state);
+ state.encryptionLabel();
+ return {state,$};
+}
+
+test('Unlinked phones can start approval by the draft and then send it explicitly',()=>{
+ let opened=0;
+ const {state,$}=phone({needsLink:true});
+ $('deviceButton').click=()=>opened++;
+ assert.equal($('send').disabled,true);
+ assert.equal($('send').hidden,true);
+ assert.equal($('linkHere').hidden,false);
+ assert.equal($('linkHere').disabled,false);
+ assert.equal($('linkHere').textContent,'Link browser');
+ $('linkHere').onclick();
+ assert.equal(opened,1);
+ state.needsLink=false;
+ state.currentCrypto={review:false};
+ state.encryptionLabel();
+ assert.equal($('body').value,'Unsent draft');
+ assert.equal($('send').hidden,false);
+ assert.equal($('send').disabled,false);
+ assert.equal($('linkHere').hidden,true);
+});
+
+test('Phone actions distinguish connection errors from approval and verification',()=>{
+ let retries=0;
+ const {state,$}=phone({ownError:'Connection interrupted',retryMessaging:()=>retries++});
+ assert.equal($('linkHere').textContent,'Retry');
+ $('linkHere').onclick();
+ assert.equal(retries,1);
+ state.ownError='';
+ state.currentCrypto={review:true};
+ state.encryptionLabel();
+ assert.equal($('linkHere').textContent,'Verify');
+ assert.equal($('send').disabled,true);
+ $('body').blur=()=>{};
+ $('verifyContact').focus=()=>{};
+ $('linkHere').onclick();
+ assert.equal($('securityDetails').open,true);
+ assert.equal($('body').value,'Unsent draft');
+});
