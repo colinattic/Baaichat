@@ -38,6 +38,20 @@ async function request(action,fields={}){
  if(!r.ok)throw Error(data.error||'Unable to connect. Please try again.');
  return data;
 }
+// Register immediately so the first incoming message can be read before
+// the recipient opens Messages. Setup failures must not prevent sign-in.
+async function prepareInbox(accountId){
+ try{
+  const signal=AbortSignal.timeout(2500);
+  const identity=await Promise.race([
+   globalThis.BaaiCrypto.identity(accountId),
+   new Promise(resolve=>signal.addEventListener('abort',()=>resolve(null),{once:true}))
+  ]);
+  if(!identity||signal.aborted)return;
+  await fetch('/api/messages',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
+   body:JSON.stringify({action:'key_register',key:identity.publicKey,direct:true,accountId}),signal});
+ }catch{}
+}
 form.addEventListener('submit',async e=>{
  e.preventDefault();if(busy)return;
  feedback();
@@ -50,6 +64,7 @@ form.addEventListener('submit',async e=>{
   const data=await request(signup?'register':'login',fields);
   if(!data.user?.id)throw Error('Sign-in was not confirmed. Please try signing in again.');
   $('password').value='';if(signup)$('confirmPassword').value='';
+  await prepareInbox(data.user.id);
   if(signup&&data.emailVerification?.required){
    form.hidden=true;document.querySelector('.form-heading h1').textContent=data.emailVerification.sent?'Check your email':'Account created';
    document.querySelector('.form-heading p').textContent='Verify your recovery email to protect your account.';

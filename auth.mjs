@@ -154,12 +154,19 @@ export async function messages(caller,b,ua,req){
   return deviceAction(pool,caller,b,deviceLabel(ua),validMessageKey);
  if(b.action==='history_batch'||b.action==='history_store')return historyTransfer(pool,caller,b,validEncrypted);
  if(b.action==='key_register'){
+  if(b.accountId!=null&&b.accountId!==caller.id)throw dmError('Reload Messages for the current account.',401);
   if(!validMessageKey(b.key))throw dmError('Invalid encryption key.');
   await pool.query('UPDATE accounts SET message_key=$2 WHERE id=$1 AND message_key IS NULL',[caller.id,b.key]);
   const {rows:[a]}=await pool.query('SELECT message_key,bc_linked_keys(id) AS linked FROM accounts WHERE id=$1',[caller.id]);
   if(a&&b.direct===true&&a.message_key!==b.key&&!a.linked.includes(b.key)){
    const revoked=await pool.query('SELECT 1 FROM bc_dm_removed WHERE account_id=$1 AND device_key=$2',[caller.id,b.key]);
-   if(!revoked.rowCount)return {ok:true,directOnly:true,primary:a.message_key,linked:a.linked};
+   if(!revoked.rowCount){
+    const session=await pool.query(`UPDATE sessions SET dm_browser_key=$3
+     WHERE token_hash=$1 AND account_id=$2 AND expires_at>now()
+       AND (dm_browser_key IS NULL OR dm_browser_key=$3)`,[hash(selectCookie(req)),caller.id,b.key]);
+    if(!session.rowCount)throw dmError('Sign in again to register this browser.',401);
+    return {ok:true,directOnly:true,primary:a.message_key,linked:a.linked};
+   }
   }
   if(!a||!(a.message_key===b.key||a.linked.includes(b.key)))throw dmError('Link this browser from Messages on your original device.',409);
   return {ok:true,primary:a.message_key,linked:a.linked};

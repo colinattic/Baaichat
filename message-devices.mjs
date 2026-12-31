@@ -27,6 +27,7 @@ export async function initMessageDevices(pool){
 // Signing in is sufficient to initiate a DM. Only a successful send enrolls
 // this session for replies from that peer. Groups use bc_linked_keys only.
 export async function initDirectSessions(pool){
+ await pool.query('ALTER TABLE sessions ADD COLUMN IF NOT EXISTS dm_browser_key text');
  await pool.query(`CREATE TABLE IF NOT EXISTS bc_dm_sessions(
   session_hash varchar(64) REFERENCES sessions(token_hash) ON DELETE CASCADE,
   peer_id uuid REFERENCES accounts(id) ON DELETE CASCADE, device_key text NOT NULL,
@@ -36,6 +37,15 @@ export async function initDirectSessions(pool){
  RETURNS text[] LANGUAGE sql STABLE AS $$
   SELECT ARRAY(
    SELECT unnest(bc_linked_keys(owner_id))
+   UNION
+   -- Let a sole signed-in browser receive the first new DM. This does
+   -- not grant access to groups, history or permanent device membership.
+   SELECT s.dm_browser_key FROM sessions s
+   WHERE s.account_id=owner_id AND s.expires_at>now() AND s.dm_browser_key IS NOT NULL
+     AND NOT EXISTS(SELECT 1 FROM sessions other WHERE other.account_id=owner_id
+                    AND other.expires_at>now() AND other.token_hash<>s.token_hash)
+     AND NOT EXISTS(SELECT 1 FROM bc_dm_removed r WHERE r.account_id=owner_id AND r.device_key=s.dm_browser_key)
+     AND NOT EXISTS(SELECT 1 FROM accounts a WHERE a.id=owner_id AND a.message_key=s.dm_browser_key)
    UNION
    SELECT d.device_key FROM bc_dm_sessions d JOIN sessions s ON s.token_hash=d.session_hash
    WHERE s.account_id=owner_id AND d.peer_id=other_id AND s.expires_at>now()

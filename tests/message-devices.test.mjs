@@ -89,13 +89,18 @@ test('Direct replies are scoped to the peer and end on expiry, removal or sign-o
  try{
   await pool.query('CREATE SCHEMA '+schema);
   await pool.query('SET search_path TO '+schema);
-  await pool.query(`CREATE TABLE accounts(id uuid PRIMARY KEY);
+  await pool.query(`CREATE TABLE accounts(id uuid PRIMARY KEY,message_key text);
     CREATE TABLE sessions(token_hash varchar(64) PRIMARY KEY,account_id uuid,expires_at timestamptz)`);
   await initMessageDevices(pool);
   await initDirectSessions(pool);
   await initDirectSessions(pool);
   await pool.query('INSERT INTO accounts VALUES($1),($2),($3)',[a,b,c]);
   await pool.query("INSERT INTO sessions VALUES('s',$1,now()+interval '1 hour')",[a]);
+  await pool.query("UPDATE sessions SET dm_browser_key='phone' WHERE token_hash='s'");
+  assert.deepEqual(await keys(b),['phone']);
+  assert.deepEqual(await keys(c),['phone']);
+  await pool.query("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES('second',$1,now()+interval '1 hour')",[a]);
+  assert.deepEqual(await keys(b),[]);
   await pool.query("INSERT INTO bc_dm_sessions VALUES('s',$1,'phone')",[b]);
   assert.deepEqual(await keys(b),['phone']);
   assert.deepEqual(await keys(c),[]);
@@ -103,7 +108,10 @@ test('Direct replies are scoped to the peer and end on expiry, removal or sign-o
   await pool.query("UPDATE sessions SET expires_at=now()-interval '1 minute'");
   assert.deepEqual(await keys(b),[]);
   await pool.query("UPDATE sessions SET expires_at=now()+interval '1 hour'");
+  await pool.query("DELETE FROM sessions WHERE token_hash='second'");
+  assert.deepEqual(await keys(c),['phone']);
   await pool.query("INSERT INTO bc_dm_removed VALUES($1,'phone')",[a]);
+  assert.deepEqual(await keys(c),[]);
   assert.deepEqual(await keys(b),[]);
   await pool.query('DELETE FROM sessions');
   assert.equal((await pool.query('SELECT * FROM bc_dm_sessions')).rowCount,0);

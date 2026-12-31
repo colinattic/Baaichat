@@ -11,7 +11,7 @@ function conversation(){
  const response=new Promise((ok,fail)=>{resolve=ok;reject=fail});
  const state={
   $:id=>ui[id],document:{hidden:false},sendError:'',pendingText:null,peer:'sam',threadVersion:1,historyRequest:0,
-  currentCrypto:{},sendBusy:false,stopTyping(){},encryptionLabel(){},refresh(){},
+  currentCrypto:{},browserIdentity:null,updateTimeline(){},sendBusy:false,stopTyping(){},encryptionLabel(){},refresh(){},
   sendingRow:()=>row,confirmText:(node,message)=>{node.id=message.id},sendEncrypted:()=>response,
   api:async()=>({contact:{},messages:[]}),prepareEncryption(){},showTyping(){},renderHistory(){},redMark(){},
   AbortController,setTimeout,clearTimeout
@@ -128,5 +128,39 @@ test('A send-time key can read a past row without becoming a permanent delivery 
  for(const status of [{review:true},{verified:true}]){
   const trusted={...ctx,...status};
   assert.equal(state.messageReader(trusted,false,'unknown'),trusted);
+ }
+});
+
+function rosterChange(failure,review=false){
+ const ctx={id:'alex',local:{publicKey:'phone'},pinnedKey:'alex-primary'};
+ const calls=[];
+ const state={
+  me:{id:'sam'},threadVersion:1,currentCrypto:ctx,
+  C:{deliver:async(_,active)=>active.updated?'updated delivery':'first delivery'},
+  async api(action,body){
+   calls.push([action,body.encrypted]);
+   if(action==='history')return {contact:{id:'alex'},self:{removed:false}};
+   if(calls.length===1)throw failure;
+   return {message:{id:'123'}};
+  },
+  prepareEncryption(){state.currentCrypto={...ctx,review,updated:true}}
+ };
+ vm.runInNewContext(source.slice(source.indexOf('async function sendEncrypted('),source.indexOf('let typingTimer')),state);
+ return {calls,send:()=>state.sendEncrypted('alex',ctx,{type:'text',text:'hi'})};
+}
+test('First send to a freshly signed-in phone refreshes recipients after a definite stale-list rejection',async()=>{
+ const stale=Object.assign(Error('Messaging devices changed. Refresh and try again.'),{status:409});
+ const c=rosterChange(stale);
+ assert.equal((await c.send()).message.id,'123');
+ assert.deepEqual(c.calls,[['send','first delivery'],['history',undefined],['send','updated delivery']]);
+ const verified=rosterChange(stale,true);
+ await assert.rejects(verified.send(),/devices changed/);
+ assert.equal(verified.calls.length,2);
+});
+test('Uncertain sends and other conflicts never cause a second send',async()=>{
+ for(const failure of [new TypeError('connection lost'),Object.assign(Error('other conflict'),{status:409})]){
+  const c=rosterChange(failure);
+  await assert.rejects(c.send());
+  assert.equal(c.calls.length,1);
  }
 });

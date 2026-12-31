@@ -26,7 +26,7 @@ async function registerBrowser(){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
  try{
   browserIdentity=await C.identity(me.id);
-  const keys=await api('key_register',{key:browserIdentity.publicKey,direct:true},controller.signal);
+  const keys=await api('key_register',{key:browserIdentity.publicKey,direct:true,accountId:me.id},controller.signal);
   if(keys.directOnly){
    directOnly=true;needsLink=false;ownError='';
   }else useRegistration(keys.primary,keys.linked);
@@ -140,7 +140,7 @@ async function deviceView(){
  const primary=state.primary===mine,linked=state.devices.find(d=>d.key===mine);
  const note=text=>{const p=document.createElement('p');p.textContent=text;box.append(p)};
  if(!primary&&!linked){
-  if(directOnly)note('You can already send and receive replies. Link once to sync earlier direct messages and receive all new chats here.');
+  if(directOnly)note('New direct messages arrive here when this is your only active login. Earlier messages need the original browser key.');
   note('On your original browser, open Messages → Devices and enter the code from this screen. Never share it.');
   note('Your original browser can securely copy direct messages from the last 7 days. Expired messages cannot be restored.');
   box.append(deviceButton('Get linking code',async()=>{
@@ -205,7 +205,7 @@ async function deviceView(){
 $('deviceButton').onclick=()=>{
  if(deviceBusy||keyBusy)return;
  if(!ownKey&&!needsLink&&!directOnly){void retryMessaging();return}
- $('deviceBody').textContent='Checking devices…';deviceDialog.showModal();void deviceWork(deviceView);
+ $('deviceTitle').textContent='Messaging devices';$('deviceBody').textContent='Checking devices…';deviceDialog.showModal();void deviceWork(deviceView);
 };
 
 function sendState(){
@@ -247,8 +247,8 @@ $('linkHere').onclick=()=>{
  }
  void retryMessaging();
 };
-// Project this browser into this one conversation. The server adds a reply
-// route only after it has accepted an encrypted send from this session.
+// Always include this sender in its own conversation. Single-session
+// delivery and per-chat reply routes are checked on the server.
 function directIdentity(identity,self){
  if(!identity||!self?.primary_key||self.removed)return null;
  const linked=new Set(self.direct||self.linked);
@@ -265,7 +265,29 @@ if(currentCrypto&&cryptoPeer===fingerprint)return;try{const next=await C.contact
 $('verifyContact').onclick=async()=>{const ctx=currentCrypto,version=threadVersion;if(!ctx)return;try{await C.verify(ctx);if(version===threadVersion&&ctx===currentCrypto){encryptionLabel();for(const row of $('history').querySelectorAll('[data-decoded="failed"]'))row.remove();lastSignature='';await refreshHistory();}}catch(e){$('encryptionStatus').textContent=e.message;}};
 function clearEncryptedView(){timeline=null;historyError='';$('securityDetails').open=false;keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
 function validMime(mime){return typeof mime==='string'&&/^audio\/(webm|ogg|mp4|mpeg|wav|x-m4a|aac)(;[^\r\n]{1,100})?$/i.test(mime);}
-async function sendEncrypted(name,ctx,value,signal){if(!ctx)throw Error('Both participants must enable encryption first.');const encrypted=await C.deliver(ctx.local,ctx,me.id,ctx.id,value);if(encrypted.length>3800000)throw Error('Attachment exceeds the encrypted size limit.');return api('send',{username:name,encrypted,senderId:me.id,recipientId:ctx.id,senderKey:ctx.local.publicKey,direct:true,recipientKey:ctx.pinnedKey},signal);}
+async function sendEncrypted(name,ctx,value,signal){
+ if(!ctx)throw Error('Both participants must enable encryption first.');
+ const version=threadVersion;
+ async function submit(active){
+  const encrypted=await C.deliver(active.local,active,me.id,active.id,value);
+  if(encrypted.length>3800000)throw Error('Attachment exceeds the encrypted size limit.');
+  return api('send',{username:name,encrypted,senderId:me.id,recipientId:active.id,
+   senderKey:active.local.publicKey,direct:true,recipientKey:active.pinnedKey},signal);
+ }
+ try{return await submit(ctx)}
+ catch(error){
+  // Only this rejection is guaranteed to happen before the insert.
+  // Never automatically retry a timeout or an unconfirmed send.
+  if(error.status!==409||error.message!=='Messaging devices changed. Refresh and try again.'||
+     version!==threadVersion||signal?.aborted)throw error;
+  const page=await api('history',{username:name,device:ctx.local.publicKey},signal);
+  if(page.contact.id!==ctx.id||version!==threadVersion||page.self.removed)throw error;
+  await prepareEncryption(page.contact,version,page.self);
+  const fresh=currentCrypto;
+  if(!fresh||fresh.review||fresh.id!==ctx.id||version!==threadVersion)throw error;
+  return submit(fresh);
+ }
+}
 
 let typingTimer,typingPeer='',lastTypingSent=0,typingQueue=Promise.resolve();
 function publishTyping(name,active){typingQueue=typingQueue.catch(()=>{}).then(()=>api('typing',{username:name,active})).catch(()=>{});}
@@ -301,13 +323,54 @@ function messageReader(ctx,mine,sessionSender){
  const field=mine?'knownMine':'knownTheirs';
  return {...ctx,[field]:[...ctx[field],sessionSender]};
 }
-async function decryptRow(row,m,version){if(!currentCrypto||row.dataset.loading==='true'||row.dataset.decoded==='true'||pendingDecrypt>=3)return;const ctx=currentCrypto;row.dataset.loading='true';pendingDecrypt++;const bubble=row.querySelector('.bubble');try{const r=await api('payload',{id:String(m.id),device:ctx.local.publicKey});const value=await readDirect(ctx,m,r);if(version!==threadVersion||!row.isConnected)return;if(value.type==='text'&&typeof value.text==='string'&&value.text.length<=2000){bubble.textContent=value.text;}else if(value.type==='voice'&&validMime(value.mime)&&typeof value.data==='string'&&value.data.length<=470000){const bytes=C.un64(value.data);if(bytes.length>350000)throw Error('Voice message is too large');const url=URL.createObjectURL(new Blob([bytes],{type:value.mime}));urls.add(url);bubble.replaceChildren(document.createTextNode('Voice message'));const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.src=url;bubble.append(audio);}else if(value.type==='attachment'){bubble.replaceChildren();BaaiFiles.render(value,bubble,urls);}else throw Error('Unsupported encrypted message');row.dataset.decoded='true';markReadable(row,m);}catch(e){if(version===threadVersion&&row.isConnected){if(e.message==='Earlier device'){
+function recoveryOptions(){
+ if(deviceDialog.open||deviceBusy)return;
+ const box=$('deviceBody');
+ const intro=document.createElement('p');
+ intro.textContent='This browser is missing the key for some earlier messages. Signing in again doesn’t restore that key. An in-app browser, private browsing, or clearing site data can change which keys are available.';
+ const steps=document.createElement('p');
+ steps.textContent='Try opening Messages in the browser where you first read this chat. If you still have that key, you can sync up to 7 days of direct messages. Don’t clear site data.';
+ const sync=deviceButton('Sync earlier messages',async()=>{
+  $('deviceTitle').textContent='Messaging devices';
+  await deviceView();
+ });
+ const fallback=document.createElement('p');
+ fallback.textContent='If the original key is gone, ask @'+peer+' to resend the missing messages. You can review the draft before sending.';
+ const draft=deviceButton('Draft a resend request',()=>{
+  const field=$('body');
+  if(field.value.trim()){deviceNote('Finish your existing draft first.');return}
+  field.value='I can’t open some earlier messages in this chat. Could you resend them?';
+  deviceDialog.close();field.focus();
+ });
+ $('deviceTitle').textContent='Earlier messages';
+ deviceNote('');box.replaceChildren(intro,steps,sync,fallback,draft);
+ deviceDialog.showModal();
+}
+async function decryptRow(row,m,version){if(!currentCrypto||row.dataset.loading==='true'||row.dataset.decoded==='true'||pendingDecrypt>=3)return;const ctx=currentCrypto;row.dataset.loading='true';pendingDecrypt++;const bubble=row.querySelector('.bubble');try{const r=await api('payload',{id:String(m.id),device:ctx.local.publicKey},AbortSignal.timeout(18000));const value=await readDirect(ctx,m,r);if(version!==threadVersion||!row.isConnected)return;if(value.type==='text'&&typeof value.text==='string'&&value.text.length<=2000){bubble.textContent=value.text;}else if(value.type==='voice'&&validMime(value.mime)&&typeof value.data==='string'&&value.data.length<=470000){const bytes=C.un64(value.data);if(bytes.length>350000)throw Error('Voice message is too large');const url=URL.createObjectURL(new Blob([bytes],{type:value.mime}));urls.add(url);bubble.replaceChildren(document.createTextNode('Voice message'));const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.src=url;bubble.append(audio);}else if(value.type==='attachment'){bubble.replaceChildren();BaaiFiles.render(value,bubble,urls);}else throw Error('Unsupported encrypted message');row.dataset.decoded='true';markReadable(row,m);}catch(e){if(version===threadVersion&&row.isConnected){if(e.message==='Earlier device'){
  row.classList.add('priorDevice');
  const action=document.createElement('button');
- action.type='button';action.className='syncEarlier';action.textContent='Sync earlier messages';
- action.onclick=()=>$('deviceButton').click();bubble.replaceChildren(action);
-}else bubble.textContent='Unable to decrypt this message.';
-row.dataset.decoded='failed';}}finally{
+ action.type='button';action.className='syncEarlier';action.textContent='Recovery options';
+ action.onclick=recoveryOptions;
+ bubble.replaceChildren(document.createTextNode('Some earlier messages need their original key.'),action);
+ row.dataset.decoded='failed';
+}else if(e.name==='TimeoutError'||e.name==='AbortError'||e instanceof TypeError||e.status>=500||e.status===429){
+ const retry=document.createElement('button');
+ retry.type='button';retry.className='syncEarlier';retry.textContent='Retry loading message';
+ row.dataset.decoded='retry';
+ retry.onclick=()=>{if(row.isConnected&&version===threadVersion)void decryptRow(row,m,version)};
+ bubble.replaceChildren(retry);
+ const attempt=Number(row.dataset.retries||0);
+ if(!m.large&&attempt<2){
+  row.dataset.retries=String(attempt+1);
+  setTimeout(()=>{
+   if(version!==threadVersion||!row.isConnected||row.dataset.decoded!=='retry')return;
+   delete row.dataset.decoded;hydrateVisible();
+  },e.status===429?30000:1200*(attempt+1));
+ }
+}else{
+ bubble.textContent=e.status===401?'Sign in again to load this message.':'Unable to decrypt this message.';
+ row.dataset.decoded='failed';
+}}}finally{
  pendingDecrypt--;row.dataset.loading='false';
  if(row.isConnected&&version===threadVersion)requestAnimationFrame(hydrateVisible);
 }}
