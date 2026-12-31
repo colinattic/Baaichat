@@ -1,3 +1,4 @@
+import {initMessageDevices,deviceAction,validDelivery} from './message-devices.mjs';
 import {initializeRecovery,pruneRecovery,createRecoveryService,createResendDelivery,normalizeEmail} from './recovery.mjs';
 import {initializeOnboarding,validateRegistration,createAccount} from './onboarding.mjs';
 import {initializeSecurity,pruneSecurityEvents,deviceLabel,issueSession,securityAction} from './security.mjs';
@@ -46,6 +47,7 @@ await initializeStories(pool);
 await initializePrivacy(pool);
 await initGroups(pool);
 await initializeVerification(pool);
+await initMessageDevices(pool);
 await initializeSupport(pool);
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
 await initializeSecurity(pool);
@@ -126,7 +128,7 @@ const dmError=(message,status=400)=>Object.assign(Error(message),{status});
 export async function findContact(name,caller){
  const cleaned=typeof name==='string'?name.trim().toLowerCase():'';
  if(!/^[a-z0-9_]{3,32}$/.test(cleaned))throw dmError('Enter an exact username.');
- const r=await pool.query('SELECT id, username, message_key, red_verified,bc_badge(id) AS verification FROM accounts WHERE username=$1 AND id<>$2 AND suspended_at IS NULL AND NOT bc_blocked($2,id)',[cleaned,caller.id]);
+ const r=await pool.query('SELECT id, username, message_key, bc_linked_keys(id) AS linked, red_verified,bc_badge(id) AS verification FROM accounts WHERE username=$1 AND id<>$2 AND suspended_at IS NULL AND NOT bc_blocked($2,id)',[cleaned,caller.id]);
  if(!r.rowCount)throw dmError('No matching user.',404);
  return r.rows[0];
 }
@@ -144,12 +146,15 @@ function validEncrypted(payload){
  if(typeof payload!=='string'||payload.length>3800000)return false;
  try{const e=JSON.parse(payload);return e.v===1&&typeof e.s==='string'&&/^[A-Za-z0-9+/]{43}=$/.test(e.s)&&typeof e.i==='string'&&/^[A-Za-z0-9+/]{16}$/.test(e.i)&&typeof e.c==='string'&&e.c.length>=24&&e.c.length%4===0&&/^[A-Za-z0-9+/]+={0,2}$/.test(e.c)&&Object.keys(e).sort().join(',')==='c,i,s,v';}catch{return false;}
 }
-export async function messages(caller,b){
+export async function messages(caller,b,ua){
+ if(['device_status','device_request','device_challenge','device_confirm'].includes(b.action))
+  return deviceAction(pool,caller,b,deviceLabel(ua),validMessageKey);
  if(b.action==='key_register'){
   if(!validMessageKey(b.key))throw dmError('Invalid encryption key.');
-  const r=await pool.query('UPDATE accounts SET message_key=COALESCE(message_key,$2) WHERE id=$1 RETURNING message_key',[caller.id,b.key]);
-  if(r.rows[0]?.message_key!==b.key)throw dmError('This account already has an encryption key in another browser. Use that browser.',409);
-  return {ok:true};
+  await pool.query('UPDATE accounts SET message_key=$2 WHERE id=$1 AND message_key IS NULL',[caller.id,b.key]);
+  const {rows:[a]}=await pool.query('SELECT message_key,bc_linked_keys(id) AS linked FROM accounts WHERE id=$1',[caller.id]);
+  if(!a||!(a.message_key===b.key||a.linked.includes(b.key)))throw dmError('Link this browser from Messages on your original device.',409);
+  return {ok:true,primary:a.message_key,linked:a.linked};
  }
  if(b.action==='payload'){
   if(typeof b.id!=='string'||!/^([1-9][0-9]{0,18})$/.test(b.id)||BigInt(b.id)>9223372036854775807n)throw dmError('Invalid message.');
@@ -157,7 +162,7 @@ export async function messages(caller,b){
   if(!r.rows[0]?.encrypted_payload)throw dmError('Message unavailable.',404);
   return {payload:r.rows[0].encrypted_payload};
  }
- if(b.action==='find')return {contact:await findContact(b.username,caller)};
+ if(b.action==='find'){const contact=await findContact(b.username,caller);contact.senderLinked=(await pool.query('SELECT bc_linked_keys($1) AS linked',[caller.id])).rows[0].linked;return {contact};}
  if(b.action==='list'){
   const r=await pool.query(`SELECT a.username,a.red_verified,bc_badge(a.id) AS verification, max(m.created_at) AS latest, count(*) FILTER (WHERE m.recipient=$1 AND m.read_at IS NULL)::int AS unread FROM private_test_messages m
   JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
@@ -168,7 +173,8 @@ export async function messages(caller,b){
   const contact=await findContact(b.username,caller);
   const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at, encrypted_payload IS NOT NULL AS encrypted,COALESCE(octet_length(encrypted_payload)>700000,false) AS large FROM private_test_messages
   WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days' ORDER BY id DESC LIMIT 100`,[caller.id,contact.id]);
-  return {messages:r.rows.reverse(),contact:{id:contact.id,username:contact.username,key:contact.message_key,red_verified:contact.red_verified,verification:contact.verification}};
+  const {rows:[self]}=await pool.query('SELECT message_key AS primary_key,bc_linked_keys(id) AS linked FROM accounts WHERE id=$1',[caller.id]);
+  return {messages:r.rows.reverse(),self,contact:{id:contact.id,username:contact.username,key:contact.message_key,linked:contact.linked,red_verified:contact.red_verified,verification:contact.verification}};
  }
  if(b.action==='seen'){
   const contact=await findContact(b.username,caller);
@@ -178,10 +184,12 @@ export async function messages(caller,b){
  }
  if(b.action==='send'){
   const contact=await findContact(b.username,caller);
-  if(!validEncrypted(b.encrypted))throw dmError('Refresh both browsers to enable encrypted messaging.');
-  const own=await pool.query('SELECT message_key FROM accounts WHERE id=$1',[caller.id]);
-  if(!own.rows[0]?.message_key||!contact.message_key)throw dmError('Both participants must enable encryption first.',409);
-  if(b.senderId!==caller.id||b.recipientId!==contact.id||b.senderKey!==own.rows[0].message_key||b.recipientKey!==contact.message_key)throw dmError('Encryption session changed. Refresh and try again.',409);
+  const {rows:[own]}=await pool.query('SELECT message_key,bc_linked_keys(id) AS linked FROM accounts WHERE id=$1',[caller.id]);
+  if(!own?.message_key||!contact.message_key)throw dmError('Both participants must enable encryption first.',409);
+  const senders=[own.message_key,...own.linked],targets=[contact.message_key,...contact.linked];
+  if(b.senderId!==caller.id||b.recipientId!==contact.id||!senders.includes(b.senderKey)||b.recipientKey!==contact.message_key||
+    !validDelivery(b.encrypted,b.senderKey,[...senders,...targets],validEncrypted,senders.length===1&&targets.length===1))
+    throw dmError('Messaging devices changed. Refresh and try again.',409);
   const storyId=b.storyId??null;
   if(storyId!==null&&(typeof storyId!=='string'||!/^[1-9][0-9]{0,18}$/.test(storyId)||BigInt(storyId)>9223372036854775807n))
     throw dmError('Invalid story.');
@@ -189,10 +197,11 @@ export async function messages(caller,b){
   const r=await withMediaQuota(pool,caller.id,b.encrypted.length,db=>db.query(`
     INSERT INTO private_test_messages(sender,recipient,kind,body,encrypted_payload)
     SELECT $1::uuid,$2::uuid,'text','[Encrypted message]',$3::text
-    WHERE bc_can_contact($1,$2,'dm') AND ($4::bigint IS NULL OR EXISTS(
+    WHERE bc_linked_keys($1)=$5::text[] AND bc_linked_keys($2)=$6::text[]
+      AND bc_can_contact($1,$2,'dm') AND ($4::bigint IS NULL OR EXISTS(
       SELECT 1 FROM stories s WHERE s.id=$4 AND s.author=$2 AND s.removed_at IS NULL
         AND s.expires_at>now() AND bc_can_view($1,s.author)))
-    RETURNING id,created_at`,[caller.id,contact.id,b.encrypted,storyId]));
+    RETURNING id,created_at`,[caller.id,contact.id,b.encrypted,storyId,own.linked,contact.linked]));
   if(!r.rowCount)throw dmError(storyId?'Story unavailable or private replies are off.':'This account is not accepting messages.',403);
   return {message:r.rows[0]};
  }

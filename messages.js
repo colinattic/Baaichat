@@ -8,15 +8,121 @@ const api=(action,extra,signal)=>request('/api/messages',action,extra,signal);
 let pendingText=null,sendError='',keyError='';
 let ownKey=null,ownError='',currentCrypto=null,cryptoPeer=null,sendBusy=false,observer=null,urls=new Set(),pendingDecrypt=0;
 const C=globalThis.BaaiCrypto;
-function encryptionLabel(){const c=currentCrypto;$('securityDetails').hidden=!c;if(c){$('encryptionStatus').textContent=c.verified?'End-to-end encrypted preview · Contact verified':'End-to-end encrypted preview · Verify contact';$('contactCode').textContent=c.safety;$('verifyContact').disabled=c.verified;$('verifyContact').textContent=c.verified?'Verified on this browser':'Codes match';}else $('encryptionStatus').textContent=ownError||keyError||'Preparing secure messaging…';$('send').disabled=!c||sendBusy;$('fileAttach').disabled=!c||sendBusy;$('recordVoice').disabled=(!c||sendBusy||!globalThis.MediaRecorder||!navigator.mediaDevices?.getUserMedia)&&!recording;}
+let browserIdentity=null,deviceTimer,deviceBusy=false,deviceRun=0;
+const deviceDialog=$('deviceDialog');
+$('linkHere').onclick=()=>$('deviceButton').click();
+function showDeviceButton(){
+ $('linkHere').hidden=!!ownKey||!browserIdentity;
+ $('deviceButton').textContent=ownKey?'Devices':'Link browser';
+ $('deviceButton').disabled=!browserIdentity;
+ $('deviceButton').classList.toggle('needsLink',!ownKey);
+}
+function deviceNote(message){$('deviceNotice').textContent=message}
+async function deviceWork(fn){
+ if(deviceBusy)return;
+ deviceBusy=true;deviceNote('');
+ try{await fn()}catch(error){deviceNote(error.message)}
+ finally{deviceBusy=false}
+}
+function deviceButton(text,run){
+ const b=document.createElement('button');b.type='button';b.textContent=text;
+ b.onclick=()=>deviceWork(run);return b;
+}
+function stopDevicePoll(){clearInterval(deviceTimer);deviceRun++}
+deviceDialog.onclose=stopDevicePoll;
+$('closeDevices').onclick=()=>deviceDialog.close();
+async function authorizeDevice(operation,extra){
+ const r=await api('device_challenge',{operation,...extra});
+ if(!deviceDialog.open||!ownKey||ownKey.primary!==ownKey.publicKey)return;
+ const secret=await C.shared(ownKey,r.ephemeral);
+ const {proof}=await C.open(secret,'device:'+operation+':'+r.key,me.id,r.encrypted);
+ const link=operation==='link';
+ const prompt=link?'Link '+r.label+' to @'+me.username+'? Only approve a code displayed on your own device. This lets it send and receive new messages.':'Remove '+r.label+'? This stops future encrypted messages. It does not erase earlier messages or sign this device out.';
+ if(!deviceDialog.open||!confirm(prompt))return;
+ await api('device_confirm',{proof});
+ await deviceView();
+ deviceNote(link?'Browser linked. Messages will update on the new device.':'Browser removed. Use Account security to sign out its session.');
+ if(peer)void refreshHistory();
+}
+async function deviceView(){
+ stopDevicePoll();
+ const run=deviceRun,box=$('deviceBody'),mine=browserIdentity.publicKey;
+ const state=await api('device_status');
+ if(!deviceDialog.open||run!==deviceRun)return;
+ box.replaceChildren();
+ const primary=state.primary===mine,linked=state.devices.find(d=>d.key===mine);
+ const note=text=>{const p=document.createElement('p');p.textContent=text;box.append(p)};
+ if(!primary&&!linked){
+  note('On your original browser, open Messages → Devices. Enter the code shown here. Never send this code to anyone.');
+  box.append(deviceButton('Get linking code',async()=>{
+   const r=await api('device_request',{key:mine});
+   if(!deviceDialog.open||deviceRun!==run)return;
+   box.replaceChildren();
+   note('Enter this code in Messages → Devices on your original browser.');
+   const code=document.createElement('strong');code.className='deviceCode';code.textContent=r.code.slice(0,5)+' '+r.code.slice(5);box.append(code);
+   note('Expires in 5 minutes. Keep this screen open. New messages will appear here after approval.');
+   const until=Date.now()+300000;
+   let checking=false;
+   deviceTimer=setInterval(async()=>{
+    if(checking||document.hidden)return;
+    checking=true;
+    try{
+     const current=await api('device_status');
+     if(run!==deviceRun||!deviceDialog.open)return;
+     if(current.devices.some(d=>d.key===mine)){
+      stopDevicePoll();
+      const registration=await api('key_register',{key:mine});
+      ownKey={...browserIdentity,primary:registration.primary,linked:registration.linked};
+      ownError='';showDeviceButton();lastSignature='';$('history').replaceChildren();
+      deviceDialog.close();void refreshHistory();void refresh();
+     }else if(Date.now()>until){
+      await deviceView();deviceNote('Code expired. Get a new code.');
+     }
+    }catch{deviceNote('Connection interrupted. Reopen Devices to check the link.')}
+    finally{checking=false}
+   },3500);
+  }));
+  return;
+ }
+ if(!ownKey){note('This browser is linked. Reload Messages to continue.');box.append(deviceButton('Reload Messages',()=>location.reload()));return}
+ note(primary?'This is your original browser. To link another browser, sign in there and choose Messages → Link browser.':'This browser is linked. Manage devices from your original browser.');
+ if(primary){
+  const form=document.createElement('form'),field=document.createElement('input'),submit=document.createElement('button');
+  field.type='text';field.autocomplete='off';field.maxLength=11;field.placeholder='XXXXX XXXXX';field.setAttribute('aria-label','Linking code');
+  submit.textContent='Link device';
+  form.append(field,submit);box.append(form);
+  form.onsubmit=e=>{
+   e.preventDefault();
+   const code=field.value.toUpperCase().replace(/\s/g,'');
+   if(!/^[0-9A-F]{10}$/.test(code))return deviceNote('Enter the 10 characters on your new device.');
+   void deviceWork(()=>authorizeDevice('link',{code}));
+  };
+ }
+ const h=document.createElement('h3');h.textContent='Linked browsers · '+state.devices.length+' of 3';box.append(h);
+ for(const d of state.devices){
+  const row=document.createElement('div'),name=document.createElement('span');
+  row.className='deviceRow';name.textContent=d.label+(d.key===mine?' · This browser':'')+' · '+new Date(d.linked_at).toLocaleString();
+  row.append(name);
+  if(primary)row.append(deviceButton('Remove',()=>authorizeDevice('remove',{key:d.key})));
+  box.append(row);
+ }
+ note('Only new messages reach linked browsers. Keep the original browser and its site data to access earlier chats and manage links.');
+}
+$('deviceButton').onclick=()=>{
+ if(!browserIdentity||deviceBusy)return;
+ $('deviceBody').textContent='Checking devices…';deviceDialog.showModal();void deviceWork(deviceView);
+};
+
+function encryptionLabel(){const c=currentCrypto;$('securityDetails').hidden=!c;if(c){$('encryptionStatus').textContent=c.review?'Devices changed. Compare safety codes before sending again.':c.verified?'End-to-end encrypted preview · Contact verified':'End-to-end encrypted preview · Verify contact';$('contactCode').textContent=c.safety;$('verifyContact').disabled=c.verified;$('verifyContact').textContent=c.verified?'Verified on this browser':'Codes match';}else $('encryptionStatus').textContent=ownError||keyError||'Preparing secure messaging…';$('send').disabled=!c||c.review||sendBusy;$('fileAttach').disabled=!c||c.review||sendBusy;$('recordVoice').disabled=(!c||c.review||sendBusy||!globalThis.MediaRecorder||!navigator.mediaDevices?.getUserMedia)&&!recording;}
 async function prepareEncryption(other,version){if(!ownKey||!other?.key){
  keyError=ownKey?'Ask @'+peer+' to open Messages once to set up encryption. This chat will update automatically.':'';
  currentCrypto=null;cryptoPeer=null;encryptionLabel();return;
-}if(currentCrypto&&cryptoPeer===other.key)return;try{const next=await C.contact(me.id,ownKey,other);if(version!==threadVersion)return;currentCrypto=next;cryptoPeer=other.key;keyError='';encryptionLabel();}catch(e){if(version!==threadVersion)return;currentCrypto=null;cryptoPeer=null;keyError=e.message;encryptionLabel();}}
-$('verifyContact').onclick=async()=>{const ctx=currentCrypto,version=threadVersion;if(!ctx)return;try{await C.verify(ctx);if(version===threadVersion)encryptionLabel();}catch(e){$('encryptionStatus').textContent=e.message;}};
+}const fingerprint=JSON.stringify([other.key,other.linked,ownKey.linked]);
+if(currentCrypto&&cryptoPeer===fingerprint)return;try{const next=await C.contact(me.id,ownKey,other);if(version!==threadVersion)return;currentCrypto=next;cryptoPeer=fingerprint;keyError='';encryptionLabel();}catch(e){if(version!==threadVersion)return;currentCrypto=null;cryptoPeer=null;keyError=e.message;encryptionLabel();}}
+$('verifyContact').onclick=async()=>{const ctx=currentCrypto,version=threadVersion;if(!ctx)return;try{await C.verify(ctx);if(version===threadVersion&&ctx===currentCrypto){encryptionLabel();for(const row of $('history').querySelectorAll('[data-decoded="failed"]'))row.remove();lastSignature='';await refreshHistory();}}catch(e){$('encryptionStatus').textContent=e.message;}};
 function clearEncryptedView(){keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
 function validMime(mime){return typeof mime==='string'&&/^audio\/(webm|ogg|mp4|mpeg|wav|x-m4a|aac)(;[^\r\n]{1,100})?$/i.test(mime);}
-async function sendEncrypted(name,ctx,value,signal){if(!ctx)throw Error('Both participants must enable encryption first.');const encrypted=await C.seal(ctx.key,me.id,ctx.id,value);if(encrypted.length>3800000)throw Error('Attachment exceeds the encrypted size limit.');return api('send',{username:name,encrypted,senderId:me.id,recipientId:ctx.id,senderKey:ownKey.publicKey,recipientKey:ctx.pinnedKey},signal);}
+async function sendEncrypted(name,ctx,value,signal){if(!ctx)throw Error('Both participants must enable encryption first.');const encrypted=await C.deliver(ownKey,ctx,me.id,ctx.id,value);if(encrypted.length>3800000)throw Error('Attachment exceeds the encrypted size limit.');return api('send',{username:name,encrypted,senderId:me.id,recipientId:ctx.id,senderKey:ownKey.publicKey,recipientKey:ctx.pinnedKey},signal);}
 
 let typingTimer,typingPeer='',lastTypingSent=0,typingQueue=Promise.resolve();
 function publishTyping(name,active){typingQueue=typingQueue.catch(()=>{}).then(()=>api('typing',{username:name,active})).catch(()=>{});}
@@ -45,7 +151,7 @@ function openThread(name){stopTyping();cancelRecording();clearEncryptedView();sh
 $('back').onclick=()=>{stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer='';threadVersion++;clearTimeout(seenTimer);lastSeen.clear();$('workspace').classList.remove('chat-open');$('thread').hidden=true;$('empty').hidden=false;renderContacts();void refresh();};
 function receipt(row,m){const meta=row.querySelector('.meta');if(!meta||!m.mine)return;let ticks=meta.querySelector('.ticks');if(!ticks){ticks=document.createElement('span');ticks.className='ticks';ticks.textContent='✓✓';ticks.setAttribute('role','img');meta.append(ticks);}ticks.classList.toggle('seen',!!m.read_at);ticks.setAttribute('aria-label',m.read_at?'Seen by recipient':'Sent');ticks.title=m.read_at?'Seen at '+new Date(m.read_at).toLocaleString():'Sent';let seen=meta.querySelector('.seen-label');if(m.read_at&&!seen){seen=document.createElement('span');seen.className='seen-label';seen.textContent='Seen';meta.append(seen);}}
 function markReadable(row,m){if(!m.mine&&!m.read_at&&!lastSeen.has(String(m.id)))row.dataset.unread='true';scheduleSeen();}
-async function decryptRow(row,m,version){if(!currentCrypto||row.dataset.loading==='true'||row.dataset.decoded==='true'||pendingDecrypt>=3)return;const ctx=currentCrypto;row.dataset.loading='true';pendingDecrypt++;const bubble=row.querySelector('.bubble');try{const r=await api('payload',{id:String(m.id)});const value=await C.open(ctx.key,m.mine?me.id:ctx.id,m.mine?ctx.id:me.id,r.payload);if(version!==threadVersion||!row.isConnected)return;if(value.type==='text'&&typeof value.text==='string'&&value.text.length<=2000){bubble.textContent=value.text;}else if(value.type==='voice'&&validMime(value.mime)&&typeof value.data==='string'&&value.data.length<=470000){const bytes=C.un64(value.data);if(bytes.length>350000)throw Error('Voice message is too large');const url=URL.createObjectURL(new Blob([bytes],{type:value.mime}));urls.add(url);bubble.replaceChildren(document.createTextNode('Voice message'));const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.src=url;bubble.append(audio);}else if(value.type==='attachment'){bubble.replaceChildren();BaaiFiles.render(value,bubble,urls);}else throw Error('Unsupported encrypted message');row.dataset.decoded='true';markReadable(row,m);}catch(e){if(version===threadVersion&&row.isConnected){bubble.textContent='Unable to decrypt this message.';row.dataset.decoded='failed';}}finally{pendingDecrypt--;row.dataset.loading='false';}}
+async function decryptRow(row,m,version){if(!currentCrypto||row.dataset.loading==='true'||row.dataset.decoded==='true'||pendingDecrypt>=3)return;const ctx=currentCrypto;row.dataset.loading='true';pendingDecrypt++;const bubble=row.querySelector('.bubble');try{const r=await api('payload',{id:String(m.id)});const value=await C.receive(ownKey,ctx,m.mine?me.id:ctx.id,m.mine?ctx.id:me.id,r.payload,m.mine);if(version!==threadVersion||!row.isConnected)return;if(value.type==='text'&&typeof value.text==='string'&&value.text.length<=2000){bubble.textContent=value.text;}else if(value.type==='voice'&&validMime(value.mime)&&typeof value.data==='string'&&value.data.length<=470000){const bytes=C.un64(value.data);if(bytes.length>350000)throw Error('Voice message is too large');const url=URL.createObjectURL(new Blob([bytes],{type:value.mime}));urls.add(url);bubble.replaceChildren(document.createTextNode('Voice message'));const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.src=url;bubble.append(audio);}else if(value.type==='attachment'){bubble.replaceChildren();BaaiFiles.render(value,bubble,urls);}else throw Error('Unsupported encrypted message');row.dataset.decoded='true';markReadable(row,m);}catch(e){if(version===threadVersion&&row.isConnected){bubble.textContent=e.message==='Earlier device'?'This message predates linking. Open it on the original browser.':'Unable to decrypt this message.';row.dataset.decoded='failed';}}finally{pendingDecrypt--;row.dataset.loading='false';}}
 function hydrateVisible(){if(!currentCrypto||document.hidden)return;const box=$('history'),r=box.getBoundingClientRect();for(const row of box.querySelectorAll('[data-encrypted=true]')){if(!row._message||row._message.large||row.dataset.decoded||row.dataset.loading==='true')continue;const b=row.getBoundingClientRect();if(b.bottom>=r.top-160&&b.top<=r.bottom+160)void decryptRow(row,row._message,threadVersion);}}
 function renderHistory(items){const box=$('history');const first=!lastSignature;const atBottom=box.scrollHeight-box.scrollTop-box.clientHeight<100;const oldScroll=box.scrollTop;const existing=new Map(Array.from(box.querySelectorAll('.message-row')).map(row=>[row.dataset.id,row]));for(const el of box.querySelectorAll('.empty-message'))el.remove();const ids=new Set(items.map(m=>String(m.id)));for(const [id,row] of existing)if(!ids.has(id)){BaaiFiles.release(row,urls);row.remove();}
  for(const m of items){const id=String(m.id);let row=existing.get(id);if(row&&row.isConnected){row._message=m;receipt(row,m);if(m.read_at)row.removeAttribute('data-unread');continue;}row=document.createElement('div');row.className='message-row'+(m.mine?' mine':'');row.dataset.id=id;row._message=m;const bubble=document.createElement('div');bubble.className='bubble';
@@ -62,7 +168,12 @@ async function markSeen(){if(seenBusy||!peer||document.hidden||!document.hasFocu
 $('history').addEventListener('scroll',()=>{scheduleSeen();hydrateVisible();},{passive:true});window.addEventListener('focus',()=>{scheduleSeen();void refresh();});document.addEventListener('visibilitychange',()=>{if(!document.hidden){scheduleSeen();void refresh();}else{clearTimeout(seenTimer);stopTyping();showTyping(false);}});
 async function refreshHistory(){
  // A poll started before the send may still contain the previous conversation.
- if(!peer||document.hidden||pendingText?.version===threadVersion)return;const version=threadVersion,name=peer,requestId=++historyRequest;try{const r=await api('history',{username:name});if(version===threadVersion&&requestId===historyRequest){await prepareEncryption(r.contact,version);if(version!==threadVersion||requestId!==historyRequest)return;redMark($('peer'),r.contact.red_verified,r.contact.verification);renderHistory(r.messages);showTyping(r.typing===true);$('threadStatus').textContent=sendError;}}catch(e){if(version===threadVersion&&requestId===historyRequest)$('threadStatus').textContent=sendError||e.message;}}
+ if(!peer||document.hidden||pendingText?.version===threadVersion)return;const version=threadVersion,name=peer,requestId=++historyRequest;try{const r=await api('history',{username:name});if(version===threadVersion&&requestId===historyRequest){if(r.self&&ownKey){
+ if(![r.self.primary_key,...r.self.linked].includes(ownKey.publicKey)){
+  ownKey=null;ownError='This device was unlinked. Link it again from Messages.';clearEncryptedView();$('history').replaceChildren();showDeviceButton();
+ }else ownKey.linked=r.self.linked;
+}
+await prepareEncryption(r.contact,version);if(version!==threadVersion||requestId!==historyRequest)return;redMark($('peer'),r.contact.red_verified,r.contact.verification);renderHistory(r.messages);showTyping(r.typing===true);$('threadStatus').textContent=sendError;}}catch(e){if(version===threadVersion&&requestId===historyRequest)$('threadStatus').textContent=sendError||e.message;}}
 async function refresh(){if(polling||document.hidden)return;polling=true;try{const r=await api('list');const old=JSON.stringify(contacts);contacts=r.contacts;if(old!==JSON.stringify(contacts))renderContacts();$('sidebarStatus').textContent='';await refreshHistory();}catch(e){$('sidebarStatus').textContent=e.message;}finally{polling=false;}}
 $('search').onsubmit=async e=>{e.preventDefault();$('sidebarStatus').textContent='';try{const r=await api('find',{username:$('username').value});openThread(r.contact.username);}catch(e){$('sidebarStatus').textContent=e.message;}};
 function sendingRow(text){
@@ -90,7 +201,7 @@ $('composer').onsubmit=async e=>{
  if(!peer||sendBusy)return;
  const input=$('body'),draft=input.value,text=draft.trim();
  if(!text){input.focus();return}
- if(!currentCrypto){encryptionLabel();return}
+ if(!currentCrypto||currentCrypto.review){encryptionLabel();return}
  const name=peer,version=threadVersion,ctx=currentCrypto;
  stopTyping();sendBusy=true;sendError='';$('threadStatus').textContent='';
  historyRequest++;
@@ -116,7 +227,7 @@ $('composer').onsubmit=async e=>{
 $('body').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('composer').requestSubmit();}});
 const fileUI=BaaiFiles.setup({
  button:$('fileAttach'),input:$('fileInput'),panel:$('filePanel'),caption:$('fileCaption'),send:$('fileSend'),cancel:$('fileCancel'),
- max:BaaiFiles.limit,scope:()=>threadVersion,canSend:()=>!!(currentCrypto&&peer&&!sendBusy),
+ max:BaaiFiles.limit,scope:()=>threadVersion,canSend:()=>!!(currentCrypto&&!currentCrypto.review&&peer&&!sendBusy),
  report:s=>$('threadStatus').textContent=s,
  submit:async value=>{
   const ctx=currentCrypto,name=peer,version=threadVersion;
@@ -125,6 +236,6 @@ const fileUI=BaaiFiles.setup({
   finally{sendBusy=false;encryptionLabel();}
  }
 });
-(async()=>{try{const r=await request('/api/account','me');me=r.user;if(!me){$('loginNeeded').hidden=false;window.bcAuthNavigation.requireSignIn();return;}window.rtAccount(me);redMark($('identity'),me.red_verified,me.verification);try{ownKey=await C.identity(me.id);await api('key_register',{key:ownKey.publicKey});}catch(e){ownKey=null;ownError=e.message;}$('workspace').hidden=false;renderContacts();await refresh();const requested=new URLSearchParams(location.search).get('to');if(requested&&/^[a-z0-9_]{3,32}$/.test(requested)){try{const result=await api('find',{username:requested});openThread(result.contact.username);}catch(e){$('sidebarStatus').textContent=e.message;}}setInterval(refresh,1600);}catch{$('loginNeeded').hidden=false;}})();
+(async()=>{try{const r=await request('/api/account','me');me=r.user;if(!me){$('loginNeeded').hidden=false;window.bcAuthNavigation.requireSignIn();return;}window.rtAccount(me);redMark($('identity'),me.red_verified,me.verification);try{browserIdentity=await C.identity(me.id);const keys=await api('key_register',{key:browserIdentity.publicKey});ownKey={...browserIdentity,primary:keys.primary,linked:keys.linked};}catch(e){ownKey=null;ownError=e.message;}showDeviceButton();$('workspace').hidden=false;renderContacts();await refresh();const requested=new URLSearchParams(location.search).get('to');if(requested&&/^[a-z0-9_]{3,32}$/.test(requested)){try{const result=await api('find',{username:requested});openThread(result.contact.username);}catch(e){$('sidebarStatus').textContent=e.message;}}setInterval(refresh,3000);}catch{$('loginNeeded').hidden=false;}})();
 
 

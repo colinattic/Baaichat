@@ -79,3 +79,31 @@ body.messagesPage{background:#f7fafd}
 
 .contact .openConversation{display:flex;align-items:center;text-align:left;min-width:0;flex:1;gap:8px;min-height:46px;border:0;padding:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
 .contact a.avatar,.threadHeader a.avatar{text-decoration:none}
+
+/* Manage linked browsers without exposing device identifiers. */
+.inbox-heading{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.inbox-heading h1{margin:0;flex:1;font-size:23px}
+.inbox-heading #sidebarStatus:not(:empty){flex-basis:100%}
+.inbox-heading .quickCall{position:static;margin:0}
+#deviceButton,#deviceDialog button{cursor:pointer;border:0;border-radius:18px;color:var(--brand-link);background:var(--brand-soft);padding:9px 12px;font:700 13px system-ui}
+#deviceButton.needsLink,#deviceBody form button{background:var(--brand-link);color:white}
+#deviceDialog{margin:auto;padding:22px;width:min(430px,94vw);max-height:88dvh;border:1px solid #d9e7ef;border-radius:24px;color:#101820;box-shadow:0 24px 90px #00172b30}
+#deviceDialog::backdrop{background:#071d345e;backdrop-filter:blur(5px)}
+#deviceDialog header,#deviceBody form,.deviceRow{display:flex;gap:10px;align-items:center;justify-content:space-between}
+#deviceDialog h2{margin:0;font:750 20px system-ui;letter-spacing:-.6px}
+#deviceDialog #closeDevices{width:36px;height:36px;padding:0;font-size:21px}
+#deviceDialog p,.deviceRow{font:14px/1.5 system-ui;color:#465965;margin:15px 0}
+#deviceBody input{min-width:0;flex:1;border:1px solid #bed3e3;background:white;color:#102030;font:600 16px monospace;letter-spacing:1px;border-radius:12px;padding:12px}
+#deviceBody h3{margin:24px 0 8px;font-size:15px}
+.deviceRow{border-top:1px solid #e1eaf0;padding-top:12px;margin:10px 0}
+#deviceBody .deviceRow button{color:#aa2444;background:#fff1f5}
+.deviceCode{display:block;text-align:center;padding:18px 0;border-radius:16px;color:#005d9a;background:#e8f6ff;font:700 clamp(20px,6vw,28px) monospace;letter-spacing:2px}
+#deviceDialog #deviceNotice{font-weight:650;color:#005d9a;margin-bottom:0}
+#deviceNotice:empty{display:none}
+.messagesPage .inbox-heading{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center;padding:0}
+.messagesPage .inbox-heading h1{font-size:21px;letter-spacing:-.8px}
+.messagesPage .inbox-heading .quickCall{width:34px;height:34px}
+.messagesPage #deviceButton{font-size:12px;padding:9px 10px}
+.messagesPage #sidebarStatus{grid-column:1/-1}
+.messagesPage #sidebarStatus:empty{display:none}
+.messagesPage #linkHere{color:#05639c;background:transparent;text-decoration:underline;font-weight:700;border:0;padding:6px;cursor:pointer}

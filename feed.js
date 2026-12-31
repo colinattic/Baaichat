@@ -1331,8 +1331,8 @@ async function storyIdentity(){
  if(!senderIdentity){
    senderIdentity=(async()=>{
      const key=await BaaiCrypto.identity(me.id);
-     await request('/api/messages','key_register',{key:key.publicKey});
-     return key;
+     const devices=await request('/api/messages','key_register',{key:key.publicKey});
+     return {...key,primary:devices.primary,linked:devices.linked};
    })();
  }
  try{return await senderIdentity;}catch(error){senderIdentity=null;throw error;}
@@ -1374,9 +1374,10 @@ $('storyReplyForm').onsubmit=async e=>{
    const {contact}=await request('/api/messages','find',{username:story.username});
    if(!contact.message_key)throw Error('This creator needs to open Messages before they can receive a reply.');
    const own=await storyIdentity();
-   const peer=await BaaiCrypto.contact(me.id,own,{id:contact.id,key:contact.message_key});
+   own.linked=contact.senderLinked||own.linked;
+   const peer=await BaaiCrypto.contact(me.id,own,{id:contact.id,key:contact.message_key,linked:contact.linked});
    const stamp=displayTime(story.created_at);
-   const encrypted=await BaaiCrypto.seal(peer.key,me.id,peer.id,{type:'text',text:'Story reply · @'+story.username+' · '+stamp+'\n'+body});
+   const encrypted=await BaaiCrypto.deliver(own,peer,me.id,peer.id,{type:'text',text:'Story reply · @'+story.username+' · '+stamp+'\n'+body});
    await request('/api/messages','send',{username:story.username,storyId:story.id,encrypted,
      senderId:me.id,recipientId:peer.id,senderKey:own.publicKey,recipientKey:peer.pinnedKey});
    replyField.value='';

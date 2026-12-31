@@ -234,8 +234,8 @@ if(path==='/api/social'){
  try{return json(res,200,await socialAction(caller,b));}catch(e){if(!e.status)console.warn('Social action failed:',e.code||'unknown');return json(res,e.status||503,{error:e.status?e.message:'Social feed temporarily unavailable'});}finally{if(discovery)discoveryBusy--;}
 }
 if(path==='/api/messages'){
- const max=b.action==='send'?20:b.action==='find'?15:b.action==='typing'?60:b.action==='payload'?180:b.action==='key_register'?8:100;
- if(!takeLimit('dm:'+caller.id+':'+(['send','find','list','history','seen','typing','payload','key_register'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
+ const max=['device_challenge','device_request','device_confirm'].includes(b.action)?6:b.action==='send'?20:b.action==='find'?15:b.action==='typing'?60:b.action==='payload'?180:b.action==='key_register'?8:100;
+ if(!takeLimit('dm:'+caller.id+':'+(['send','find','list','history','seen','typing','payload','key_register','device_status','device_request','device_challenge','device_confirm'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
  try{
    if(b.action==='send'&&typeof b.encrypted==='string'&&b.encrypted.length>16000&&!takeLimit('dm:large:'+caller.id,5,now))return json(res,429,{error:'Too many large messages. Try again in a minute.'});
    if(b.action==='typing'){
@@ -247,7 +247,7 @@ if(path==='/api/messages'){
      else{if(typing.size>=10000&&!typing.has(key))return json(res,429,{error:'Typing service busy'});typing.set(key,Date.now()+6500);}
      return json(res,200,{ok:true});
    }
-   const result=await messages(caller,b);
+   const result=await messages(caller,b,req.headers['user-agent']);
    if(b.action==='history')result.typing=(typing.get(typingKey(b.username.trim().toLowerCase(),caller.username))||0)>Date.now()&&await canContact(result.contact.id,caller.id,'dm');
    if(b.action==='send')typing.delete(typingKey(caller.username,b.username.trim().toLowerCase()));
    return json(res,200,result);

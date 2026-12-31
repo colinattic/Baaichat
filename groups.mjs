@@ -1,3 +1,4 @@
+import {validDelivery} from './message-devices.mjs';
 import {withMediaQuota} from './media-quota.mjs';
 import {randomUUID} from 'node:crypto';
 const calls=new Map();
@@ -75,7 +76,7 @@ export async function groupAction(pool,user,b,validEncrypted,getIce){
     AND bc_can_contact(g.creator,$1,'dm') RETURNING me.uid`,[uid,id]);
   if(!joined.rowCount)fail('Invitation unavailable.',403);return {ok:true};
  }
- const {rows:members}=await pool.query(`SELECT a.id,a.username,a.message_key AS key
+ const {rows:members}=await pool.query(`SELECT a.id,a.username,a.message_key AS key,bc_linked_keys(a.id) AS linked
    FROM bc_groups g JOIN bc_members me ON me.gid=g.id JOIN bc_members m ON m.gid=g.id
    JOIN accounts a ON a.id=m.uid
    WHERE g.id=$2 AND me.uid=$1 AND me.joined IS NOT NULL AND m.joined IS NOT NULL AND ${allowed}
@@ -97,13 +98,16 @@ export async function groupAction(pool,user,b,validEncrypted,getIce){
   return result.rows[0];
  }
  if(action==='send'){
-  if(members.length<2||!b.copies||Object.keys(b.copies).length!==members.length||
-   members.some(m=>!m.key||!validEncrypted(b.copies[m.id])||b.copies[m.id].length>960000))fail('Members changed. Refresh and try again.');
+  const sender=members.find(m=>m.id===uid),from=b.senderKey||sender?.key;
+  if(!sender?.key||![sender.key,...sender.linked].includes(from)||members.length<2||!b.copies||Object.keys(b.copies).length!==members.length||
+   members.some(m=>!m.key||!validDelivery(b.copies[m.id],from,[m.key,...m.linked],validEncrypted,!sender.linked.length&&!m.linked.length)||b.copies[m.id].length>960000))fail('Members changed. Refresh and try again.');
   const serialized=JSON.stringify(b.copies);
   const result=await withMediaQuota(pool,uid,Buffer.byteLength(serialized)+100,db=>db.query(`INSERT INTO bc_group_text(gid,sender,envelopes)
    SELECT $1,$2,$3::jsonb WHERE NOT EXISTS(SELECT 1 FROM bc_members m WHERE m.gid=$1 AND m.joined IS NOT NULL
     AND m.uid<>$2 AND NOT bc_can_contact($2,m.uid,'dm'))
-   AND (SELECT array_agg(uid ORDER BY uid) FROM bc_members WHERE gid=$1 AND joined IS NOT NULL)=$4::uuid[] RETURNING id`,[id,uid,serialized,members.map(m=>m.id)]));
+   AND NOT EXISTS(SELECT 1 FROM bc_members m WHERE m.gid=$1 AND m.joined IS NOT NULL
+     AND to_jsonb(bc_linked_keys(m.uid)) IS DISTINCT FROM ($5::jsonb->(m.uid::text)))
+   AND (SELECT array_agg(uid ORDER BY uid) FROM bc_members WHERE gid=$1 AND joined IS NOT NULL)=$4::uuid[] RETURNING id`,[id,uid,serialized,members.map(m=>m.id),JSON.stringify(Object.fromEntries(members.map(m=>[m.id,m.linked])))]));
   if(!result.rowCount)fail('Group membership or privacy changed.',403);
   return {ok:true};
  }

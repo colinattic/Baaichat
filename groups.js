@@ -3,7 +3,7 @@
  const el=(tag,text,cls='')=>{const node=document.createElement(tag);node.className=cls;node.textContent=text;return node};
  const status=text=>$('gStatus').textContent=text;
  let readVersion=0,current=null,members=[],last='',call=null,starting=false,version=0,loading=false,listSig='';
- const keys=new Map(),fileUrls=new Set();
+ const fileUrls=new Set();
  const releaseFiles=()=>{for(const u of fileUrls)URL.revokeObjectURL(u);fileUrls.clear();};
  function action(text,run,cls){
   const btn=el('button',text,cls);
@@ -37,12 +37,13 @@
    }
   }catch(e){if(dlg.open)status(e.message);}finally{loading=false;}
  }
- async function key(m){
-  if(!ownKey||!m?.key)throw Error('Each member needs to open Messages to set up encryption.');
-  if(m.id===me.id&&m.key!==ownKey.publicKey)throw Error('Use the original browser for encrypted messages.');
-  const name=m.id+':'+m.key;
-  if(!keys.has(name))keys.set(name,m.id===me.id?await C.shared(ownKey,m.key):(await C.contact(me.id,ownKey,m)).key);
-  return keys.get(name);
+ async function context(m){
+  const self=members.find(x=>x.id===me.id);
+  if(!ownKey||!m?.key||!self?.key)throw Error('Open Messages on a linked browser first.');
+  const mine=[self.key,...self.linked];
+  if(!mine.includes(ownKey.publicKey))throw Error('This browser is no longer linked.');
+  if(m.id===me.id)return {mine,theirs:mine,knownMine:await C.known(me.id,me.id,mine),key:await C.shared(ownKey,self.key)};
+  return C.contact(me.id,{...ownKey,primary:self.key,linked:self.linked},m);
  }
  async function history(){
   if(!current)return;
@@ -63,7 +64,7 @@
     const bubble=el('article','',item.sender===me.id?'mine':'');
     bubble.append(el('small',(m?'@'+m.username:'Former member')+' · '+new Date(item.created_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})));
     const show=async payload=>{
-     const v=await C.open(await key(m),item.sender,'group:'+id+':'+me.id,payload);
+     const v=await C.receive(ownKey,await context(m),item.sender,'group:'+id+':'+me.id,payload,item.sender===me.id);
      if(n!==version)return;
      if(typeof v.text==='string')bubble.append(document.createTextNode(v.text));
      else BaaiFiles.render(v,bubble,fileUrls,BaaiFiles.groupLimit);
@@ -97,9 +98,9 @@
   try{
    if(members.length<2)throw Error('Wait for a member to join.');
    const copies={};
-   for(const m of members)copies[m.id]=await C.seal(await key(m),me.id,'group:'+g.id+':'+m.id,{text});
+   for(const m of members)copies[m.id]=await C.deliver(ownKey,await context(m),me.id,'group:'+g.id+':'+m.id,{text},true);
    if(current!==g)return;
-   await api('send',{id:g.id,copies});
+   await api('send',{id:g.id,copies,senderKey:ownKey.publicKey});
    if(current===g){$('gText').value='';status('');await history();}
   }catch(e){status(e.message);}finally{button.disabled=false;}
  };
@@ -200,9 +201,9 @@
   report:status,
   submit:async value=>{
    const g=current,copies={};
-   for(const m of members)copies[m.id]=await C.seal(await key(m),me.id,'group:'+g.id+':'+m.id,value);
+   for(const m of members)copies[m.id]=await C.deliver(ownKey,await context(m),me.id,'group:'+g.id+':'+m.id,value,true);
    if(current!==g)return;
-   await api('send',{id:g.id,copies});if(current===g)await history();
+   await api('send',{id:g.id,copies,senderKey:ownKey.publicKey});if(current===g)await history();
   }
  });
  setInterval(()=>{if(!document.hidden&&me){if(current)void history();else void refresh();}},3200);
