@@ -59,7 +59,7 @@ export async function deviceAction(pool,actor,b,label,validKey){
  if(b.action==='device_status'){
   const {rows:[a]}=await pool.query(`SELECT message_key FROM accounts WHERE id=$1`,[id]);
   const {rows}=await pool.query('SELECT device_key AS key,label,linked_at FROM bc_message_devices WHERE account_id=$1 AND linked_at IS NOT NULL ORDER BY linked_at',[id]);
-  return {primary:a.message_key,devices:rows};
+  return {accountId:id,primary:a.message_key,devices:rows};
  }
  const db=await pool.connect();
  try{

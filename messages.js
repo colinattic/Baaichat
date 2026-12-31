@@ -131,19 +131,56 @@ async function readDirect(ctx,m,r){
  }
  return C.receive(ctx.local,messageReader(ctx,m.mine,r.sessionSender),sender,recipient,r.payload,m.mine);
 }
+// A phone may have multiple isolated browser profiles. Compare only this
+// account's saved key with its registered keys, never device labels or names.
+function identifyBrowser(state,current,saved){
+ const candidates=[saved,current].filter(key=>key?.publicKey&&key.privateKey);
+ const original=candidates.find(key=>key.publicKey===state.primary);
+ const linked=candidates.find(key=>state.devices.some(d=>d.key===key.publicKey));
+ return {identity:original||linked||null,role:original?'original':linked?'linked':'separate'};
+}
+async function inspectBrowser(run){
+ const state=await api('device_status');
+ if(state.accountId!==me.id)throw Error('Your account changed. Refresh Messages.');
+ const saved=await C.savedIdentity(me.id);
+ if(!deviceDialog.open||run!==deviceRun)return null;
+ const info=identifyBrowser(state,browserIdentity,saved);
+ if(info.identity){
+  const changed=browserIdentity?.publicKey!==info.identity.publicKey||!ownKey;
+  browserIdentity=info.identity;
+  useRegistration(state.primary,state.devices.map(d=>d.key));
+  if(changed&&peer){
+   threadVersion++;historyRequest++;clearEncryptedView();lastSignature='';
+   $('history').replaceChildren();
+   await refreshHistory();
+  }
+ }
+ return {...info,state};
+}
+function panelText(box,text,heading=false){
+ const n=document.createElement(heading?'h3':'p');n.textContent=text;box.append(n);
+}
+function showBrowserStatus(box,role){
+ const title=role==='original'?'This is your original browser':role==='linked'?'This browser is linked':'Different browser storage';
+ const line=document.createElement('strong');line.className='browserStatus';line.textContent=title;box.append(line);
+ if(role==='original')panelText(box,'Your messaging key is here. You can read and send messages without a code.');
+ else if(role==='linked')panelText(box,'This browser is already approved. No code is needed here.');
+ else panelText(box,'This window doesn’t have the original key. Apps and private tabs can use separate storage on the same phone. Don’t clear your site data.');
+}
 async function deviceView(){
  stopDevicePoll();
- const run=deviceRun,box=$('deviceBody'),mine=browserIdentity.publicKey;
- const state=await api('device_status');
- if(!deviceDialog.open||run!==deviceRun)return;
+ const run=deviceRun,box=$('deviceBody');
+ const info=await inspectBrowser(run);
+ if(!info||!deviceDialog.open||run!==deviceRun)return;
+ const {state,role}=info,mine=browserIdentity.publicKey;
  box.replaceChildren();
- const primary=state.primary===mine,linked=state.devices.find(d=>d.key===mine);
- const note=text=>{const p=document.createElement('p');p.textContent=text;box.append(p)};
+ const primary=role==='original',linked=role==='linked';
+ const note=text=>panelText(box,text);
+ showBrowserStatus(box,role);
  if(!primary&&!linked){
-  if(directOnly)note('New direct messages arrive here when this is your only active login. Earlier messages need the original browser key.');
-  note('On your original browser, open Messages → Devices and enter the code from this screen. Never share it.');
-  note('Your original browser can securely copy direct messages from the last 7 days. Expired messages cannot be restored.');
-  box.append(deviceButton('Get linking code',async()=>{
+  if(directOnly)note('You can send messages and receive new replies here.');
+  note('If you also have the original browser, you can link this one to sync available direct messages from the last 7 days.');
+  box.append(deviceButton('Link this browser',async()=>{
    const r=await api('device_request',{key:mine});
    if(!deviceDialog.open||deviceRun!==run)return;
    box.replaceChildren();
@@ -171,23 +208,27 @@ async function deviceView(){
   }));
   return;
  }
- if(!ownKey){
-  useRegistration(state.primary,state.devices.map(d=>d.key));
-  deviceDialog.close();void refreshHistory();return;
- }
- note(primary?'Enter the code from Messages → Devices on your other device. Keep this page open while your history syncs.':'This browser is linked. To retry a transfer, open Messages → Devices on your original browser and choose Sync history next to this device.');
  if(primary){
+  const add=deviceButton('Link another browser',()=>{
+   add.remove();
+   const help=document.createElement('p');
+   help.textContent='On the other browser, choose Messages → Devices → Link this browser. Enter its code here only if you want to share your chats with it.';
+   const section=document.createElement('div');
+   box.prepend(section);section.append(help);
   const form=document.createElement('form'),field=document.createElement('input'),submit=document.createElement('button');
   field.type='text';field.autocomplete='off';field.maxLength=11;field.placeholder='XXXXX XXXXX';field.setAttribute('aria-label','Linking code');
   submit.textContent='Link device';
-  form.append(field,submit);box.append(form);
+  form.append(field,submit);section.append(form);field.focus();
   form.onsubmit=e=>{
    e.preventDefault();
    const code=field.value.toUpperCase().replace(/\s/g,'');
    if(!/^[0-9A-F]{10}$/.test(code))return deviceNote('Enter the 10 characters on your new device.');
    void deviceWork(()=>authorizeDevice('link',{code}));
   };
+  });
+  box.append(add);
  }
+ if(!state.devices.length)return;
  const h=document.createElement('h3');h.textContent='Linked browsers · '+state.devices.length+' of 3';box.append(h);
  for(const d of state.devices){
   const row=document.createElement('div'),name=document.createElement('span');
@@ -325,33 +366,51 @@ function messageReader(ctx,mine,sessionSender){
 }
 function recoveryOptions(){
  if(deviceDialog.open||deviceBusy)return;
- const box=$('deviceBody');
- const intro=document.createElement('p');
- intro.textContent='This browser is missing the key for some earlier messages. Signing in again doesn’t restore that key. An in-app browser, private browsing, or clearing site data can change which keys are available.';
- const steps=document.createElement('p');
- steps.textContent='Try opening Messages in the browser where you first read this chat. If you still have that key, you can sync up to 7 days of direct messages. Don’t clear site data.';
- const sync=deviceButton('Sync earlier messages',async()=>{
-  $('deviceTitle').textContent='Messaging devices';
-  await deviceView();
- });
- const fallback=document.createElement('p');
- fallback.textContent='If the original key is gone, ask @'+peer+' to resend the missing messages. You can review the draft before sending.';
- const draft=deviceButton('Draft a resend request',()=>{
+ $('deviceTitle').textContent='Earlier messages';
+ $('deviceBody').textContent='Checking the key saved in this browser…';
+ deviceDialog.showModal();
+ void deviceWork(checkEarlier);
+}
+async function checkEarlier(){
+ stopDevicePoll();
+ const run=deviceRun,box=$('deviceBody'),name=peer;
+ const info=await inspectBrowser(run);
+ if(!info||!deviceDialog.open||run!==deviceRun||peer!==name)return;
+ box.replaceChildren();showBrowserStatus(box,info.role);
+ if(info.identity){
+  // Re-request interrupted rows, including copies synced since this tab opened.
+  for(const row of $('history').querySelectorAll('[data-decoded="failed"],[data-decoded="retry"]')){
+   if(row._message?.large)continue;
+   row.classList.remove('priorDevice');delete row.dataset.decoded;
+   row.querySelector('.bubble').textContent='Checking message…';
+  }
+  await refreshHistory();
+  hydrateVisible();
+  if(!deviceDialog.open||run!==deviceRun)return;
+  if(info.role==='linked')panelText(box,'If history is incomplete, choose Sync history next to this browser in the original browser’s Devices list.');
+  box.append(deviceButton('Return to chat',()=>deviceDialog.close()));
+ }else{
+  panelText(box,'If you opened a link inside an app, open Safari or Chrome directly on this phone and visit www.baaichat.com/messages in your usual profile.');
+  box.append(deviceButton('Copy Messages link',async()=>{
+   await navigator.clipboard.writeText(location.origin+'/messages');
+   deviceNote('Link copied. Paste it in the browser where you first used Messages.');
+  }));
+ }
+ panelText(box,'If the original key is gone, you can ask @'+name+' to resend the missing messages.');
+ box.append(deviceButton('Draft a resend request',()=>{
+  if(peer!==name)return;
   const field=$('body');
   if(field.value.trim()){deviceNote('Finish your existing draft first.');return}
   field.value='I can’t open some earlier messages in this chat. Could you resend them?';
   deviceDialog.close();field.focus();
- });
- $('deviceTitle').textContent='Earlier messages';
- deviceNote('');box.replaceChildren(intro,steps,sync,fallback,draft);
- deviceDialog.showModal();
+ }));
 }
 async function decryptRow(row,m,version){if(!currentCrypto||row.dataset.loading==='true'||row.dataset.decoded==='true'||pendingDecrypt>=3)return;const ctx=currentCrypto;row.dataset.loading='true';pendingDecrypt++;const bubble=row.querySelector('.bubble');try{const r=await api('payload',{id:String(m.id),device:ctx.local.publicKey},AbortSignal.timeout(18000));const value=await readDirect(ctx,m,r);if(version!==threadVersion||!row.isConnected)return;if(value.type==='text'&&typeof value.text==='string'&&value.text.length<=2000){bubble.textContent=value.text;}else if(value.type==='voice'&&validMime(value.mime)&&typeof value.data==='string'&&value.data.length<=470000){const bytes=C.un64(value.data);if(bytes.length>350000)throw Error('Voice message is too large');const url=URL.createObjectURL(new Blob([bytes],{type:value.mime}));urls.add(url);bubble.replaceChildren(document.createTextNode('Voice message'));const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.src=url;bubble.append(audio);}else if(value.type==='attachment'){bubble.replaceChildren();BaaiFiles.render(value,bubble,urls);}else throw Error('Unsupported encrypted message');row.dataset.decoded='true';markReadable(row,m);}catch(e){if(version===threadVersion&&row.isConnected){if(e.message==='Earlier device'){
  row.classList.add('priorDevice');
  const action=document.createElement('button');
- action.type='button';action.className='syncEarlier';action.textContent='Recovery options';
+ action.type='button';action.className='syncEarlier';action.textContent='Check this browser';
  action.onclick=recoveryOptions;
- bubble.replaceChildren(document.createTextNode('Some earlier messages need their original key.'),action);
+ bubble.replaceChildren(document.createTextNode('Some earlier messages couldn’t be opened.'),action);
  row.dataset.decoded='failed';
 }else if(e.name==='TimeoutError'||e.name==='AbortError'||e instanceof TypeError||e.status>=500||e.status===429){
  const retry=document.createElement('button');

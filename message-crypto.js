@@ -5,8 +5,43 @@ globalThis.BaaiCrypto=(()=>{
  const b64=bytes=>{const a=new Uint8Array(bytes);let s='';for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192));return btoa(s);};
  const un64=s=>{if(typeof s!=='string'||s.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(s))throw Error('Invalid encrypted data');return Uint8Array.from(atob(s),x=>x.charCodeAt(0));};
  let database;
- function db(){if(!database)database=new Promise((resolve,reject)=>{const r=indexedDB.open('baaichat-message-keys-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('keys');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(Error('Browser key storage is unavailable.'));});return database;}
- async function read(key){const d=await db();return new Promise((resolve,reject)=>{const r=d.transaction('keys').objectStore('keys').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
+ function db(){
+  if(!database){
+   const opening=new Promise((resolve,reject)=>{
+    const r=indexedDB.open('baaichat-message-keys-v1',1);
+    r.onupgradeneeded=()=>r.result.createObjectStore('keys');
+    r.onsuccess=()=>{
+     const handle=r.result;
+     const reset=()=>{if(database===opening)database=null};
+     handle.onclose=reset;
+     handle.onversionchange=()=>{reset();handle.close()};
+     resolve(handle);
+    };
+    r.onerror=()=>reject(Error('Browser key storage is unavailable.'));
+   });
+   database=opening;
+   opening.catch(()=>{if(database===opening)database=null});
+  }
+  return database;
+ }
+ async function read(key){
+  for(let attempt=0;attempt<2;attempt++){
+   const d=await db();
+   try{
+    return await new Promise((resolve,reject)=>{
+     const r=d.transaction('keys').objectStore('keys').get(key);
+     r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
+    });
+   }catch(error){
+    // A suspended mobile tab can resume with a closed IndexedDB connection.
+    if(attempt||!['InvalidStateError','AbortError','UnknownError'].includes(error.name))throw error;
+    if(database&&await database===d)database=null;
+    d.close();
+   }
+  }
+ }
+ // Recovery is read-only. A failed read must never replace an existing key.
+ async function savedIdentity(id){return read('own:'+id)}
  async function write(key,value,add=false){const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('keys','readwrite');const s=t.objectStore('keys');(add?s.add(value,key):s.put(value,key));t.oncomplete=()=>resolve();t.onabort=()=>reject(t.error||Error('Key storage failed'));});}
  async function generate(){const keys=await subtle.generateKey({name:'ECDH',namedCurve:'P-256'},false,['deriveBits']);return {privateKey:keys.privateKey,publicKey:b64(await subtle.exportKey('spki',keys.publicKey))};}
  async function identity(id){const k='own:'+id;let own=await read(k);if(!own){const fresh=await generate();try{await write(k,fresh,true);own=fresh;}catch(e){own=await read(k);if(!own)throw e;}}return own;}
@@ -80,5 +115,5 @@ globalThis.BaaiCrypto=(()=>{
   const bytes=un64(await open(await shared(own,e.from),'wrap:'+sender+':'+e.from,recipient+':'+own.publicKey,wrap.box));
   try{return await open(await importSecret(bytes),sender,recipient,e.body)}finally{bytes.fill(0)}
  }
- return {b64,un64,generate,identity,shared,contact,verify,seal,open,deliver,receive,roster,known};
+ return {b64,un64,generate,identity,savedIdentity,shared,contact,verify,seal,open,deliver,receive,roster,known};
 })();

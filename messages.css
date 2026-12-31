@@ -132,3 +132,7 @@ body.messagesPage{background:#f7fafd}
 
 #history .priorDevice .bubble{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;color:#40556a}
 #deviceDialog #deviceBody>button{min-height:44px}
+
+#deviceBody .browserStatus{display:block;margin-top:18px;font-size:16px;line-height:1.35;color:#0b456e}
+#deviceBody .browserStatus+p{margin-top:6px}
+#deviceBody form input{min-width:0}

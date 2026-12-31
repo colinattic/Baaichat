@@ -164,3 +164,24 @@ test('Uncertain sends and other conflicts never cause a second send',async()=>{
   assert.equal(c.calls.length,1);
  }
 });
+
+test('Local device check prefers the original account key, then approved devices, without approving unknown keys',()=>{
+ const helpers={};
+ vm.runInNewContext(source.slice(source.indexOf('function identifyBrowser('),source.indexOf('async function inspectBrowser(')),helpers);
+ const check=helpers.identifyBrowser;
+ const state={primary:'home',devices:[{key:'phone'}]};
+ const home={publicKey:'home',privateKey:{}},phone={publicKey:'phone',privateKey:{}};
+ const other={publicKey:'new',privateKey:{}};
+ assert.equal(check(state,home,home).role,'original');
+ assert.equal(check(state,other,home).identity,home);
+ assert.equal(check(state,home,null).identity,home);
+ assert.equal(check(state,phone,other).role,'linked');
+ assert.equal(check(state,other,{publicKey:'home'}).identity,null);
+ assert.equal(check(state,other,other).role,'separate');
+});
+
+test('Earlier message recovery cannot request a linking code or send a message',()=>{
+ const recovery=source.slice(source.indexOf('function recoveryOptions()'),source.indexOf('async function decryptRow('));
+ assert.match(recovery,/inspectBrowser\(run\)/);
+ assert.doesNotMatch(recovery,/device_request|device_challenge|device_confirm|sendEncrypted|requestSubmit|deviceView\(/);
+});
