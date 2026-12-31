@@ -59,21 +59,23 @@ function deviceButton(text,run){
  b.onclick=()=>deviceWork(run);return b;
 }
 function stopDevicePoll(){clearInterval(deviceTimer);deviceRun++}
-deviceDialog.onclose=stopDevicePoll;
+deviceDialog.onclose=()=>{stopDevicePoll();$('deviceBody').replaceChildren();deviceNote('')};
 $('closeDevices').onclick=()=>deviceDialog.close();
 async function authorizeDevice(operation,extra){
  const r=await api('device_challenge',{operation,...extra});
  if(!deviceDialog.open||!ownKey||ownKey.primary!==ownKey.publicKey)return;
+ if(operation!=='link'&&r.key!==extra.key)throw Error('Device list changed. Try again.');
  const secret=await C.shared(ownKey,r.ephemeral);
  const {proof}=await C.open(secret,'device:'+operation+':'+r.key,me.id,r.encrypted);
  const link=operation==='link',remove=operation==='remove';
- const prompt=remove?'Remove '+r.label+'? This stops new deliveries and deletes synced history copies. Use Account security to sign out.':
+ const prompt=remove&&r.label==='Message recovery'?'Disable recovery on all browsers using this code? Synced recovery copies will be deleted and the code will stop working.':
+  remove?'Remove '+r.label+'? This stops new deliveries and deletes synced history copies. Use Account security to sign out.':
   (link?'Link '+r.label+' to @'+me.username+' and share new chats? Only approve a code on your own device. ':'Sync history to '+r.label+'? ')+
-  'This will share available direct messages from the past 7 days, including files and voice messages.';
+  'This will share available direct messages in your history, including files and voice messages.';
  if(!deviceDialog.open||!confirm(prompt))return;
  const grant=await api('device_confirm',{proof,includeHistory:link});
  if(peer)void refreshHistory();
- if(remove){await deviceView();deviceNote('Browser removed. Use Account security to sign out its session.');return}
+ if(remove){await deviceView();deviceNote('Removed. Sign out other sessions in Account security.');return}
  if(!grant.ticket)throw Error('Refresh Messages, then choose Sync history in Devices.');
  await syncHistory(ownKey,r.key,grant.ticket,link);
 }
@@ -82,14 +84,14 @@ async function authorizeDevice(operation,extra){
 function historyLabels(account,target,id,sender,recipient){
  return ['history:v1:'+account+':'+id+':'+sender+':'+recipient,target];
 }
-async function syncHistory(source,key,ticket,link){
+async function syncHistory(source,key,ticket,link,prefix=link?'Browser linked. ':''){
  const panel=$('deviceBody');
  panel.replaceChildren();
  const info=document.createElement('p');
  info.textContent='Keep Messages open until the transfer finishes. You can close this panel.';
  panel.append(info);
  let before=null,saved=0,skipped=0;
- const prefix=link?'Browser linked. ':'';
+
  try{
   const channel=await C.shared(source,key),contexts=new Map();
   while(true){
@@ -112,7 +114,7 @@ async function syncHistory(source,key,ticket,link){
    }
    if(copies.length){
     const result=await api('history_store',{key,ticket,copies});
-    saved+=result.saved;
+    saved+=result.saved;skipped+=copies.length-result.saved;
    }
   }
   if(deviceDialog.open)await deviceView();
@@ -167,6 +169,98 @@ function showBrowserStatus(box,role){
  else if(role==='linked')panelText(box,'This browser is already approved. No code is needed here.');
  else panelText(box,'This window doesn’t have the original key. Apps and private tabs can use separate storage on the same phone. Don’t clear your site data.');
 }
+function recoveryPrompt(state){
+ const button=$('recoveryPrompt'),backup=state.devices.find(d=>d.recovery_box);
+ const mine=browserIdentity?.publicKey;
+ const setup=state.primary===mine&&!backup;
+ const restore=backup&&state.primary!==mine&&!state.devices.some(d=>d.key===mine);
+ button.hidden=!setup&&!restore;
+ button.textContent=setup?'Protect your chats · Set up recovery':'Restore chats with your recovery code';
+ button.onclick=()=>$('deviceButton').click();
+}
+async function updateRecoveryPrompt(){
+ const state=await api('device_status');
+ if(state.accountId===me.id)recoveryPrompt(state);
+}
+function recoveryForm(box,title,label,submit){
+ panelText(box,title,true);
+ const form=document.createElement('form'),field=document.createElement('input'),ok=document.createElement('button');
+ form.className='restoreForm';field.type='password';field.autocomplete='off';field.spellcheck=false;
+ field.maxLength=48;field.required=true;field.placeholder='Message recovery code';
+ field.setAttribute('aria-label','Message recovery code');
+ ok.textContent=label;form.append(field,ok);box.append(form);
+ form.onsubmit=e=>{
+  e.preventDefault();
+  if(deviceBusy)return;
+  const code=field.value.trim();field.value='';
+  void deviceWork(()=>submit(code));
+ };
+}
+async function setupBackup(state){
+ const run=deviceRun,box=$('deviceBody'),primary=state.primary;
+ if(state.devices.length>=3)throw Error('Remove one linked browser to make room for recovery.');
+ const backup=await C.createBackup(me.id,primary);
+ if(run!==deviceRun||!deviceDialog.open)return;
+ box.replaceChildren();
+ panelText(box,'Save your message recovery code',true);
+ panelText(box,'Keep it in your password manager or write it down away from this phone. Never send it to anyone, including support. Anyone with this code and access to your account can read protected chats.');
+ const secret=document.createElement('code');secret.className='recoverySecret';secret.textContent=backup.code;box.append(secret);
+ panelText(box,'Recovery uses one linked browser slot. This adds new direct and group messages and copies earlier direct messages this browser can read. It cannot recover missing keys or earlier group history.');
+ recoveryForm(box,'Enter the saved code to confirm','Enable recovery',async code=>{
+  await C.openBackup(me.id,primary,backup,code);
+  if(run!==deviceRun||!deviceDialog.open||ownKey?.publicKey!==primary)return;
+  const request=await api('device_request',{key:backup.key});
+  const challenge=await api('device_challenge',{operation:'link',code:request.code});
+  if(challenge.key!==backup.key)throw Error('Recovery setup changed. Try again.');
+  const secret=await C.shared(ownKey,challenge.ephemeral);
+  const {proof}=await C.open(secret,'device:link:'+backup.key,me.id,challenge.encrypted);
+  if(run!==deviceRun||!deviceDialog.open)return;
+  const grant=await api('device_confirm',{proof,includeHistory:true,backup:backup.recovery_box});
+  $('recoveryPrompt').hidden=true;
+  if(peer)void refreshHistory();
+  await syncHistory(ownKey,backup.key,grant.ticket,true,'Message recovery enabled. ');
+ });
+}
+function restoreBackup(state){
+ const run=deviceRun,box=$('deviceBody'),device=state.devices.find(d=>d.recovery_box);
+ const expected=browserIdentity.publicKey;
+ box.replaceChildren();
+ panelText(box,'Restore on a trusted browser only. You’ll be able to read protected chats here after signing in. The code stays on this device.');
+ recoveryForm(box,'Restore your chats','Restore messages',async code=>{
+  const key=await C.openBackup(me.id,state.primary,device,code);
+  const now=await api('device_status');
+  if(now.accountId!==me.id||now.primary!==state.primary||
+    !now.devices.some(d=>d.key===key.publicKey&&d.recovery_box===device.recovery_box))throw Error('Recovery changed. Reopen Devices.');
+  if(run!==deviceRun||!deviceDialog.open)return;
+  if(sendBusy||recording||voiceDraft)throw Error('Finish your current message first.');
+  await C.saveRestored(me.id,expected,key);
+  browserIdentity=key;
+  useRegistration(now.primary,now.devices.map(d=>d.key));
+  recoveryPrompt(now);
+  if(peer){
+   threadVersion++;historyRequest++;clearEncryptedView();lastSignature='';
+   $('history').replaceChildren();await refreshHistory();
+  }
+  if(run===deviceRun&&deviceDialog.open){
+   box.replaceChildren();panelText(box,'Recovery key restored',true);
+   panelText(box,'This browser can now open messages covered by your recovery code.');
+   box.append(deviceButton('Return to chat',()=>deviceDialog.close()));
+  }
+  void refresh();
+ });
+}
+function offerRecovery(box,info){
+ const backup=info.state.devices.find(d=>d.recovery_box);
+ recoveryPrompt(info.state);
+ if(info.role==='original'&&!backup){
+  panelText(box,'Set up recovery before losing this device. A password reset alone cannot restore encrypted chats.');
+  box.append(deviceButton('Set up message recovery',()=>setupBackup(info.state)));
+ }else if(info.role==='separate'&&backup){
+  box.append(deviceButton('Restore with recovery code',()=>restoreBackup(info.state)));
+ }else if(backup){
+  panelText(box,'Recovery is set up for new messages. Earlier direct messages need a completed history sync.');
+ }
+}
 async function deviceView(){
  stopDevicePoll();
  const run=deviceRun,box=$('deviceBody');
@@ -176,10 +270,10 @@ async function deviceView(){
  box.replaceChildren();
  const primary=role==='original',linked=role==='linked';
  const note=text=>panelText(box,text);
- showBrowserStatus(box,role);
+ showBrowserStatus(box,role);offerRecovery(box,info);
  if(!primary&&!linked){
   if(directOnly)note('You can send messages and receive new replies here.');
-  note('If you also have the original browser, you can link this one to sync available direct messages from the last 7 days.');
+  note('If you also have the original browser, you can link this one to sync available direct messages from your history.');
   box.append(deviceButton('Link this browser',async()=>{
    const r=await api('device_request',{key:mine});
    if(!deviceDialog.open||deviceRun!==run)return;
@@ -236,12 +330,12 @@ async function deviceView(){
   row.append(name);
   if(primary){
    const buttons=document.createElement('div');buttons.className='deviceActions';
-   buttons.append(deviceButton('Sync history',()=>authorizeDevice('sync',{key:d.key})),deviceButton('Remove',()=>authorizeDevice('remove',{key:d.key})));
+   buttons.append(deviceButton('Sync history',()=>authorizeDevice('sync',{key:d.key})),deviceButton(d.recovery_box?'Disable recovery':'Remove',()=>authorizeDevice('remove',{key:d.key})));
    row.append(buttons);
   }
   box.append(row);
  }
- note('Messages expire after 7 days, including synced copies. Sign out unused sessions in Account security.');
+ note('New messages stay until deleted. Older test messages still expire after 7 days. Sign out unused sessions in Account security.');
 }
 $('deviceButton').onclick=()=>{
  if(deviceBusy||keyBusy)return;
@@ -355,7 +449,45 @@ function contactProfile(link,name){
 function renderContacts(){const names=[...new Set([...contacts.map(x=>x.username),...(peer?[peer]:[])])];const list=$('contacts');list.replaceChildren();$('inboxCount').textContent=String(names.length);if(!names.length){const p=document.createElement('p');p.className='contact-empty';p.textContent='No conversations yet';list.append(p);}for(const name of names){const info=contacts.find(c=>c.username===name);const row=document.createElement('div');row.className='contact';row.setAttribute('aria-current',String(peer===name));const avatar=document.createElement('a');avatar.className='avatar';contactProfile(avatar,name);const b=document.createElement('button');b.type='button';b.className='openConversation';const wrap=document.createElement('span');wrap.className='contact-info';const title=document.createElement('span');title.className='contact-name';title.textContent='@'+name;redMark(title,info?.red_verified,info?.verification);const meta=document.createElement('span');meta.className='contact-meta';meta.textContent=info?.latest?new Date(info.latest).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'New conversation';wrap.append(title,meta);b.append(wrap);row.append(avatar,b);if(info?.unread>0){const count=document.createElement('span');count.className='unread';count.textContent=info.unread>99?'99+':String(info.unread);count.setAttribute('aria-label',info.unread+' unread');b.append(count);}b.onclick=()=>openThread(name);list.append(row);}}
 function openThread(name){stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer=name;threadVersion++;lastSignature='';lastSeen=new Set();clearTimeout(seenTimer);$('history').replaceChildren();$('body').value='';$('threadStatus').textContent='';$('empty').hidden=true;$('thread').hidden=false;$('workspace').classList.add('chat-open');$('peer').textContent='@'+name;redMark($('peer'),contacts.find(c=>c.username===name)?.red_verified,contacts.find(c=>c.username===name)?.verification);contactProfile($('avatar'),name);$('call').href='/?to='+encodeURIComponent(name);$('audioCall').href=$('call').href+'&audio=1';renderContacts();void refreshHistory();}
 $('back').onclick=()=>{stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer='';threadVersion++;clearTimeout(seenTimer);lastSeen.clear();$('workspace').classList.remove('chat-open');$('thread').hidden=true;$('empty').hidden=false;renderContacts();void refresh();};
-function receipt(row,m){const meta=row.querySelector('.meta');if(!meta||!m.mine)return;let ticks=meta.querySelector('.ticks');if(!ticks){ticks=document.createElement('span');ticks.className='ticks';ticks.textContent='✓✓';ticks.setAttribute('role','img');meta.append(ticks);}ticks.classList.toggle('seen',!!m.read_at);ticks.setAttribute('aria-label',m.read_at?'Seen by recipient':'Sent');ticks.title=m.read_at?'Seen at '+new Date(m.read_at).toLocaleString():'Sent';let seen=meta.querySelector('.seen-label');if(m.read_at&&!seen){seen=document.createElement('span');seen.className='seen-label';seen.textContent='Seen';meta.append(seen);}}
+function deleteControl(mine,remove){
+ const button=document.createElement('button');
+ button.type='button';button.textContent='•••';button.className='deleteControl';
+ button.setAttribute('aria-label','Message options');
+ button.onclick=()=>{
+  const dialog=document.createElement('dialog');
+  dialog.className='deleteDialog';
+  dialog.setAttribute('aria-label','Delete message');
+  const line=document.createElement('p');line.textContent='Delete this message?';
+  dialog.append(line);
+  const choice=(title,scope)=>{
+   const b=document.createElement('button');b.textContent=title;b.type='button';dialog.append(b);
+   b.onclick=async()=>{
+    if(!scope)return dialog.close();
+    if(!button.isConnected){dialog.close();return}
+    dialog.querySelectorAll('button').forEach(el=>el.disabled=true);
+    try{await remove(scope);dialog.close()}
+    catch(error){line.textContent=error.message;dialog.querySelectorAll('button').forEach(el=>el.disabled=false)}
+   };
+  };
+  choice('Delete for me','me');
+  if(mine)choice('Delete for everyone','everyone');
+  choice('Cancel');dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
+ };
+ return button;
+}
+function directDelete(row,m){
+ const version=threadVersion;
+ return deleteControl(m.mine,async scope=>{
+  if(version!==threadVersion)return;
+  await api('delete_message',{scope,id:String(m.id)});
+  if(version!==threadVersion)return;
+  historyRequest++;
+  if(timeline)timeline.items=timeline.items.filter(item=>String(item.id)!==String(m.id));
+  BaaiFiles.release(row,urls);row.remove();lastSignature='';
+  await refreshHistory();void refresh();
+ });
+}
+function receipt(row,m){const meta=row.querySelector('.meta');if(!meta)return;if(!meta.querySelector('.deleteControl'))meta.append(directDelete(row,m));if(!m.mine)return;let ticks=meta.querySelector('.ticks');if(!ticks){ticks=document.createElement('span');ticks.className='ticks';ticks.textContent='✓✓';ticks.setAttribute('role','img');meta.append(ticks);}ticks.classList.toggle('seen',!!m.read_at);ticks.setAttribute('aria-label',m.read_at?'Seen by recipient':'Sent');ticks.title=m.read_at?'Seen at '+new Date(m.read_at).toLocaleString():'Sent';let seen=meta.querySelector('.seen-label');if(m.read_at&&!seen){seen=document.createElement('span');seen.className='seen-label';seen.textContent='Seen';meta.append(seen);}}
 function markReadable(row,m){if(!m.mine&&!m.read_at&&!lastSeen.has(String(m.id)))row.dataset.unread='true';scheduleSeen();}
 // A signed-out sender may no longer be in the active delivery list. Use
 // the send-time key for this row only, never for a future message.
@@ -376,7 +508,7 @@ async function checkEarlier(){
  const run=deviceRun,box=$('deviceBody'),name=peer;
  const info=await inspectBrowser(run);
  if(!info||!deviceDialog.open||run!==deviceRun||peer!==name)return;
- box.replaceChildren();showBrowserStatus(box,info.role);
+ box.replaceChildren();showBrowserStatus(box,info.role);offerRecovery(box,info);
  if(info.identity){
   // Re-request interrupted rows, including copies synced since this tab opened.
   for(const row of $('history').querySelectorAll('[data-decoded="failed"],[data-decoded="retry"]')){
@@ -444,9 +576,10 @@ function updateTimeline(page,older=false){
  const expanded=older||timeline?.expanded;
  if(!expanded)timeline={items:page.messages,more:page.hasMore};
  else{
-  const unique=new Map(timeline.items.map(m=>[m.id,m]));
+  const floor=page.messages[0]?.id;
+  const unique=new Map(timeline.items.filter(m=>older||(page.hasMore&&floor&&BigInt(m.id)<BigInt(floor))).map(m=>[m.id,m]));
   for(const m of page.messages)unique.set(m.id,m);
-  const items=[...unique.values()].filter(m=>Date.parse(m.created_at)>Date.now()-7*86400000)
+  const items=[...unique.values()].filter(m=>m.retained||Date.parse(m.created_at)>Date.now()-7*86400000)
    .sort((a,b)=>a.id.length-b.id.length||a.id.localeCompare(b.id));
   timeline={items,more:older?page.hasMore:timeline.more,expanded:true};
  }
@@ -602,7 +735,7 @@ const fileUI=BaaiFiles.setup({
   finally{sendBusy=false;encryptionLabel();}
  }
 });
-(async()=>{try{const r=await request('/api/account','me');me=r.user;if(!me){$('loginNeeded').hidden=false;window.bcAuthNavigation.requireSignIn();return;}window.rtAccount(me);redMark($('identity'),me.red_verified,me.verification);await registerBrowser();$('workspace').hidden=false;renderContacts();await refresh();const requested=new URLSearchParams(location.search).get('to');if(requested&&/^[a-z0-9_]{3,32}$/.test(requested)){try{const result=await api('find',{username:requested});openThread(result.contact.username);}catch(e){$('sidebarStatus').textContent=e.message;}}watchMessages();}catch{$('loginNeeded').hidden=false;}})();
+(async()=>{try{const r=await request('/api/account','me');me=r.user;if(!me){$('loginNeeded').hidden=false;window.bcAuthNavigation.requireSignIn();return;}window.rtAccount(me);redMark($('identity'),me.red_verified,me.verification);await registerBrowser();if(browserIdentity)void updateRecoveryPrompt().catch(()=>{});$('workspace').hidden=false;renderContacts();await refresh();const requested=new URLSearchParams(location.search).get('to');if(requested&&/^[a-z0-9_]{3,32}$/.test(requested)){try{const result=await api('find',{username:requested});openThread(result.contact.username);}catch(e){$('sidebarStatus').textContent=e.message;}}watchMessages();}catch{$('loginNeeded').hidden=false;}})();
 
 
 

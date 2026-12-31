@@ -2,6 +2,7 @@
  const dlg=$('groups'),api=(action,data={})=>request('/api/groups',action,data);
  const el=(tag,text,cls='')=>{const node=document.createElement(tag);node.className=cls;node.textContent=text;return node};
  const status=text=>$('gStatus').textContent=text;
+ let before=null;
  let readVersion=0,current=null,members=[],last='',call=null,starting=false,version=0,loading=false,listSig='';
  const fileUrls=new Set();
  const releaseFiles=()=>{for(const u of fileUrls)URL.revokeObjectURL(u);fileUrls.clear();};
@@ -28,7 +29,7 @@
     if(g.invited)row.append(action('Decline',async()=>{await api('leave',{id:g.id});await refresh();},'gAlt'));
     row.append(action(g.invited?'Accept':'Open',async()=>{
      if(g.invited)await api('accept',{id:g.id});
-     current=g;version++;last='';members=[];status('');
+     current=g;before=null;version++;last='';members=[];status('');
      $('groupTitle').textContent=g.title;$('gHome').hidden=true;$('gRoom').hidden=false;$('groupBack').hidden=false;
      $('gLeave').textContent=g.owner===me.username?'Delete':'Leave';
      $('gMembers').textContent='Loading…';$('gLog').replaceChildren();await history();
@@ -49,7 +50,7 @@
   if(!current)return;
   const id=current.id,n=version,read=++readVersion;
   try{
-   const r=await api('history',{id,read:!document.hidden});
+   const r=await api('history',{id,read:!document.hidden&&!before,before});
    if(n!==version||read!==readVersion)return;
    members=r.members;
    $('gMembers').textContent=members.map(m=>'@'+m.username).join(', ');
@@ -58,6 +59,8 @@
    const sig=r.items.map(m=>m.id).join(',')+JSON.stringify(members);
    if(last===sig)return;
    const log=$('gLog'),frag=document.createDocumentFragment();BaaiFiles.release(log,fileUrls);
+   if(before)frag.append(action('Back to latest messages',async()=>{before=null;last='';await history()},'gAlt'));
+   if(r.hasMore)frag.append(action('Earlier messages',async()=>{before=r.items[0].id;last='';await history()},'gAlt'));
    if(!r.items.length)frag.append(el('small',members.length<2?'Waiting for someone to accept.':'Send the first message. Only current members receive it.'));
    for(const item of r.items){
     const m=members.find(x=>x.id===item.sender);
@@ -78,6 +81,10 @@
       await show(result.payload);button.remove();
      },'fileLoad');bubble.append(button);
     }
+    bubble.append(deleteControl(item.sender===me.id,async scope=>{
+     await api('delete_message',{id,messageId:String(item.id),scope});
+     if(n===version){last='';await history()}
+    }));
     frag.append(bubble);
    }
    if(n!==version||read!==readVersion)return;
@@ -101,7 +108,7 @@
    for(const m of members)copies[m.id]=await C.deliver(ownKey,await context(m),me.id,'group:'+g.id+':'+m.id,{text},true);
    if(current!==g)return;
    await api('send',{id:g.id,copies,senderKey:ownKey.publicKey});
-   if(current===g){$('gText').value='';status('');await history();}
+   if(current===g){$('gText').value='';before=null;status('');await history();}
   }catch(e){status(e.message);}finally{button.disabled=false;}
  };
  function tile(name,stream,local){
@@ -203,7 +210,7 @@
    const g=current,copies={};
    for(const m of members)copies[m.id]=await C.deliver(ownKey,await context(m),me.id,'group:'+g.id+':'+m.id,value,true);
    if(current!==g)return;
-   await api('send',{id:g.id,copies,senderKey:ownKey.publicKey});if(current===g)await history();
+   await api('send',{id:g.id,copies,senderKey:ownKey.publicKey});if(current===g){before=null;await history();}
   }
  });
  setInterval(()=>{if(!document.hidden&&me){if(current)void history();else void refresh();}},3200);

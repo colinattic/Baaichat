@@ -12,7 +12,9 @@ export async function initMessageDevices(pool){
   label text NOT NULL, linked_at timestamptz, code_hash text, expires_at timestamptz,
   PRIMARY KEY(account_id,device_key))`);
  await pool.query(`ALTER TABLE bc_message_devices ADD COLUMN IF NOT EXISTS sync_hash text,
-  ADD COLUMN IF NOT EXISTS sync_until timestamptz`);
+  ADD COLUMN IF NOT EXISTS sync_until timestamptz,
+  ADD COLUMN IF NOT EXISTS recovery_box text`);
+ await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS bc_one_recovery ON bc_message_devices(account_id) WHERE recovery_box IS NOT NULL');
  await pool.query(`CREATE TABLE IF NOT EXISTS bc_dm_removed(
   account_id uuid REFERENCES accounts(id) ON DELETE CASCADE,device_key text NOT NULL,
   PRIMARY KEY(account_id,device_key))`);
@@ -58,7 +60,7 @@ export async function deviceAction(pool,actor,b,label,validKey){
  const id=actor.id;
  if(b.action==='device_status'){
   const {rows:[a]}=await pool.query(`SELECT message_key FROM accounts WHERE id=$1`,[id]);
-  const {rows}=await pool.query('SELECT device_key AS key,label,linked_at FROM bc_message_devices WHERE account_id=$1 AND linked_at IS NOT NULL ORDER BY linked_at',[id]);
+  const {rows}=await pool.query('SELECT device_key AS key,label,linked_at,recovery_box FROM bc_message_devices WHERE account_id=$1 AND linked_at IS NOT NULL ORDER BY linked_at',[id]);
   return {accountId:id,primary:a.message_key,devices:rows};
  }
  const db=await pool.connect();
@@ -101,6 +103,13 @@ export async function deviceAction(pool,actor,b,label,validKey){
     const link=await db.query(`UPDATE bc_message_devices SET linked_at=now(),code_hash=NULL,expires_at=NULL
      WHERE account_id=$1 AND device_key=$2 AND code_hash=$3 AND expires_at>now()`,[id,proof.device_key,proof.code_hash]);
     if(!link.rowCount)throw invalid();
+    // Only a confirmed primary-key proof can enroll the new recovery device.
+    if(b.backup!=null){
+     if(typeof b.backup!=='string'||!/^v1[.][A-Za-z0-9+/]{16}[.][A-Za-z0-9+/]{160,400}={0,2}$/.test(b.backup))
+      throw fail('Invalid encrypted recovery key.');
+     if(rows.some(d=>d.recovery_box))throw fail('Recovery is already set up.',409);
+     await db.query("UPDATE bc_message_devices SET label='Message recovery', recovery_box=$3 WHERE account_id=$1 AND device_key=$2",[id,proof.device_key,b.backup]);
+    }
     await db.query('DELETE FROM bc_dm_removed WHERE account_id=$1 AND device_key=$2',[id,proof.device_key]);
    }else if(proof.operation==='remove'){
     await db.query('INSERT INTO bc_dm_removed(account_id,device_key) VALUES($1,$2) ON CONFLICT DO NOTHING',[id,proof.device_key]);
@@ -137,6 +146,9 @@ export function validDelivery(payload,from,targets,validV1,allowLegacy){
 // History is sealed in the original browser for exactly one approved device.
 // Removing a device or deleting the underlying message also deletes its copies.
 export async function initHistoryCopies(pool){
+ // Explicit opt-in on new inserts only. Restarting cannot extend a legacy message.
+ await pool.query(`ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS retained boolean NOT NULL DEFAULT false,
+   ADD COLUMN IF NOT EXISTS hidden_by uuid[] NOT NULL DEFAULT '{}'`);
  await pool.query(`CREATE TABLE IF NOT EXISTS bc_dm_history_copies(
   account_id uuid NOT NULL, device_key text NOT NULL,
   message_id bigint REFERENCES private_test_messages(id) ON DELETE CASCADE,
@@ -147,7 +159,7 @@ export async function initHistoryCopies(pool){
 }
 
 const eligible=`(m.sender=$1 OR m.recipient=$1) AND m.encrypted_payload IS NOT NULL
- AND m.created_at>=now()-interval '7 days' AND m.created_at<=d.linked_at
+ AND (m.retained OR m.created_at>=now()-interval '7 days') AND NOT ($1=ANY(m.hidden_by)) AND m.created_at<=d.linked_at
  AND NOT bc_blocked(m.sender,m.recipient) AND a.suspended_at IS NULL`;
 const messageId=id=>typeof id==='string'&&/^[1-9][0-9]{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n;
 export async function historyTransfer(pool,actor,b,validEncrypted){
@@ -185,4 +197,24 @@ export async function historyTransfer(pool,actor,b,validEncrypted){
   WHERE ${eligible} AND octet_length(x.box)<=octet_length(m.encrypted_payload)+64
   ON CONFLICT DO NOTHING`,[...ids,JSON.stringify(b.copies)]);
  return {saved:saved.rowCount};
+}
+
+// Lock the row so simultaneous deletions cannot leave an orphaned copy.
+export async function deleteDirect(pool,id,b){
+ if(!messageId(b.id)||!['me','everyone'].includes(b.scope))throw fail('Invalid deletion.');
+ const db=await pool.connect();
+ try{
+  await db.query('BEGIN');
+  const {rows:[row]}=await db.query(`SELECT sender,recipient,hidden_by FROM private_test_messages
+    WHERE id=$1 AND $2 IN(sender,recipient) AND NOT ($2=ANY(hidden_by)) FOR UPDATE`,[b.id,id]);
+  if(!row||(b.scope==='everyone'&&row.sender!==id))throw fail('Message unavailable.',404);
+  if(b.scope==='everyone'||row.hidden_by.length){
+   await db.query('DELETE FROM private_test_messages WHERE id=$1',[b.id]);
+  }else{
+   await db.query('UPDATE private_test_messages SET hidden_by=array_append(hidden_by,$2::uuid) WHERE id=$1',[b.id,id]);
+   await db.query('DELETE FROM bc_dm_history_copies WHERE message_id=$1 AND account_id=$2',[b.id,id]);
+  }
+  await db.query('COMMIT');
+  return {ok:true};
+ }catch(error){await db.query('ROLLBACK');throw error}finally{db.release()}
 }

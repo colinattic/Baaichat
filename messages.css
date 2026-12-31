@@ -136,3 +136,15 @@ body.messagesPage{background:#f7fafd}
 #deviceBody .browserStatus{display:block;margin-top:18px;font-size:16px;line-height:1.35;color:#0b456e}
 #deviceBody .browserStatus+p{margin-top:6px}
 #deviceBody form input{min-width:0}
+#recoveryPrompt{grid-column:1/-1;margin:6px 0 4px;padding:11px 12px;line-height:1.35;text-align:left;font-weight:650;font-size:14px;background:#eaf6ff;color:#005f9d;border-radius:12px}
+#recoveryPrompt[hidden]{display:none}
+.recoverySecret{display:block;font:650 16px/1.7 monospace;user-select:all;-webkit-user-select:all;overflow-wrap:anywhere;background:#edf6fc;border-radius:12px;padding:12px 16px}
+#deviceBody .restoreForm{display:grid;grid-template-columns:minmax(0,1fr);padding-top:6px}
+#deviceBody .restoreForm button{padding:12px}
+#deviceBody>button{margin:4px 6px 4px 0}
+.messagesPage .meta .deleteControl,#gLog article .deleteControl{font-size:10px;background:transparent;color:inherit;letter-spacing:2px;min-height:30px;min-width:35px;padding:4px;line-height:1}
+.deleteDialog{background:white;margin:auto;padding:20px;max-width:90vw;border:1px solid #e0ebf3;box-shadow:0 16px 60px #1233;border-radius:16px}
+.deleteDialog::backdrop{background:#071d345e}
+.deleteDialog p{font-weight:700;margin:0 0 14px}
+.deleteDialog button{display:block;width:100%;margin-top:8px;min-height:44px;color:#a01f3b;background:#fff2f5;padding:12px}
+.deleteDialog button:last-child{color:#004f8b;background:#edf7ff}

@@ -3,6 +3,7 @@ import {withMediaQuota} from './media-quota.mjs';
 import {randomUUID} from 'node:crypto';
 const calls=new Map();
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status})};
+const validId=x=>typeof x==='string'&&/^[1-9][0-9]{0,18}$/.test(x)&&BigInt(x)<=9223372036854775807n;
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(x);
 export async function initGroups(pool){
  await pool.query(`CREATE TABLE IF NOT EXISTS bc_groups(
@@ -15,10 +16,11 @@ export async function initGroups(pool){
  await pool.query(`CREATE TABLE IF NOT EXISTS bc_group_text(
  id bigserial PRIMARY KEY,gid uuid REFERENCES bc_groups(id) ON DELETE CASCADE,
  sender uuid REFERENCES accounts(id) ON DELETE CASCADE, envelopes jsonb NOT NULL,created_at timestamptz DEFAULT now())`);
+ await pool.query("ALTER TABLE bc_group_text ADD COLUMN IF NOT EXISTS retained boolean NOT NULL DEFAULT false");
  await pool.query('CREATE INDEX IF NOT EXISTS bc_group_recent ON bc_group_text(gid,id DESC)');
  const clean=async()=>{
-  await pool.query("DELETE FROM bc_group_text WHERE created_at<now()-interval '7 days'");
-  await pool.query("DELETE FROM bc_groups g WHERE created_at<now()-interval '7 days' AND NOT EXISTS(SELECT 1 FROM bc_members WHERE gid=g.id AND joined IS NOT NULL AND uid<>g.creator)");
+  await pool.query("DELETE FROM bc_group_text WHERE NOT retained AND created_at<now()-interval '7 days'");
+  await pool.query("DELETE FROM bc_groups g WHERE created_at<now()-interval '7 days' AND NOT EXISTS(SELECT 1 FROM bc_group_text t WHERE t.gid=g.id) AND NOT EXISTS(SELECT 1 FROM bc_members WHERE gid=g.id AND joined IS NOT NULL AND uid<>g.creator)");
  };
  await clean();setInterval(()=>clean().catch(()=>{}),3600000).unref();
 }
@@ -37,7 +39,7 @@ export async function groupAction(pool,user,b,validEncrypted,getIce){
  const uid=user.id,id=b.id,action=b.action;
  if(action==='list'){
   const {rows}=await pool.query(`SELECT g.id,g.title,owner.username AS owner,m.joined IS NULL AS invited,
-   EXISTS(SELECT 1 FROM bc_group_text t WHERE t.gid=g.id AND t.id>m.seen AND t.sender<>$1 AND t.envelopes ? $1::uuid::text AND t.created_at>now()-interval '7 days') AS unread
+   EXISTS(SELECT 1 FROM bc_group_text t WHERE t.gid=g.id AND t.id>m.seen AND t.sender<>$1 AND t.envelopes ? $1::uuid::text AND (t.retained OR t.created_at>now()-interval '7 days')) AS unread
    FROM bc_members m JOIN bc_groups g ON g.id=m.gid JOIN accounts owner ON owner.id=g.creator
    WHERE m.uid=$1 AND ${allowed} ORDER BY g.created_at DESC LIMIT 60`,[uid]);
   return {groups:rows.map(g=>({...g,online:g.invited?0:live(g.id)?.size||0}))};
@@ -82,18 +84,29 @@ export async function groupAction(pool,user,b,validEncrypted,getIce){
    WHERE g.id=$2 AND me.uid=$1 AND me.joined IS NOT NULL AND m.joined IS NOT NULL AND ${allowed}
    ORDER BY a.id`,[uid,id]);
  if(!members.length){live(id)?.delete(uid);fail('Group unavailable.',403);}
+ if(action==='delete_message'){
+  if(!validId(b.messageId)||!['me','everyone'].includes(b.scope))fail('Invalid deletion.');
+  const params=[uid,id,b.messageId];
+  const result=b.scope==='everyone'?
+   await pool.query("DELETE FROM bc_group_text WHERE sender=$1 AND gid=$2 AND id=$3 RETURNING id",params):
+   await pool.query("UPDATE bc_group_text SET envelopes=envelopes-($1::uuid::text) WHERE envelopes ? $1::uuid::text AND gid=$2 AND id=$3 RETURNING id",params);
+  if(!result.rowCount)fail('Message unavailable.',404);
+  if(b.scope==='me')await pool.query("DELETE FROM bc_group_text WHERE gid=$1 AND id=$2 AND envelopes='{}'::jsonb",[id,b.messageId]);
+  return {ok:true};
+ }
  if(action==='history'){
+  if(b.before!=null&&!validId(b.before))fail('Invalid history page.');
   const result=await pool.query(`SELECT t.id,t.sender,t.created_at,CASE WHEN octet_length(t.envelopes->>$1::text)<=9000 THEN t.envelopes->>$1::text END AS payload
-   FROM bc_group_text t WHERE t.gid=$2 AND t.envelopes ? $1::text AND t.created_at>=now()-interval '7 days'
-   AND NOT bc_blocked($1::uuid,t.sender) ORDER BY t.id DESC LIMIT 60`,[uid,id]);
-  const rows=result.rows;
+   FROM bc_group_text t WHERE t.gid=$2 AND t.envelopes ? $1::text AND (t.retained OR t.created_at>=now()-interval '7 days')
+   AND NOT bc_blocked($1::uuid,t.sender) AND ($3::bigint IS NULL OR t.id<$3) ORDER BY t.id DESC LIMIT 61`,[uid,id,b.before??null]);
+  const rows=result.rows.slice(0,60);
   if(rows.length&&b.read===true)await pool.query('UPDATE bc_members SET seen=GREATEST(seen,$3) WHERE gid=$1 AND uid=$2 AND seen<$3',[id,uid,rows[0].id]);
-  return {members,items:rows.reverse(),online:live(id)?.size||0};
+  return {members,hasMore:result.rows.length>60,items:rows.reverse(),online:live(id)?.size||0};
  }
  if(action==='payload'){
   if(typeof b.messageId!=='string'||!/^[1-9][0-9]{0,18}$/.test(b.messageId)||BigInt(b.messageId)>9223372036854775807n)fail('Invalid message.');
   const result=await pool.query(`SELECT t.envelopes->>$1::text AS payload FROM bc_group_text t JOIN bc_members m ON m.gid=t.gid AND m.uid=$1::uuid AND m.joined IS NOT NULL
-    JOIN accounts a ON a.id=t.sender WHERE t.gid=$2 AND t.id=$3 AND t.envelopes ? $1::text AND t.created_at>=now()-interval '7 days' AND a.suspended_at IS NULL AND NOT bc_blocked($1::uuid,t.sender)`,[uid,id,b.messageId]);
+    JOIN accounts a ON a.id=t.sender WHERE t.gid=$2 AND t.id=$3 AND t.envelopes ? $1::text AND (t.retained OR t.created_at>=now()-interval '7 days') AND a.suspended_at IS NULL AND NOT bc_blocked($1::uuid,t.sender)`,[uid,id,b.messageId]);
   if(!result.rows[0]?.payload)fail('Attachment unavailable.',404);
   return result.rows[0];
  }
@@ -102,8 +115,8 @@ export async function groupAction(pool,user,b,validEncrypted,getIce){
   if(!sender?.key||![sender.key,...sender.linked].includes(from)||members.length<2||!b.copies||Object.keys(b.copies).length!==members.length||
    members.some(m=>!m.key||!validDelivery(b.copies[m.id],from,[m.key,...m.linked],validEncrypted,!sender.linked.length&&!m.linked.length)||b.copies[m.id].length>960000))fail('Members changed. Refresh and try again.');
   const serialized=JSON.stringify(b.copies);
-  const result=await withMediaQuota(pool,uid,Buffer.byteLength(serialized)+100,db=>db.query(`INSERT INTO bc_group_text(gid,sender,envelopes)
-   SELECT $1,$2,$3::jsonb WHERE NOT EXISTS(SELECT 1 FROM bc_members m WHERE m.gid=$1 AND m.joined IS NOT NULL
+  const result=await withMediaQuota(pool,uid,Buffer.byteLength(serialized)+100,db=>db.query(`INSERT INTO bc_group_text(gid,sender,envelopes,retained)
+   SELECT $1,$2,$3::jsonb,true WHERE NOT EXISTS(SELECT 1 FROM bc_members m WHERE m.gid=$1 AND m.joined IS NOT NULL
     AND m.uid<>$2 AND NOT bc_can_contact($2,m.uid,'dm'))
    AND NOT EXISTS(SELECT 1 FROM bc_members m WHERE m.gid=$1 AND m.joined IS NOT NULL
      AND to_jsonb(bc_linked_keys(m.uid)) IS DISTINCT FROM ($5::jsonb->(m.uid::text)))

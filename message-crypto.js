@@ -1,5 +1,5 @@
 'use strict';
-/* Experimental browser-to-browser encrypted messaging. Static device ECDH keys; no ratchet or recovery. */
+/* Experimental browser-to-browser encrypted messaging. Static device ECDH keys; no ratchet. Optional recovery uses its own approved device. */
 globalThis.BaaiCrypto=(()=>{
  const subtle=globalThis.crypto?.subtle,enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
  const b64=bytes=>{const a=new Uint8Array(bytes);let s='';for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192));return btoa(s);};
@@ -41,10 +41,10 @@ globalThis.BaaiCrypto=(()=>{
   }
  }
  // Recovery is read-only. A failed read must never replace an existing key.
- async function savedIdentity(id){return read('own:'+id)}
+ async function savedIdentity(id){return (await read('restored:'+id))||read('own:'+id)}
  async function write(key,value,add=false){const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('keys','readwrite');const s=t.objectStore('keys');(add?s.add(value,key):s.put(value,key));t.oncomplete=()=>resolve();t.onabort=()=>reject(t.error||Error('Key storage failed'));});}
  async function generate(){const keys=await subtle.generateKey({name:'ECDH',namedCurve:'P-256'},false,['deriveBits']);return {privateKey:keys.privateKey,publicKey:b64(await subtle.exportKey('spki',keys.publicKey))};}
- async function identity(id){const k='own:'+id;let own=await read(k);if(!own){const fresh=await generate();try{await write(k,fresh,true);own=fresh;}catch(e){own=await read(k);if(!own)throw e;}}return own;}
+ async function identity(id){const k='own:'+id;let own=await savedIdentity(id);if(!own){const fresh=await generate();try{await write(k,fresh,true);own=fresh;}catch(e){own=await read(k);if(!own)throw e;}}return own;}
  async function shared(own,peerKey){const remote=await subtle.importKey('spki',un64(peerKey),{name:'ECDH',namedCurve:'P-256'},false,[]);const secret=await subtle.deriveBits({name:'ECDH',public:remote},own.privateKey,256);const key=await subtle.importKey('raw',secret,'HKDF',false,['deriveKey']);new Uint8Array(secret).fill(0);return key;}
  const devices=(primary,linked=[])=>[primary,...[...linked].sort()];
  function roster(own){return devices(own.primary||own.publicKey,own.linked)}
@@ -115,5 +115,49 @@ globalThis.BaaiCrypto=(()=>{
   const bytes=un64(await open(await shared(own,e.from),'wrap:'+sender+':'+e.from,recipient+':'+own.publicKey,wrap.box));
   try{return await open(await importSecret(bytes),sender,recipient,e.body)}finally{bytes.fill(0)}
  }
- return {b64,un64,generate,identity,savedIdentity,shared,contact,verify,seal,open,deliver,receive,roster,known};
+
+ // Recovery is a separate, explicitly approved messaging device. Never export
+ // the original browser key or derive a secret from a login credential.
+ const curve={name:'ECDH',namedCurve:'P-256'};
+ const recoveryAAD=(id,primary,key)=>enc.encode(JSON.stringify(['BaaiChat recovery v1',id,primary,key]));
+ async function recoveryKey(code,usage){
+  const hex=code.replace(/[ -]/g,'').toUpperCase();
+  if(!/^[A-F0-9]{32}$/.test(hex))throw Error('Enter all 32 characters of your message recovery code.');
+  const bytes=Uint8Array.from(hex.match(/../g),pair=>parseInt(pair,16));
+  try{return await subtle.importKey('raw',bytes,'AES-GCM',false,[usage])}finally{bytes.fill(0)}
+ }
+ async function createBackup(id,primary){
+  const pair=await subtle.generateKey(curve,true,['deriveBits']);
+  const key=b64(await subtle.exportKey('spki',pair.publicKey));
+  const code=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('').toUpperCase().match(/..../g).join('-');
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const encrypted=await subtle.wrapKey('pkcs8',pair.privateKey,await recoveryKey(code,'wrapKey'),
+   {name:'AES-GCM',iv,additionalData:recoveryAAD(id,primary,key)});
+  return {code,key,recovery_box:'v1.'+b64(iv)+'.'+b64(encrypted)};
+ }
+ async function openBackup(id,primary,device,code){
+  const secret=await recoveryKey(code,'unwrapKey');
+  try{
+   const [v,iv,wrapped,...extra]=device.recovery_box.split('.');
+   if(v!=='v1'||extra.length||un64(iv).length!==12)throw Error();
+   const privateKey=await subtle.unwrapKey('pkcs8',un64(wrapped),secret,
+    {name:'AES-GCM',iv:un64(iv),additionalData:recoveryAAD(id,primary,device.key)},curve,false,['deriveBits']);
+   return {privateKey,publicKey:device.key};
+  }catch{throw Error('Could not restore. Check your recovery code and account.')}
+ }
+ async function saveRestored(id,expected,restored){
+  // Never replace the original key, even when another tab signs in during recovery.
+  const d=await db();
+  await new Promise((resolve,reject)=>{
+   const tx=d.transaction('keys','readwrite'),keys=tx.objectStore('keys');
+   const own=keys.get('own:'+id),prior=keys.get('restored:'+id);
+   prior.onsuccess=()=>{
+    if((prior.result||own.result)?.publicKey!==expected){tx.abort();return}
+    keys.put(restored,'restored:'+id);
+   };
+   tx.oncomplete=resolve;
+   tx.onabort=()=>reject(Error('Could not save this key. Refresh Messages and try again.'));
+  });
+ }
+ return {createBackup,openBackup,saveRestored,b64,un64,generate,identity,savedIdentity,shared,contact,verify,seal,open,deliver,receive,roster,known};
 })();
