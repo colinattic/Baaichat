@@ -65,7 +65,7 @@ function phone(overrides={}){
  return {state,$};
 }
 
-test('Unlinked phones can start approval by the draft and then send it explicitly',()=>{
+test('Explicitly removed phones can start approval by the draft and then send it explicitly',()=>{
  let opened=0;
  const {state,$}=phone({needsLink:true});
  $('deviceButton').click=()=>opened++;
@@ -101,4 +101,32 @@ test('Phone actions distinguish connection errors from approval and verification
  $('linkHere').onclick();
  assert.equal($('securityDetails').open,true);
  assert.equal($('body').value,'Unsent draft');
+});
+
+test('A new signed-in browser can send a direct message without linking or modifying group keys',()=>{
+ const {state,$}=phone({directOnly:true,needsLink:false});
+ const self={primary_key:'original',linked:['linked'],direct:['linked','other-session']};
+ const device=state.directIdentity({publicKey:'phone'},self);
+ assert.deepEqual([...device.linked],['linked','other-session','phone']);
+ assert.deepEqual(self.linked,['linked']);
+ assert.equal(state.directIdentity({publicKey:'removed'},{...self,removed:true}),null);
+ state.currentCrypto={local:device,review:false};
+ state.encryptionLabel();
+ assert.equal($('send').disabled,false);
+ assert.equal($('send').hidden,false);
+ assert.equal($('linkHere').hidden,true);
+});
+
+test('A send-time key can read a past row without becoming a permanent delivery target',()=>{
+ const state={};
+ vm.runInNewContext(source.slice(source.indexOf('function messageReader('),source.indexOf('async function decryptRow(')),state);
+ const ctx={knownMine:['a'],knownTheirs:['b'],theirs:['b']};
+ const past=state.messageReader(ctx,false,'phone');
+ assert.deepEqual([...past.knownTheirs],['b','phone']);
+ assert.deepEqual(ctx.knownTheirs,['b']);
+ assert.deepEqual(past.theirs,['b']);
+ for(const status of [{review:true},{verified:true}]){
+  const trusted={...ctx,...status};
+  assert.equal(state.messageReader(trusted,false,'unknown'),trusted);
+ }
 });

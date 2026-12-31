@@ -35,6 +35,9 @@ const alertStreams=new Map();
 function wakeTabs(id){
  for(const stream of alertStreams.get(id)||[])if(!stream.destroyed)stream.write('data: check\n\n');
 }
+function wakeChat(id){
+ for(const stream of alertStreams.get(id)||[])if(!stream.destroyed)stream.write('event: chat\ndata: refresh\n\n');
+}
 async function watchCalls(req,res){
  if(req.headers['sec-fetch-site']!=='same-origin')return res.writeHead(403).end();
  const actor=await user(req);
@@ -247,9 +250,12 @@ if(path==='/api/messages'){
      else{if(typing.size>=10000&&!typing.has(key))return json(res,429,{error:'Typing service busy'});typing.set(key,Date.now()+6500);}
      return json(res,200,{ok:true});
    }
-   const result=await messages(caller,b,req.headers['user-agent']);
+   const result=await messages(caller,b,req.headers['user-agent'],req);
    if(b.action==='history')result.typing=(typing.get(typingKey(b.username.trim().toLowerCase(),caller.username))||0)>Date.now()&&await canContact(result.contact.id,caller.id,'dm');
-   if(b.action==='send')typing.delete(typingKey(caller.username,b.username.trim().toLowerCase()));
+   if(b.action==='send'){
+    typing.delete(typingKey(caller.username,b.username.trim().toLowerCase()));
+    wakeChat(b.recipientId);wakeChat(caller.id);
+   }
    return json(res,200,result);
  }catch(e){return json(res,e.status||503,{error:e.status?e.message:'Messaging unavailable'});}
 }

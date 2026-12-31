@@ -119,3 +119,7 @@ body.messagesPage{background:#f7fafd}
  #composer #body{padding-inline:8px;max-height:76px}
  #securityDetails[open]{max-height:31dvh;overflow:auto}
 }
+
+#history .priorDevice{align-self:center;max-width:100%;align-items:center}
+#history .priorDevice .bubble{background:transparent;color:#526678;border:0;padding:7px 0;font-size:12px;line-height:1.4;text-align:center}
+#history .priorDevice .meta,#history .priorDevice+.priorDevice{display:none}

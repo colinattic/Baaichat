@@ -11,6 +11,9 @@ export async function initMessageDevices(pool){
   account_id uuid REFERENCES accounts(id) ON DELETE CASCADE, device_key text NOT NULL,
   label text NOT NULL, linked_at timestamptz, code_hash text, expires_at timestamptz,
   PRIMARY KEY(account_id,device_key))`);
+ await pool.query(`CREATE TABLE IF NOT EXISTS bc_dm_removed(
+  account_id uuid REFERENCES accounts(id) ON DELETE CASCADE,device_key text NOT NULL,
+  PRIMARY KEY(account_id,device_key))`);
  await pool.query(`CREATE TABLE IF NOT EXISTS bc_device_challenges(
   account_id uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
   proof_hash text NOT NULL, primary_key text NOT NULL, device_key text NOT NULL,
@@ -19,6 +22,26 @@ export async function initMessageDevices(pool){
    SELECT ARRAY(SELECT device_key FROM bc_message_devices WHERE account_id=uid AND linked_at IS NOT NULL ORDER BY device_key)
  $$`);
 }
+// Signing in is sufficient to initiate a DM. Only a successful send enrolls
+// this session for replies from that peer. Groups use bc_linked_keys only.
+export async function initDirectSessions(pool){
+ await pool.query(`CREATE TABLE IF NOT EXISTS bc_dm_sessions(
+  session_hash varchar(64) REFERENCES sessions(token_hash) ON DELETE CASCADE,
+  peer_id uuid REFERENCES accounts(id) ON DELETE CASCADE, device_key text NOT NULL,
+  PRIMARY KEY(session_hash,peer_id))`);
+ await pool.query(`CREATE INDEX IF NOT EXISTS bc_dm_peer ON bc_dm_sessions(peer_id,session_hash)`);
+ await pool.query(`CREATE OR REPLACE FUNCTION bc_dm_keys(owner_id uuid,other_id uuid)
+ RETURNS text[] LANGUAGE sql STABLE AS $$
+  SELECT ARRAY(
+   SELECT unnest(bc_linked_keys(owner_id))
+   UNION
+   SELECT d.device_key FROM bc_dm_sessions d JOIN sessions s ON s.token_hash=d.session_hash
+   WHERE s.account_id=owner_id AND d.peer_id=other_id AND s.expires_at>now()
+     AND NOT EXISTS(SELECT 1 FROM bc_dm_removed r WHERE r.account_id=owner_id AND r.device_key=d.device_key)
+   ORDER BY 1)
+ $$`);
+}
+
 export async function deviceAction(pool,actor,b,label,validKey){
  const id=actor.id;
  if(b.action==='device_status'){
@@ -66,7 +89,9 @@ export async function deviceAction(pool,actor,b,label,validKey){
     const link=await db.query(`UPDATE bc_message_devices SET linked_at=now(),code_hash=NULL,expires_at=NULL
      WHERE account_id=$1 AND device_key=$2 AND code_hash=$3 AND expires_at>now()`,[id,proof.device_key,proof.code_hash]);
     if(!link.rowCount)throw invalid();
+    await db.query('DELETE FROM bc_dm_removed WHERE account_id=$1 AND device_key=$2',[id,proof.device_key]);
    }else{
+    await db.query('INSERT INTO bc_dm_removed(account_id,device_key) VALUES($1,$2) ON CONFLICT DO NOTHING',[id,proof.device_key]);
     await db.query('DELETE FROM bc_message_devices WHERE account_id=$1 AND device_key=$2',[id,proof.device_key]);
    }
    result={ok:true};

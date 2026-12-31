@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {initMessageDevices,deviceAction,validDelivery} from '../message-devices.mjs';
+import {initMessageDevices,initDirectSessions,deviceAction,validDelivery} from '../message-devices.mjs';
 
 const C=globalThis.BaaiCrypto;
 const v1=box=>JSON.parse(box).v===1;
@@ -74,6 +74,39 @@ test('Link and remove require the original browser, a live code and one-time app
   await call('device_confirm',removal);
   assert.equal((await call('device_status')).devices.length,0);
   await assert.rejects(call('device_challenge',{operation:'link',...fresh}),/invalid/);
+ }finally{
+  try{await pool.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE')}finally{await pool.end()}
+ }
+});
+
+test('Direct replies are scoped to the peer and end on expiry, removal or sign-out',
+ {skip:!process.env.BC_DEVICES_TEST_DB},async()=>{
+ const {Pool}=await import('pg');
+ const pool=new Pool({connectionString:process.env.BC_DEVICES_TEST_DB,max:1});
+ const schema='test_replies_'+randomUUID().replaceAll('-','');
+ const a=randomUUID(),b=randomUUID(),c=randomUUID();
+ const keys=async peer=>(await pool.query('SELECT bc_dm_keys($1,$2) AS keys',[a,peer])).rows[0].keys;
+ try{
+  await pool.query('CREATE SCHEMA '+schema);
+  await pool.query('SET search_path TO '+schema);
+  await pool.query(`CREATE TABLE accounts(id uuid PRIMARY KEY);
+    CREATE TABLE sessions(token_hash varchar(64) PRIMARY KEY,account_id uuid,expires_at timestamptz)`);
+  await initMessageDevices(pool);
+  await initDirectSessions(pool);
+  await initDirectSessions(pool);
+  await pool.query('INSERT INTO accounts VALUES($1),($2),($3)',[a,b,c]);
+  await pool.query("INSERT INTO sessions VALUES('s',$1,now()+interval '1 hour')",[a]);
+  await pool.query("INSERT INTO bc_dm_sessions VALUES('s',$1,'phone')",[b]);
+  assert.deepEqual(await keys(b),['phone']);
+  assert.deepEqual(await keys(c),[]);
+  assert.deepEqual((await pool.query('SELECT bc_linked_keys($1) AS keys',[a])).rows[0].keys,[]);
+  await pool.query("UPDATE sessions SET expires_at=now()-interval '1 minute'");
+  assert.deepEqual(await keys(b),[]);
+  await pool.query("UPDATE sessions SET expires_at=now()+interval '1 hour'");
+  await pool.query("INSERT INTO bc_dm_removed VALUES($1,'phone')",[a]);
+  assert.deepEqual(await keys(b),[]);
+  await pool.query('DELETE FROM sessions');
+  assert.equal((await pool.query('SELECT * FROM bc_dm_sessions')).rowCount,0);
  }finally{
   try{await pool.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE')}finally{await pool.end()}
  }

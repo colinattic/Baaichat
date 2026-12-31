@@ -10,15 +10,15 @@ let ownKey=null,ownError='',currentCrypto=null,cryptoPeer=null,sendBusy=false,ob
 const C=globalThis.BaaiCrypto;
 let browserIdentity=null,deviceTimer,deviceBusy=false,deviceRun=0;
 const deviceDialog=$('deviceDialog');
-let needsLink=false,keyBusy=false,historyError='';
+let needsLink=false,directOnly=false,keyBusy=false,historyError='';
 function showDeviceButton(){
- $('deviceButton').textContent=ownKey?'Devices':needsLink?'Link browser':'Retry setup';
+ $('deviceButton').textContent=ownKey||directOnly?'Devices':needsLink?'Link browser':'Retry setup';
  $('deviceButton').disabled=keyBusy;
- $('deviceButton').classList.toggle('needsLink',!ownKey);
+ $('deviceButton').classList.toggle('needsLink',needsLink);
 }
 function useRegistration(primary,linked){
  ownKey={...browserIdentity,primary,linked};
- needsLink=false;ownError='';showDeviceButton();
+ needsLink=false;directOnly=false;ownError='';showDeviceButton();
 }
 async function registerBrowser(){
  if(keyBusy)return;
@@ -26,8 +26,10 @@ async function registerBrowser(){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
  try{
   browserIdentity=await C.identity(me.id);
-  const keys=await api('key_register',{key:browserIdentity.publicKey},controller.signal);
-  useRegistration(keys.primary,keys.linked);
+  const keys=await api('key_register',{key:browserIdentity.publicKey,direct:true},controller.signal);
+  if(keys.directOnly){
+   directOnly=true;needsLink=false;ownError='';
+  }else useRegistration(keys.primary,keys.linked);
  }catch(e){
   ownKey=null;needsLink=!!browserIdentity&&e.status===409;
   ownError=needsLink?'Link this browser to send and receive new messages.':
@@ -81,6 +83,7 @@ async function deviceView(){
  const primary=state.primary===mine,linked=state.devices.find(d=>d.key===mine);
  const note=text=>{const p=document.createElement('p');p.textContent=text;box.append(p)};
  if(!primary&&!linked){
+  if(directOnly)note('You can send direct messages here. New replies come to this browser for chats you start or reply to while signed in. Linking is optional for access to other new chats and groups.');
   note('On the browser where messaging already works, open Messages → Devices. Enter the code from this screen. Never share it.');
   note('Only new messages will appear here. If you opened BaaiChat inside another app, you can also switch to the browser you used before.');
   box.append(deviceButton('Get linking code',async()=>{
@@ -115,7 +118,7 @@ async function deviceView(){
   useRegistration(state.primary,state.devices.map(d=>d.key));
   deviceDialog.close();void refreshHistory();return;
  }
- note(primary?'This is your original browser. To link another browser, sign in there and choose Messages → Link browser.':'This browser is linked. Manage devices from your original browser.');
+ note(primary?'This is your original browser. Optional linking for all new chats is available in Messages → Devices on the other browser.':'This browser is linked. Manage devices from your original browser.');
  if(primary){
   const form=document.createElement('form'),field=document.createElement('input'),submit=document.createElement('button');
   field.type='text';field.autocomplete='off';field.maxLength=11;field.placeholder='XXXXX XXXXX';field.setAttribute('aria-label','Linking code');
@@ -136,18 +139,18 @@ async function deviceView(){
   if(primary)row.append(deviceButton('Remove',()=>authorizeDevice('remove',{key:d.key})));
   box.append(row);
  }
- note('Only new messages reach linked browsers. Keep the original browser and its site data to access earlier chats and manage links.');
+ note('Signed-in sessions can start direct chats and receive replies. Sign out unused sessions in Account security. Keep this browser to read earlier chats.');
 }
 $('deviceButton').onclick=()=>{
  if(deviceBusy||keyBusy)return;
- if(!ownKey&&!needsLink){void retryMessaging();return}
+ if(!ownKey&&!needsLink&&!directOnly){void retryMessaging();return}
  $('deviceBody').textContent='Checking devices…';deviceDialog.showModal();void deviceWork(deviceView);
 };
 
 function sendState(){
  if(currentCrypto?.review)return ['Your contact’s safety code changed. Compare codes before sending.','Verify'];
  if(currentCrypto)return null;
- if(needsLink)return ['Link this browser to send and receive new messages.','Link browser'];
+ if(needsLink)return ['This browser was removed. Get approval to use it again.','Link browser'];
  if(ownError||keyError||historyError)return [ownError||keyError||historyError,'Retry'];
  return ['Setting up secure messaging…','Connecting…',true];
 }
@@ -183,15 +186,25 @@ $('linkHere').onclick=()=>{
  }
  void retryMessaging();
 };
-async function prepareEncryption(other,version){if(!ownKey||!other?.key){
- keyError=ownKey?'Ask @'+peer+' to open Messages once to set up encryption. This chat will update automatically.':'';
+// Project this browser into this one conversation. The server adds a reply
+// route only after it has accepted an encrypted send from this session.
+function directIdentity(identity,self){
+ if(!identity||!self?.primary_key||self.removed)return null;
+ const linked=new Set(self.direct||self.linked);
+ if(self.primary_key!==identity.publicKey)linked.add(identity.publicKey);
+ return {...identity,primary:self.primary_key,linked:[...linked].sort()};
+}
+async function prepareEncryption(other,version,self){
+ const local=directIdentity(browserIdentity,self);
+ if(!local||!other?.key){
+ keyError=local?'Ask @'+peer+' to open Messages once to set up encryption. This chat will update automatically.':'';
  currentCrypto=null;cryptoPeer=null;encryptionLabel();return;
-}const fingerprint=JSON.stringify([other.key,other.linked,ownKey.linked]);
-if(currentCrypto&&cryptoPeer===fingerprint)return;try{const next=await C.contact(me.id,ownKey,other);if(version!==threadVersion)return;currentCrypto=next;cryptoPeer=fingerprint;keyError='';encryptionLabel();}catch(e){if(version!==threadVersion)return;currentCrypto=null;cryptoPeer=null;keyError=e.message;encryptionLabel();}}
+}const fingerprint=JSON.stringify([other.id,other.key,other.linked,local.primary,local.linked]);
+if(currentCrypto&&cryptoPeer===fingerprint)return;try{const next=await C.contact(me.id,local,other);next.local=local;if(version!==threadVersion)return;currentCrypto=next;cryptoPeer=fingerprint;keyError='';encryptionLabel();}catch(e){if(version!==threadVersion)return;currentCrypto=null;cryptoPeer=null;keyError=e.message;encryptionLabel();}}
 $('verifyContact').onclick=async()=>{const ctx=currentCrypto,version=threadVersion;if(!ctx)return;try{await C.verify(ctx);if(version===threadVersion&&ctx===currentCrypto){encryptionLabel();for(const row of $('history').querySelectorAll('[data-decoded="failed"]'))row.remove();lastSignature='';await refreshHistory();}}catch(e){$('encryptionStatus').textContent=e.message;}};
 function clearEncryptedView(){historyError='';$('securityDetails').open=false;keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
 function validMime(mime){return typeof mime==='string'&&/^audio\/(webm|ogg|mp4|mpeg|wav|x-m4a|aac)(;[^\r\n]{1,100})?$/i.test(mime);}
-async function sendEncrypted(name,ctx,value,signal){if(!ctx)throw Error('Both participants must enable encryption first.');const encrypted=await C.deliver(ownKey,ctx,me.id,ctx.id,value);if(encrypted.length>3800000)throw Error('Attachment exceeds the encrypted size limit.');return api('send',{username:name,encrypted,senderId:me.id,recipientId:ctx.id,senderKey:ownKey.publicKey,recipientKey:ctx.pinnedKey},signal);}
+async function sendEncrypted(name,ctx,value,signal){if(!ctx)throw Error('Both participants must enable encryption first.');const encrypted=await C.deliver(ctx.local,ctx,me.id,ctx.id,value);if(encrypted.length>3800000)throw Error('Attachment exceeds the encrypted size limit.');return api('send',{username:name,encrypted,senderId:me.id,recipientId:ctx.id,senderKey:ctx.local.publicKey,direct:true,recipientKey:ctx.pinnedKey},signal);}
 
 let typingTimer,typingPeer='',lastTypingSent=0,typingQueue=Promise.resolve();
 function publishTyping(name,active){typingQueue=typingQueue.catch(()=>{}).then(()=>api('typing',{username:name,active})).catch(()=>{});}
@@ -220,8 +233,22 @@ function openThread(name){stopTyping();cancelRecording();clearEncryptedView();sh
 $('back').onclick=()=>{stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer='';threadVersion++;clearTimeout(seenTimer);lastSeen.clear();$('workspace').classList.remove('chat-open');$('thread').hidden=true;$('empty').hidden=false;renderContacts();void refresh();};
 function receipt(row,m){const meta=row.querySelector('.meta');if(!meta||!m.mine)return;let ticks=meta.querySelector('.ticks');if(!ticks){ticks=document.createElement('span');ticks.className='ticks';ticks.textContent='✓✓';ticks.setAttribute('role','img');meta.append(ticks);}ticks.classList.toggle('seen',!!m.read_at);ticks.setAttribute('aria-label',m.read_at?'Seen by recipient':'Sent');ticks.title=m.read_at?'Seen at '+new Date(m.read_at).toLocaleString():'Sent';let seen=meta.querySelector('.seen-label');if(m.read_at&&!seen){seen=document.createElement('span');seen.className='seen-label';seen.textContent='Seen';meta.append(seen);}}
 function markReadable(row,m){if(!m.mine&&!m.read_at&&!lastSeen.has(String(m.id)))row.dataset.unread='true';scheduleSeen();}
-async function decryptRow(row,m,version){if(!currentCrypto||row.dataset.loading==='true'||row.dataset.decoded==='true'||pendingDecrypt>=3)return;const ctx=currentCrypto;row.dataset.loading='true';pendingDecrypt++;const bubble=row.querySelector('.bubble');try{const r=await api('payload',{id:String(m.id)});const value=await C.receive(ownKey,ctx,m.mine?me.id:ctx.id,m.mine?ctx.id:me.id,r.payload,m.mine);if(version!==threadVersion||!row.isConnected)return;if(value.type==='text'&&typeof value.text==='string'&&value.text.length<=2000){bubble.textContent=value.text;}else if(value.type==='voice'&&validMime(value.mime)&&typeof value.data==='string'&&value.data.length<=470000){const bytes=C.un64(value.data);if(bytes.length>350000)throw Error('Voice message is too large');const url=URL.createObjectURL(new Blob([bytes],{type:value.mime}));urls.add(url);bubble.replaceChildren(document.createTextNode('Voice message'));const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.src=url;bubble.append(audio);}else if(value.type==='attachment'){bubble.replaceChildren();BaaiFiles.render(value,bubble,urls);}else throw Error('Unsupported encrypted message');row.dataset.decoded='true';markReadable(row,m);}catch(e){if(version===threadVersion&&row.isConnected){bubble.textContent=e.message==='Earlier device'?'This message predates linking. Open it on the original browser.':'Unable to decrypt this message.';row.dataset.decoded='failed';}}finally{pendingDecrypt--;row.dataset.loading='false';}}
-function hydrateVisible(){if(!currentCrypto||document.hidden)return;const box=$('history'),r=box.getBoundingClientRect();for(const row of box.querySelectorAll('[data-encrypted=true]')){if(!row._message||row._message.large||row.dataset.decoded||row.dataset.loading==='true')continue;const b=row.getBoundingClientRect();if(b.bottom>=r.top-160&&b.top<=r.bottom+160)void decryptRow(row,row._message,threadVersion);}}
+// A signed-out sender may no longer be in the active delivery list. Use
+// the send-time key for this row only, never for a future message.
+function messageReader(ctx,mine,sessionSender){
+ if(!sessionSender||(!mine&&(ctx.verified||ctx.review)))return ctx;
+ const field=mine?'knownMine':'knownTheirs';
+ return {...ctx,[field]:[...ctx[field],sessionSender]};
+}
+async function decryptRow(row,m,version){if(!currentCrypto||row.dataset.loading==='true'||row.dataset.decoded==='true'||pendingDecrypt>=3)return;const ctx=currentCrypto;row.dataset.loading='true';pendingDecrypt++;const bubble=row.querySelector('.bubble');try{const r=await api('payload',{id:String(m.id)});const readContext=messageReader(ctx,m.mine,r.sessionSender);const value=await C.receive(ctx.local,readContext,m.mine?me.id:ctx.id,m.mine?ctx.id:me.id,r.payload,m.mine);if(version!==threadVersion||!row.isConnected)return;if(value.type==='text'&&typeof value.text==='string'&&value.text.length<=2000){bubble.textContent=value.text;}else if(value.type==='voice'&&validMime(value.mime)&&typeof value.data==='string'&&value.data.length<=470000){const bytes=C.un64(value.data);if(bytes.length>350000)throw Error('Voice message is too large');const url=URL.createObjectURL(new Blob([bytes],{type:value.mime}));urls.add(url);bubble.replaceChildren(document.createTextNode('Voice message'));const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.src=url;bubble.append(audio);}else if(value.type==='attachment'){bubble.replaceChildren();BaaiFiles.render(value,bubble,urls);}else throw Error('Unsupported encrypted message');row.dataset.decoded='true';markReadable(row,m);}catch(e){if(version===threadVersion&&row.isConnected){if(e.message==='Earlier device'){
+ row.classList.add('priorDevice');
+ bubble.textContent='Earlier messages are on your other browser.';
+}else bubble.textContent='Unable to decrypt this message.';
+row.dataset.decoded='failed';}}finally{
+ pendingDecrypt--;row.dataset.loading='false';
+ if(row.isConnected&&version===threadVersion)requestAnimationFrame(hydrateVisible);
+}}
+function hydrateVisible(){if(!currentCrypto||document.hidden)return;const box=$('history'),r=box.getBoundingClientRect();for(const row of box.querySelectorAll('[data-encrypted=true]')){if(pendingDecrypt>=3)break;if(!row._message||row._message.large||row.dataset.decoded||row.dataset.loading==='true')continue;const b=row.getBoundingClientRect();if(b.bottom>=r.top-160&&b.top<=r.bottom+160)void decryptRow(row,row._message,threadVersion);}}
 function renderHistory(items){const box=$('history');
  // An unlinked browser cannot open encrypted rows. Keep the draft and any readable legacy messages.
  if(!currentCrypto&&items.some(m=>m.encrypted)){
@@ -252,7 +279,7 @@ async function refreshHistory(){
  if(!peer||document.hidden||pendingText?.version===threadVersion)return;
  const version=threadVersion,name=peer,requestId=++historyRequest;
  try{
- const r=await api('history',{username:name});
+ const r=await api('history',{username:name,device:browserIdentity?.publicKey});
  if(version!==threadVersion||requestId!==historyRequest)return;
  historyError='';
  if(r.self&&browserIdentity){
@@ -262,12 +289,16 @@ async function refreshHistory(){
     useRegistration(primary,linked);
     if(deviceDialog.open)deviceDialog.close();
    }else ownKey.linked=linked;
-  }else if(primary&&(ownKey||!needsLink)){
-   ownKey=null;needsLink=true;ownError='This browser is not linked.';
-   clearEncryptedView();$('history').replaceChildren();showDeviceButton();
+  }else if(primary){
+   if(r.self.removed&&!needsLink){
+    ownKey=null;needsLink=true;directOnly=false;ownError='This browser was removed.';
+    clearEncryptedView();$('history').replaceChildren();showDeviceButton();
+   }else if(!r.self.removed&&!directOnly){
+    ownKey=null;needsLink=false;directOnly=true;ownError='';showDeviceButton();
+   }
   }
  }
-await prepareEncryption(r.contact,version);if(version!==threadVersion||requestId!==historyRequest)return;redMark($('peer'),r.contact.red_verified,r.contact.verification);renderHistory(r.messages);showTyping(r.typing===true);$('threadStatus').textContent=sendError;
+await prepareEncryption(r.contact,version,r.self);if(version!==threadVersion||requestId!==historyRequest)return;redMark($('peer'),r.contact.red_verified,r.contact.verification);renderHistory(r.messages);showTyping(r.typing===true);$('threadStatus').textContent=sendError;
  }catch(e){if(version===threadVersion&&requestId===historyRequest){
  historyError=e.message||'Couldn’t load this conversation.';
  if(!currentCrypto)encryptionLabel();
@@ -335,6 +366,34 @@ const fileUI=BaaiFiles.setup({
   finally{sendBusy=false;encryptionLabel();}
  }
 });
-(async()=>{try{const r=await request('/api/account','me');me=r.user;if(!me){$('loginNeeded').hidden=false;window.bcAuthNavigation.requireSignIn();return;}window.rtAccount(me);redMark($('identity'),me.red_verified,me.verification);await registerBrowser();$('workspace').hidden=false;renderContacts();await refresh();const requested=new URLSearchParams(location.search).get('to');if(requested&&/^[a-z0-9_]{3,32}$/.test(requested)){try{const result=await api('find',{username:requested});openThread(result.contact.username);}catch(e){$('sidebarStatus').textContent=e.message;}}setInterval(refresh,3000);}catch{$('loginNeeded').hidden=false;}})();
+(async()=>{try{const r=await request('/api/account','me');me=r.user;if(!me){$('loginNeeded').hidden=false;window.bcAuthNavigation.requireSignIn();return;}window.rtAccount(me);redMark($('identity'),me.red_verified,me.verification);await registerBrowser();$('workspace').hidden=false;renderContacts();await refresh();const requested=new URLSearchParams(location.search).get('to');if(requested&&/^[a-z0-9_]{3,32}$/.test(requested)){try{const result=await api('find',{username:requested});openThread(result.contact.username);}catch(e){$('sidebarStatus').textContent=e.message;}}watchMessages();}catch{$('loginNeeded').hidden=false;}})();
 
 
+
+// Events carry no chat content. The normal authenticated endpoint checks
+// permissions again. Polling covers background tabs and network interruptions.
+function watchMessages(){
+ let stream,timer,queued=false;
+ const updates=()=>{
+  if(document.hidden)return;
+  if(polling||pendingText){
+   if(!queued){queued=true;setTimeout(()=>{queued=false;updates()},180)}
+   return;
+  }
+  void refresh();
+ };
+ const stop=()=>{stream?.close();stream=null;clearInterval(timer)};
+ const start=()=>{
+  stop();
+  if(document.hidden)return;
+  if(window.EventSource){
+   stream=new EventSource('/api/call-watch');
+   stream.addEventListener('chat',updates);
+  }
+  timer=setInterval(updates,3000);
+ };
+ document.addEventListener('visibilitychange',()=>{start();updates()});
+ window.addEventListener('pagehide',stop);
+ window.addEventListener('pageshow',e=>{if(e.persisted){start();updates()}});
+ start();
+}

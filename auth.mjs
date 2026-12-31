@@ -1,4 +1,4 @@
-import {initMessageDevices,deviceAction,validDelivery} from './message-devices.mjs';
+import {initDirectSessions,initMessageDevices,deviceAction,validDelivery} from './message-devices.mjs';
 import {initializeRecovery,pruneRecovery,createRecoveryService,createResendDelivery,normalizeEmail} from './recovery.mjs';
 import {initializeOnboarding,validateRegistration,createAccount} from './onboarding.mjs';
 import {initializeSecurity,pruneSecurityEvents,deviceLabel,issueSession,securityAction} from './security.mjs';
@@ -50,6 +50,7 @@ await initializeVerification(pool);
 await initMessageDevices(pool);
 await initializeSupport(pool);
 await pool.query('CREATE TABLE IF NOT EXISTS sessions (token_hash varchar(64) PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL)');
+await initDirectSessions(pool);
 await initializeSecurity(pool);
 await initializeOnboarding(pool);
 await initializeRecovery(pool);
@@ -58,6 +59,7 @@ await pool.query('CREATE INDEX IF NOT EXISTS sessions_expiration ON sessions (ex
 await pool.query("CREATE TABLE IF NOT EXISTS private_test_messages (id BIGSERIAL PRIMARY KEY, sender UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, recipient UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('text','call')), body TEXT NOT NULL CHECK (char_length(body) <= 2000), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), CHECK (sender <> recipient))");
 await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ");
 await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS encrypted_payload TEXT");
+await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS dm_session_sender TEXT");
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_pair ON private_test_messages(sender,recipient,id DESC)");
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_recipient ON private_test_messages(recipient,id DESC)");
 await pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'");
@@ -146,23 +148,27 @@ function validEncrypted(payload){
  if(typeof payload!=='string'||payload.length>3800000)return false;
  try{const e=JSON.parse(payload);return e.v===1&&typeof e.s==='string'&&/^[A-Za-z0-9+/]{43}=$/.test(e.s)&&typeof e.i==='string'&&/^[A-Za-z0-9+/]{16}$/.test(e.i)&&typeof e.c==='string'&&e.c.length>=24&&e.c.length%4===0&&/^[A-Za-z0-9+/]+={0,2}$/.test(e.c)&&Object.keys(e).sort().join(',')==='c,i,s,v';}catch{return false;}
 }
-export async function messages(caller,b,ua){
+export async function messages(caller,b,ua,req){
  if(['device_status','device_request','device_challenge','device_confirm'].includes(b.action))
   return deviceAction(pool,caller,b,deviceLabel(ua),validMessageKey);
  if(b.action==='key_register'){
   if(!validMessageKey(b.key))throw dmError('Invalid encryption key.');
   await pool.query('UPDATE accounts SET message_key=$2 WHERE id=$1 AND message_key IS NULL',[caller.id,b.key]);
   const {rows:[a]}=await pool.query('SELECT message_key,bc_linked_keys(id) AS linked FROM accounts WHERE id=$1',[caller.id]);
+  if(a&&b.direct===true&&a.message_key!==b.key&&!a.linked.includes(b.key)){
+   const revoked=await pool.query('SELECT 1 FROM bc_dm_removed WHERE account_id=$1 AND device_key=$2',[caller.id,b.key]);
+   if(!revoked.rowCount)return {ok:true,directOnly:true,primary:a.message_key,linked:a.linked};
+  }
   if(!a||!(a.message_key===b.key||a.linked.includes(b.key)))throw dmError('Link this browser from Messages on your original device.',409);
   return {ok:true,primary:a.message_key,linked:a.linked};
  }
  if(b.action==='payload'){
   if(typeof b.id!=='string'||!/^([1-9][0-9]{0,18})$/.test(b.id)||BigInt(b.id)>9223372036854775807n)throw dmError('Invalid message.');
-  const r=await pool.query("SELECT encrypted_payload FROM private_test_messages WHERE id=$1 AND (sender=$2 OR recipient=$2) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=sender AND a.suspended_at IS NULL) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=recipient AND a.suspended_at IS NULL) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days'",[b.id,caller.id]);
+  const r=await pool.query("SELECT encrypted_payload,dm_session_sender FROM private_test_messages WHERE id=$1 AND (sender=$2 OR recipient=$2) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=sender AND a.suspended_at IS NULL) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=recipient AND a.suspended_at IS NULL) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days'",[b.id,caller.id]);
   if(!r.rows[0]?.encrypted_payload)throw dmError('Message unavailable.',404);
-  return {payload:r.rows[0].encrypted_payload};
+  return {payload:r.rows[0].encrypted_payload,sessionSender:r.rows[0].dm_session_sender};
  }
- if(b.action==='find'){const contact=await findContact(b.username,caller);contact.senderLinked=(await pool.query('SELECT bc_linked_keys($1) AS linked',[caller.id])).rows[0].linked;return {contact};}
+ if(b.action==='find'){const contact=await findContact(b.username,caller);const {rows:[keys]}=await pool.query('SELECT bc_dm_keys($1,$2) AS mine,bc_dm_keys($2,$1) AS theirs',[caller.id,contact.id]);contact.senderLinked=keys.mine;contact.linked=keys.theirs;return {contact};}
  if(b.action==='list'){
   const r=await pool.query(`SELECT a.username,a.red_verified,bc_badge(a.id) AS verification, max(m.created_at) AS latest, count(*) FILTER (WHERE m.recipient=$1 AND m.read_at IS NULL)::int AS unread FROM private_test_messages m
   JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
@@ -173,7 +179,12 @@ export async function messages(caller,b,ua){
   const contact=await findContact(b.username,caller);
   const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at, encrypted_payload IS NOT NULL AS encrypted,COALESCE(octet_length(encrypted_payload)>700000,false) AS large FROM private_test_messages
   WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days' ORDER BY id DESC LIMIT 100`,[caller.id,contact.id]);
-  const {rows:[self]}=await pool.query('SELECT message_key AS primary_key,bc_linked_keys(id) AS linked FROM accounts WHERE id=$1',[caller.id]);
+  const {rows:[self]}=await pool.query(`SELECT message_key AS primary_key,bc_linked_keys(id) AS linked,
+   bc_dm_keys(id,$2) AS direct,bc_dm_keys($2,id) AS theirs,
+   EXISTS(SELECT 1 FROM bc_dm_removed WHERE account_id=$1 AND device_key=$3) AS removed
+   FROM accounts WHERE id=$1`,[caller.id,contact.id,typeof b.device==='string'?b.device:null]);
+  contact.linked=self.theirs;
+  delete self.theirs;
   return {messages:r.rows.reverse(),self,contact:{id:contact.id,username:contact.username,key:contact.message_key,linked:contact.linked,red_verified:contact.red_verified,verification:contact.verification}};
  }
  if(b.action==='seen'){
@@ -184,9 +195,18 @@ export async function messages(caller,b,ua){
  }
  if(b.action==='send'){
   const contact=await findContact(b.username,caller);
-  const {rows:[own]}=await pool.query('SELECT message_key,bc_linked_keys(id) AS linked FROM accounts WHERE id=$1',[caller.id]);
+  const {rows:[own]}=await pool.query(`SELECT message_key,bc_linked_keys(id) AS linked,
+   bc_dm_keys(id,$2) AS direct,bc_dm_keys($2,id) AS theirs FROM accounts WHERE id=$1`,[caller.id,contact.id]);
   if(!own?.message_key||!contact.message_key)throw dmError('Both participants must enable encryption first.',409);
-  const senders=[own.message_key,...own.linked],targets=[contact.message_key,...contact.linked];
+  const sessionOnly=b.senderKey!==own.message_key&&!own.linked.includes(b.senderKey);
+  if(sessionOnly&&(b.direct!==true||b.storyId!=null||!validMessageKey(b.senderKey)))
+   throw dmError('Refresh Messages before sending.',409);
+  const sessionHash=sessionOnly?hash(selectCookie(req)):null;
+  const senders=[own.message_key,...own.direct],targets=[contact.message_key,...own.theirs];
+  if(sessionOnly&&!senders.includes(b.senderKey)){
+   if(own.direct.length-own.linked.length>=4)throw dmError('Sign out an unused session in Account security first.',409);
+   senders.push(b.senderKey);
+  }
   if(b.senderId!==caller.id||b.recipientId!==contact.id||!senders.includes(b.senderKey)||b.recipientKey!==contact.message_key||
     !validDelivery(b.encrypted,b.senderKey,[...senders,...targets],validEncrypted,senders.length===1&&targets.length===1))
     throw dmError('Messaging devices changed. Refresh and try again.',409);
@@ -195,13 +215,21 @@ export async function messages(caller,b,ua){
     throw dmError('Invalid story.');
   // Check access and the intended author at send time, even if the story was opened earlier.
   const r=await withMediaQuota(pool,caller.id,b.encrypted.length,db=>db.query(`
-    INSERT INTO private_test_messages(sender,recipient,kind,body,encrypted_payload)
-    SELECT $1::uuid,$2::uuid,'text','[Encrypted message]',$3::text
-    WHERE bc_linked_keys($1)=$5::text[] AND bc_linked_keys($2)=$6::text[]
+    WITH sent AS (
+    INSERT INTO private_test_messages(sender,recipient,kind,body,encrypted_payload,dm_session_sender)
+    SELECT $1::uuid,$2::uuid,'text','[Encrypted message]',$3::text,$8::text
+    WHERE bc_dm_keys($1,$2)=$5::text[] AND bc_dm_keys($2,$1)=$6::text[]
+      AND ($7::text IS NULL AND ($9=(SELECT message_key FROM accounts WHERE id=$1) OR $9=ANY(bc_linked_keys($1)))
+       OR $7 IS NOT NULL AND EXISTS(SELECT 1 FROM sessions WHERE token_hash=$7 AND account_id=$1 AND expires_at>now())
+        AND NOT EXISTS(SELECT 1 FROM bc_dm_removed WHERE account_id=$1 AND device_key=$8)
+        AND NOT EXISTS(SELECT 1 FROM bc_dm_sessions WHERE session_hash=$7 AND device_key<>$8))
       AND bc_can_contact($1,$2,'dm') AND ($4::bigint IS NULL OR EXISTS(
       SELECT 1 FROM stories s WHERE s.id=$4 AND s.author=$2 AND s.removed_at IS NULL
         AND s.expires_at>now() AND bc_can_view($1,s.author)))
-    RETURNING id,created_at`,[caller.id,contact.id,b.encrypted,storyId,own.linked,contact.linked]));
+    RETURNING id,created_at), enrolled AS (
+      INSERT INTO bc_dm_sessions(session_hash,peer_id,device_key)
+      SELECT $7,$2,$8 FROM sent WHERE $7 IS NOT NULL ON CONFLICT DO NOTHING
+    ) SELECT * FROM sent`,[caller.id,contact.id,b.encrypted,storyId,own.direct,own.theirs,sessionHash,sessionOnly?b.senderKey:null,b.senderKey]));
   if(!r.rowCount)throw dmError(storyId?'Story unavailable or private replies are off.':'This account is not accepting messages.',403);
   return {message:r.rows[0]};
  }
