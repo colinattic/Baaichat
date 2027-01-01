@@ -217,9 +217,10 @@ if(path==='/api/verification'){
  try{return json(res,200,await accountVerification(caller,b));}catch(e){if(!e.status)console.warn('Verification action failed:',e.code||'unknown');return json(res,e.status||503,{error:e.status?e.message:'Verification unavailable'});}
 }
 if(path==='/api/privacy'){
- const actions=['get','save','block','unblock','approve','decline','remove_follower'];if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
+ const actions=['get','save','activity','block','unblock','approve','decline','remove_follower'];if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});
+ if(b.action==='activity'&&b.accountId!==caller.id)return json(res,409,{error:'Account changed. Please reload.'});
  if(!takeLimit('privacy:'+caller.id+':'+b.action,b.action==='get'?30:15,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
- try{return json(res,200,await accountPrivacy(caller,b));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Privacy settings unavailable'});}
+ try{return json(res,200,await accountPrivacy(caller,b,req));}catch(e){return json(res,e.status||503,{error:e.status?e.message:'Privacy settings unavailable'});}
 }
 if(path==='/api/stories'){
  const actions=['list','seen','react','viewers','highlight','highlights','delete','report','mod_list','mod_remove','mod_restore'];if(!actions.includes(b.action))return json(res,400,{error:'Invalid action'});

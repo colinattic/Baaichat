@@ -1498,13 +1498,32 @@ function privacyRow(container,item,actions){
  for(const [label,action] of actions){const button=btn(label,label==='Approve'?'':'secondary');button.onclick=async()=>{if(action==='remove_follower'&&!confirm('Remove @'+item.username+' from your followers?'))return;button.disabled=true;try{await privacyApi(action,{username:item.username});await loadPrivacy();}catch(e){$('privacyStatus').textContent=e.message;}finally{button.disabled=false;}};row.append(button);}container.append(row);
 }
 async function loadPrivacy(){
- if(privacyBusy||!me)return;privacyBusy=true;$('refresh').disabled=true;$('savePrivacy').disabled=true;try{
+ if(privacyBusy||!me)return;privacyBusy=true;$('refresh').disabled=true;setPrivacyDisabled(true);try{
  const r=await privacyApi('get');$('privateProfile').checked=r.settings.private_profile;$('dmPolicy').value=r.settings.dm_policy;$('callPolicy').value=r.settings.call_policy;
+ $('showActive').checked=r.settings.show_active===true;
+ $('showLastSeen').checked=r.settings.show_last_seen===true;
  const groups=[['followRequests',r.requests,[['Approve','approve'],['Decline','decline']],'No pending follow requests.'],['approvedFollowers',r.followers,[['Remove','remove_follower']],'No followers yet.'],['blockedUsers',r.blocks,[['Unblock','unblock']],'No blocked accounts.']];
  for(const [id,items,actions,empty] of groups){const box=$(id);box.replaceChildren();if(!items.length)box.append(el('p','privacyNote',empty));else for(const item of items)privacyRow(box,item,actions);}
- }catch(e){$('privacyStatus').textContent=e.message;}finally{privacyBusy=false;$('refresh').disabled=$('savePrivacy').disabled=false;}
+ setPrivacyDisabled(false);
+ }catch(e){$('privacyStatus').textContent=e.message;}finally{privacyBusy=false;$('refresh').disabled=false;}
 }
-$('privacyForm').onsubmit=async e=>{e.preventDefault();if(privacyBusy)return;$('savePrivacy').disabled=true;try{await privacyApi('save',{privateProfile:$('privateProfile').checked,dmPolicy:$('dmPolicy').value,callPolicy:$('callPolicy').value});$('privacyStatus').textContent='Privacy settings saved.';}catch(e){$('privacyStatus').textContent=e.message;}finally{$('savePrivacy').disabled=false;}};
+function setPrivacyDisabled(disabled){
+ for(const id of ['privateProfile','dmPolicy','callPolicy','savePrivacy','showActive','showLastSeen'])$(id).disabled=disabled;
+}
+$('privacyForm').addEventListener('change',()=>{$('privacyStatus').textContent='';});
+$('privacyForm').onsubmit=async e=>{
+ e.preventDefault();
+ if(privacyBusy||$('savePrivacy').disabled||!me)return;
+ const showActive=$('showActive').checked,showLastSeen=$('showLastSeen').checked;
+ privacyBusy=true;setPrivacyDisabled(true);
+ try{
+  await privacyApi('save',{privateProfile:$('privateProfile').checked,dmPolicy:$('dmPolicy').value,
+   callPolicy:$('callPolicy').value,showActive,showLastSeen});
+  $('privacyStatus').textContent='Privacy settings saved.';
+  window.bcActivityChanged?.(me.id,showActive||showLastSeen);
+ }catch(e){$('privacyStatus').textContent=e.message;}
+ finally{privacyBusy=false;setPrivacyDisabled(false);}
+};
 $('blockForm').onsubmit=async e=>{e.preventDefault();const name=$('blockName').value.trim().replace(/^@/,'');if(!confirm('Block @'+name+'? This removes both follow connections.'))return;const b=e.submitter;b.disabled=true;try{await privacyApi('block',{username:name});$('blockName').value='';$('blockStatus').textContent='Account blocked.';await loadPrivacy();}catch(e){$('blockStatus').textContent=e.message;}finally{b.disabled=false;}};
 let verifyLoading=false,verifyState=null,verifyDraft=null,verifySource=null,verifySubmitting=false;
 function renderVerification(r){

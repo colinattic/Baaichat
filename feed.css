@@ -636,3 +636,12 @@ body.openingClips::after{margin:auto;width:34px;height:34px;border-radius:50%;bo
 .modItem .reviewBilling{display:inline-block;color:var(--brand-link);font-size:13px;font-weight:700;background:var(--brand-soft);padding:6px 10px;border-radius:10px;margin:4px 0}
 @media(max-width:560px){.modItem .blueReview{grid-template-columns:1fr}}
 @media(max-width:680px){.modTabs button{flex:1 0 auto;min-width:0;white-space:nowrap}}
+
+/* Activity sharing in Privacy & safety */
+.activitySettings{padding:5px 0 0}
+.activitySettings p{margin:6px 0 4px;color:var(--muted);line-height:1.5;font-size:13px}
+.activitySettings .privacySwitch{margin:0;padding:14px 0;cursor:pointer}
+.activitySettings strong{font-size:14px}
+.activitySettings small{margin-top:3px;font-size:13px}
+.privacySwitch input:focus-visible{outline:3px solid var(--brand-link);outline-offset:3px}
+.privacySwitch input:disabled{cursor:wait;opacity:.65}

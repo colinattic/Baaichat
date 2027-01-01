@@ -1,3 +1,4 @@
+import {saveActivity} from './activity.mjs';
 const fail=(message,status=400)=>Object.assign(Error(message),{status});
 const policies=['everyone','following','nobody'];
 function name(v){const n=typeof v==='string'?v.trim().toLowerCase():'';if(!/^[a-z0-9_]{3,32}$/.test(n))throw fail('Enter an exact username.');return n;}
@@ -53,7 +54,7 @@ export async function followAction(pool,actor,b){
 export async function privacyAction(pool,actor,b){
  const id=actor.id;
  if(b.action==='get'){
-  const settings=await pool.query('SELECT private_profile,dm_policy,call_policy FROM accounts WHERE id=$1',[id]);
+  const settings=await pool.query('SELECT private_profile,dm_policy,call_policy,COALESCE(show_active,false) AS show_active,COALESCE(show_last_seen,false) AS show_last_seen FROM accounts LEFT JOIN bc_activity ON account_id=id WHERE id=$1',[id]);
   const blocks=await pool.query('SELECT a.username,b.created_at FROM account_blocks b JOIN accounts a ON a.id=b.blocked WHERE b.blocker=$1 ORDER BY b.created_at DESC LIMIT 100',[id]);
   const requests=await pool.query('SELECT a.username,r.created_at FROM follow_requests r JOIN accounts a ON a.id=r.requester WHERE r.target=$1 AND a.suspended_at IS NULL AND NOT bc_blocked($1,a.id) ORDER BY r.created_at DESC LIMIT 100',[id]);
   const followers=await pool.query('SELECT a.username FROM social_follows f JOIN accounts a ON a.id=f.follower WHERE f.followed=$1 AND a.suspended_at IS NULL AND NOT bc_blocked($1,a.id) ORDER BY a.username LIMIT 100',[id]);
@@ -61,7 +62,14 @@ export async function privacyAction(pool,actor,b){
  }
  if(b.action==='save'){
   if(typeof b.privateProfile!=='boolean'||!policies.includes(b.dmPolicy)||!policies.includes(b.callPolicy))throw fail('Invalid privacy settings.');
-  return transaction(pool,async c=>{await c.query('UPDATE accounts SET private_profile=$2,dm_policy=$3,call_policy=$4 WHERE id=$1',[id,b.privateProfile,b.dmPolicy,b.callPolicy]);return {ok:true};});
+  // Older clients omit both fields. Preserve their existing activity settings.
+  const changeActivity=b.showActive!==undefined||b.showLastSeen!==undefined;
+  if(changeActivity&&(typeof b.showActive!=='boolean'||typeof b.showLastSeen!=='boolean'))throw fail('Invalid activity settings.');
+  return transaction(pool,async c=>{
+   await c.query('UPDATE accounts SET private_profile=$2,dm_policy=$3,call_policy=$4 WHERE id=$1',[id,b.privateProfile,b.dmPolicy,b.callPolicy]);
+   if(changeActivity)await saveActivity(c,id,b.showActive,b.showLastSeen);
+   return {ok:true};
+  });
  }
  if(!['block','unblock','approve','decline','remove_follower'].includes(b.action))throw fail('Invalid privacy action.');
  const user=name(b.username);if(user===actor.username)throw fail('Choose another account.');

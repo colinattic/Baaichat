@@ -1,3 +1,4 @@
+import {initializeActivity,pruneActivity,touchActivity} from './activity.mjs';
 import {initHistoryCopies,historyTransfer,initDirectSessions,initMessageDevices,deviceAction,validDelivery} from './message-devices.mjs';
 import {initializeRecovery,pruneRecovery,createRecoveryService,createResendDelivery,normalizeEmail} from './recovery.mjs';
 import {initializeOnboarding,validateRegistration,createAccount} from './onboarding.mjs';
@@ -61,10 +62,11 @@ await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS rea
 await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS encrypted_payload TEXT");
 await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS dm_session_sender TEXT");
 await initHistoryCopies(pool);
+await initializeActivity(pool);
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_pair ON private_test_messages(sender,recipient,id DESC)");
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_recipient ON private_test_messages(recipient,id DESC)");
 await pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'");
-setInterval(()=>{pool.query('DELETE FROM sessions WHERE expires_at < now()').catch(()=>{});pruneSecurityEvents(pool).catch(()=>{});pruneRecovery(pool).catch(()=>{});pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'").catch(()=>{});},3600000).unref();}
+setInterval(()=>{pool.query('DELETE FROM sessions WHERE expires_at < now()').catch(()=>{});pruneSecurityEvents(pool).catch(()=>{});pruneRecovery(pool).catch(()=>{});pruneActivity(pool).catch(()=>{});pool.query("DELETE FROM private_test_messages WHERE created_at < now() - interval '7 days'").catch(()=>{});},3600000).unref();}
 export async function user(req){if(!pool)return null;const t=selectCookie(req);if(!t||!/^[a-f0-9]{64}$/.test(t))return null;const r=await pool.query('SELECT a.id,a.username,a.red_verified,a.is_moderator,a.private_profile,bc_badge(a.id) AS verification FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=$1 AND s.expires_at>now() AND a.suspended_at IS NULL',[hash(t)]);return r.rows[0]||null;}
 let concurrent=0;
 async function passwordHash(password,salt){if(concurrent>=4)throw Object.assign(Error('Try again shortly'),{status:429});concurrent++;try{return await derive(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});}finally{concurrent--;}}
@@ -72,7 +74,11 @@ const limits=new Map();
 function limit(req,name){const now=Date.now();for(const [k,v] of limits)if(v.until<now)limits.delete(k);const ip=(req.headers['x-forwarded-for']||req.socket.remoteAddress||'unknown').split(',').at(-1).trim();for(const [key,max] of [['ip:'+ip,15],['name:'+name,8]]){let x=limits.get(key);if(!x){if(limits.size>10000)throw Object.assign(Error('Try again shortly'),{status:429});x={n:0,until:now+600000};limits.set(key,x);}if(++x.n>max)throw Object.assign(Error('Too many attempts. Try again later.'),{status:429});}}
 export async function account(req,res,b){
 if(!pool)throw Object.assign(Error('Account registration is not configured'),{status:503});
-if(b.action==='me')return {user:await user(req)};
+if(b.action==='me'){
+ const self=await user(req);
+ if(self)self.activity_enabled=(await pool.query('SELECT 1 FROM bc_activity WHERE account_id=$1',[self.id])).rowCount>0;
+ return {user:self};
+}
 if(b.action==='logout'){const t=selectCookie(req);if(t)await pool.query('DELETE FROM sessions WHERE token_hash=$1',[hash(t)]);cookie(res,'',0);return {ok:true};}
 if(!['register','login'].includes(b.action))throw Object.assign(Error('Invalid action'),{status:400});
 const username=typeof b.username==='string'?b.username.trim().toLowerCase():'',password=b.password;
@@ -180,7 +186,7 @@ export async function messages(caller,b,ua,req){
  }
  if(b.action==='find'){const contact=await findContact(b.username,caller);const {rows:[keys]}=await pool.query('SELECT bc_dm_keys($1,$2) AS mine,bc_dm_keys($2,$1) AS theirs',[caller.id,contact.id]);contact.senderLinked=keys.mine;contact.linked=keys.theirs;return {contact};}
  if(b.action==='list'){
-  const r=await pool.query(`SELECT a.username,a.red_verified,bc_badge(a.id) AS verification, max(m.created_at) AS latest, count(*) FILTER (WHERE m.recipient=$1 AND m.read_at IS NULL)::int AS unread FROM private_test_messages m
+  const r=await pool.query(`SELECT a.username,a.red_verified,bc_badge(a.id) AS verification, bc_dm_activity($1,a.id) AS activity, max(m.created_at) AS latest, count(*) FILTER (WHERE m.recipient=$1 AND m.read_at IS NULL)::int AS unread FROM private_test_messages m
   JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
   WHERE (m.sender=$1 OR m.recipient=$1) AND a.suspended_at IS NULL AND NOT bc_blocked(m.sender,m.recipient) AND m.created_at>=now()-interval '7 days'
   GROUP BY a.id,a.username,a.red_verified ORDER BY latest DESC LIMIT 50`,[caller.id]);return {contacts:r.rows};
@@ -194,13 +200,14 @@ export async function messages(caller,b,ua,req){
    encrypted_payload IS NOT NULL AS encrypted,COALESCE(octet_length(encrypted_payload)>700000,false) AS large FROM private_test_messages
   WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days' AND ($4::bigint IS NULL OR id<$4)
   ORDER BY id DESC LIMIT 101`,[caller.id,contact.id,typeof b.device==='string'?b.device:null,b.before??null]);
-  const {rows:[self]}=await pool.query(`SELECT message_key AS primary_key,bc_linked_keys(id) AS linked,
+  const {rows:[self]}=await pool.query(`SELECT message_key AS primary_key,bc_linked_keys(id) AS linked,bc_dm_activity($1,$2) AS activity,
    bc_dm_keys(id,$2) AS direct,bc_dm_keys($2,id) AS theirs,
    EXISTS(SELECT 1 FROM bc_dm_removed WHERE account_id=$1 AND device_key=$3) AS removed
    FROM accounts WHERE id=$1`,[caller.id,contact.id,typeof b.device==='string'?b.device:null]);
+  const {activity}=self;delete self.activity;
   contact.linked=self.theirs;
   delete self.theirs;
-  return {hasMore:r.rows.length>100,messages:r.rows.slice(0,100).reverse(),self,contact:{id:contact.id,username:contact.username,key:contact.message_key,linked:contact.linked,red_verified:contact.red_verified,verification:contact.verification}};
+  return {hasMore:r.rows.length>100,messages:r.rows.slice(0,100).reverse(),self,contact:{activity,id:contact.id,username:contact.username,key:contact.message_key,linked:contact.linked,red_verified:contact.red_verified,verification:contact.verification}};
  }
  if(b.action==='seen'){
   const contact=await findContact(b.username,caller);
@@ -270,7 +277,9 @@ export const storiesAction=(actor,b)=>storyAction(pool,actor,b);
 export const storyUpload=(actor,kind,caption,bytes)=>uploadStory(pool,actor,kind,caption,bytes);
 export const storyRead=(id,actor,range)=>readStory(pool,id,actor,range);
 
-export const accountPrivacy=(actor,b)=>privacyAction(pool,actor,b);
+export const accountPrivacy=(actor,b,req)=>b.action==='activity'
+ ?touchActivity(pool,actor.id,hash(selectCookie(req)))
+ :privacyAction(pool,actor,b);
 export const canContact=(sender,recipient,channel)=>contactAllowed(pool,sender,recipient,channel);
 
 export const accountVerification=(actor,b)=>verificationAction(pool,actor,b);

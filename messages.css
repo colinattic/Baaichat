@@ -136,3 +136,11 @@ body.messagesPage{background:#f7fafd}
 #deviceBody .browserStatus{display:block;margin-top:18px;font-size:16px;line-height:1.35;color:#0b456e}
 #deviceBody .browserStatus+p{margin-top:6px}
 #deviceBody form input{min-width:0}
+
+/* Text conveys availability independently of the color and the verification badge. */
+.contact-meta.isActive,.person .activityLabel.isActive{color:#087453;font-weight:650}
+.contact-meta.isActive::before,.person .activityLabel.isActive::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#16ac72;box-shadow:0 0 0 2px #16ac721a;margin:0 7px 1px 2px;vertical-align:middle}
+.person .activityLabel,.person .retentionHint{display:block;line-height:1.35}
+.person .activityLabel{font-size:12px;color:#546477}
+.person .activityLabel:not([hidden])+.retentionHint{font-size:10px;margin-top:1px}
+.contact-meta,.person .activityLabel{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}

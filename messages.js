@@ -352,9 +352,36 @@ function contactProfile(link,name){
  link.dataset.tone=tone(name);
  link.textContent=name.slice(0,1);
 }
-function renderContacts(){const names=[...new Set([...contacts.map(x=>x.username),...(peer?[peer]:[])])];const list=$('contacts');list.replaceChildren();$('inboxCount').textContent=String(names.length);if(!names.length){const p=document.createElement('p');p.className='contact-empty';p.textContent='No conversations yet';list.append(p);}for(const name of names){const info=contacts.find(c=>c.username===name);const row=document.createElement('div');row.className='contact';row.setAttribute('aria-current',String(peer===name));const avatar=document.createElement('a');avatar.className='avatar';contactProfile(avatar,name);const b=document.createElement('button');b.type='button';b.className='openConversation';const wrap=document.createElement('span');wrap.className='contact-info';const title=document.createElement('span');title.className='contact-name';title.textContent='@'+name;redMark(title,info?.red_verified,info?.verification);const meta=document.createElement('span');meta.className='contact-meta';meta.textContent=info?.latest?new Date(info.latest).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'New conversation';wrap.append(title,meta);b.append(wrap);row.append(avatar,b);if(info?.unread>0){const count=document.createElement('span');count.className='unread';count.textContent=info.unread>99?'99+':String(info.unread);count.setAttribute('aria-label',info.unread+' unread');b.append(count);}b.onclick=()=>openThread(name);list.append(row);}}
-function openThread(name){stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer=name;threadVersion++;lastSignature='';lastSeen=new Set();clearTimeout(seenTimer);$('history').replaceChildren();$('body').value='';$('threadStatus').textContent='';$('empty').hidden=true;$('thread').hidden=false;$('workspace').classList.add('chat-open');$('peer').textContent='@'+name;redMark($('peer'),contacts.find(c=>c.username===name)?.red_verified,contacts.find(c=>c.username===name)?.verification);contactProfile($('avatar'),name);$('call').href='/?to='+encodeURIComponent(name);$('audioCall').href=$('call').href+'&audio=1';renderContacts();void refreshHistory();}
-$('back').onclick=()=>{stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer='';threadVersion++;clearTimeout(seenTimer);lastSeen.clear();$('workspace').classList.remove('chat-open');$('thread').hidden=true;$('empty').hidden=false;renderContacts();void refresh();};
+function activityLabel(state){
+ if(state?.active===true)return 'Active now';
+ const minutes=state?.lastSeenMinutes;
+ if(!Number.isInteger(minutes)||minutes<0)return '';
+ if(minutes<5)return 'Last seen recently';
+ if(minutes<60)return 'Last seen '+minutes+'m ago';
+ if(minutes<1440)return 'Last seen '+Math.floor(minutes/60)+'h ago';
+ return 'Last seen '+Math.floor(minutes/1440)+'d ago';
+}
+function paintActivity(el,state){
+ const label=activityLabel(state);
+ el.classList.toggle('isActive',state?.active===true);
+ if(el.id==='peerActivity')el.hidden=!label;
+ const text=label||el.dataset.fallback||'';
+ if(el.textContent!==text)el.textContent=text;
+}
+// A lost network response must never leave a green dot on screen indefinitely.
+let activityExpiry;
+function clearActivity(){
+ clearTimeout(activityExpiry);
+ paintActivity($('peerActivity'),null);
+ for(const el of $('contacts').querySelectorAll('.contact-meta'))paintActivity(el,null);
+ for(const contact of contacts)delete contact.activity;
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearActivity();});
+window.addEventListener('offline',clearActivity);
+window.addEventListener('pagehide',clearActivity);
+function renderContacts(){const names=[...new Set([...contacts.map(x=>x.username),...(peer?[peer]:[])])];const list=$('contacts');list.replaceChildren();$('inboxCount').textContent=String(names.length);if(!names.length){const p=document.createElement('p');p.className='contact-empty';p.textContent='No conversations yet';list.append(p);}for(const name of names){const info=contacts.find(c=>c.username===name);const row=document.createElement('div');row.className='contact';row.setAttribute('aria-current',String(peer===name));const avatar=document.createElement('a');avatar.className='avatar';contactProfile(avatar,name);const b=document.createElement('button');b.type='button';b.className='openConversation';const wrap=document.createElement('span');wrap.className='contact-info';const title=document.createElement('span');title.className='contact-name';title.textContent='@'+name;redMark(title,info?.red_verified,info?.verification);const meta=document.createElement('span');meta.className='contact-meta';meta.dataset.fallback=info?.latest?new Date(info.latest).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'New conversation';meta.title=meta.dataset.fallback;paintActivity(meta,info?.activity);wrap.append(title,meta);b.append(wrap);row.append(avatar,b);if(info?.unread>0){const count=document.createElement('span');count.className='unread';count.textContent=info.unread>99?'99+':String(info.unread);count.setAttribute('aria-label',info.unread+' unread');b.append(count);}b.onclick=()=>openThread(name);list.append(row);}}
+function openThread(name){stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer=name;paintActivity($('peerActivity'),null);threadVersion++;lastSignature='';lastSeen=new Set();clearTimeout(seenTimer);$('history').replaceChildren();$('body').value='';$('threadStatus').textContent='';$('empty').hidden=true;$('thread').hidden=false;$('workspace').classList.add('chat-open');$('peer').textContent='@'+name;redMark($('peer'),contacts.find(c=>c.username===name)?.red_verified,contacts.find(c=>c.username===name)?.verification);contactProfile($('avatar'),name);$('call').href='/?to='+encodeURIComponent(name);$('audioCall').href=$('call').href+'&audio=1';renderContacts();void refreshHistory();}
+$('back').onclick=()=>{stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer='';paintActivity($('peerActivity'),null);threadVersion++;clearTimeout(seenTimer);lastSeen.clear();$('workspace').classList.remove('chat-open');$('thread').hidden=true;$('empty').hidden=false;renderContacts();void refresh();};
 function receipt(row,m){const meta=row.querySelector('.meta');if(!meta||!m.mine)return;let ticks=meta.querySelector('.ticks');if(!ticks){ticks=document.createElement('span');ticks.className='ticks';ticks.textContent='✓✓';ticks.setAttribute('role','img');meta.append(ticks);}ticks.classList.toggle('seen',!!m.read_at);ticks.setAttribute('aria-label',m.read_at?'Seen by recipient':'Sent');ticks.title=m.read_at?'Seen at '+new Date(m.read_at).toLocaleString():'Sent';let seen=meta.querySelector('.seen-label');if(m.read_at&&!seen){seen=document.createElement('span');seen.className='seen-label';seen.textContent='Seen';meta.append(seen);}}
 function markReadable(row,m){if(!m.mine&&!m.read_at&&!lastSeen.has(String(m.id)))row.dataset.unread='true';scheduleSeen();}
 // A signed-out sender may no longer be in the active delivery list. Use
@@ -517,6 +544,7 @@ async function refreshHistory(){
  try{
  const r=await api('history',{username:name,device:browserIdentity?.publicKey});
  if(version!==threadVersion||requestId!==historyRequest)return;
+ paintActivity($('peerActivity'),document.hidden?null:r.contact.activity);
  historyError='';
  if(r.self&&browserIdentity){
   const {primary_key:primary,linked}=r.self;
@@ -536,11 +564,15 @@ async function refreshHistory(){
  }
 await prepareEncryption(r.contact,version,r.self);if(version!==threadVersion||requestId!==historyRequest)return;redMark($('peer'),r.contact.red_verified,r.contact.verification);updateTimeline(r);showTyping(r.typing===true);$('threadStatus').textContent=sendError;
  }catch(e){if(version===threadVersion&&requestId===historyRequest){
+ paintActivity($('peerActivity'),null);
  historyError=e.message||'Couldn’t load this conversation.';
  if(!currentCrypto)encryptionLabel();
  $('threadStatus').textContent=sendError||(currentCrypto?historyError:'');
 }}}
-async function refresh(){if(polling||document.hidden)return;polling=true;try{const r=await api('list');const old=JSON.stringify(contacts);contacts=r.contacts;if(old!==JSON.stringify(contacts))renderContacts();$('sidebarStatus').textContent='';await refreshHistory();}catch(e){$('sidebarStatus').textContent=e.message;}finally{polling=false;}}
+async function refresh(){if(polling||document.hidden)return;polling=true;try{const r=await api('list');if(document.hidden)return;
+ clearTimeout(activityExpiry);
+ activityExpiry=setTimeout(clearActivity,15000);
+ const old=JSON.stringify(contacts);contacts=r.contacts;if(old!==JSON.stringify(contacts))renderContacts();$('sidebarStatus').textContent='';await refreshHistory();}catch(e){clearActivity();$('sidebarStatus').textContent=e.message;}finally{polling=false;}}
 $('search').onsubmit=async e=>{e.preventDefault();$('sidebarStatus').textContent='';try{const r=await api('find',{username:$('username').value});openThread(r.contact.username);}catch(e){$('sidebarStatus').textContent=e.message;}};
 function sendingRow(text){
  const box=$('history'),row=document.createElement('div'),bubble=document.createElement('div'),meta=document.createElement('div');
