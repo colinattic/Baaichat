@@ -5,7 +5,10 @@ import vm from 'node:vm';
 
 const source=readFileSync(new URL('../messages.js',import.meta.url),'utf8');
 function conversation(){
- const ui={composer:{},body:{value:'Hello'},threadStatus:{textContent:''},peer:{}};
+ const peerActivity={id:'peerActivity',hidden:true,textContent:'',dataset:{},classList:{
+  toggle(name,on){if(name==='isActive')peerActivity.green=on;}
+ }};
+ const ui={peerActivity,composer:{},body:{value:'Hello'},threadStatus:{textContent:''},peer:{}};
  const row={remove(){this.removed=true}};
  let resolve,reject;
  const response=new Promise((ok,fail)=>{resolve=ok;reject=fail});
@@ -16,10 +19,33 @@ function conversation(){
   api:async()=>({contact:{},messages:[]}),prepareEncryption(){},showTyping(){},renderHistory(){},redMark(){},
   AbortController,setTimeout,clearTimeout
  };
- vm.runInNewContext(source.slice(source.indexOf('async function refreshHistory()'),source.indexOf('async function refresh()'))+
+ vm.runInNewContext(source.slice(source.indexOf('function activityLabel('),source.indexOf('let activityExpiry;'))+
+  source.slice(source.indexOf('async function refreshHistory()'),source.indexOf('async function refresh()'))+
   source.slice(source.indexOf("$('composer').onsubmit="),source.indexOf("$('body').addEventListener('keydown'")),state);
  return {ui,state,row,send:()=>ui.composer.onsubmit({preventDefault(){}}),resolve,reject};
 }
+test('chat activity follows the current peer, clears when unavailable and never overrides a draft',async()=>{
+ const c=conversation(),el=c.ui.peerActivity;
+ for(const [activity,expected] of [[{active:true},'Active now'],[{lastSeenMinutes:0},'Last seen recently'],
+    [{lastSeenMinutes:25},'Last seen 25m ago'],[{lastSeenMinutes:90},'Last seen 1h ago'],
+    [{lastSeenMinutes:3000},'Last seen 2d ago'],[null,'']]){
+  c.state.api=async()=>({contact:{activity},messages:[]});
+  await c.state.refreshHistory();
+  assert.equal(el.hidden,!expected);
+  assert.equal(el.green,activity?.active===true);
+  assert.equal(el.textContent,expected);
+ }
+ c.state.api=async()=>{c.state.threadVersion++;return {contact:{activity:{active:true}}};};
+ await c.state.refreshHistory();
+ assert.equal(el.hidden,true);
+ c.state.api=async()=>({contact:{activity:{active:true}},messages:[]});
+ await c.state.refreshHistory();
+ assert.equal(el.hidden,false);
+ c.state.api=async()=>{throw new Error('Network interrupted');};
+ await c.state.refreshHistory();
+ assert.equal(el.hidden,true);
+ assert.equal(c.ui.body.value,'Hello');
+});
 test('confirmed send is shown without waiting for history and keeps a newer draft',async()=>{
  const c=conversation(),sending=c.send();
  assert.equal(c.state.sendBusy,true);
