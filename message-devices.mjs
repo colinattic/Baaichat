@@ -1,3 +1,4 @@
+import {initializeReactions,transferReactions} from './message-reactions.mjs';
 import {currentMessageM} from './message-retention.mjs';
 // The first browser keeps its non-exportable private key. Linking and removal
 // both require opening a fresh challenge encrypted to that browser.
@@ -138,6 +139,7 @@ export function validDelivery(payload,from,targets,validV1,allowLegacy){
 // History is sealed in the original browser for exactly one approved device.
 // Removing a device or deleting the underlying message also deletes its copies.
 export async function initHistoryCopies(pool){
+ await initializeReactions(pool);
  await pool.query(`CREATE TABLE IF NOT EXISTS bc_dm_history_copies(
   account_id uuid NOT NULL, device_key text NOT NULL,
   message_id bigint REFERENCES private_test_messages(id) ON DELETE CASCADE,
@@ -158,6 +160,7 @@ export async function historyTransfer(pool,actor,b,validEncrypted){
  const grant=`d.account_id=$1 AND d.device_key=$2 AND d.sync_hash=$3 AND d.sync_until>now() AND d.linked_at IS NOT NULL`;
  const authorized=await pool.query('SELECT 1 FROM bc_message_devices d WHERE '+grant,ids);
  if(!authorized.rowCount)throw fail('Sync expired. Start again from Devices.',403);
+ if(b.reactions===true)return transferReactions(pool,b,grant,ids,validEncrypted);
  if(b.action==='history_batch'){
   if(b.before!=null&&!messageId(b.before))throw fail('Invalid history page.');
   // Bound response size even for a page containing large files.

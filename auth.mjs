@@ -1,3 +1,4 @@
+import {setReaction,reactionPage} from './message-reactions.mjs';
 import {initializeMessageRetention,pruneTestMessages,currentMessage,currentMessageM,messageExpiry} from './message-retention.mjs';
 import {initializeMessageDeletion,deleteMessage,missingMessages} from './message-deletion.mjs';
 import {initializeActivity,pruneActivity,touchActivity} from './activity.mjs';
@@ -216,7 +217,10 @@ export async function messages(caller,b,ua,req){
   const {activity}=self;delete self.activity;
   contact.linked=self.theirs;
   delete self.theirs;
-  return {missing,hasMore:r.rows.length>100,messages:r.rows.slice(0,100).reverse(),self,contact:{activity,id:contact.id,username:contact.username,key:contact.message_key,linked:contact.linked,red_verified:contact.red_verified,verification:contact.verification}};
+  const messages=r.rows.slice(0,100).reverse(),ids=messages.map(m=>m.id);
+  if(b.known)ids.push(...b.known);
+  const reactions=await reactionPage(pool,caller.id,contact.id,ids,typeof b.device==='string'?b.device:null,b.reactions);
+  return {missing,hasMore:r.rows.length>100,messages,reactions,self,contact:{activity,id:contact.id,username:contact.username,key:contact.message_key,linked:contact.linked,red_verified:contact.red_verified,verification:contact.verification}};
  }
  if(b.action==='seen'){
   const contact=await findContact(b.username,caller);
@@ -224,8 +228,12 @@ export async function messages(caller,b,ua,req){
   const r=await pool.query(`UPDATE private_test_messages SET read_at=now() WHERE sender=$1 AND recipient=$2 AND hidden_by IS DISTINCT FROM $2 AND read_at IS NULL AND id=ANY($3::bigint[]) AND NOT bc_blocked(sender,recipient) AND ${currentMessage} RETURNING id`,[contact.id,caller.id,b.ids]);
   return {updated:r.rows.map(x=>x.id)};
  }
- if(b.action==='send'){
+ if(b.action==='send'||b.action==='react'){
   const contact=await findContact(b.username,caller);
+  if(b.action==='react'){
+   if(b.encrypted===null)return setReaction(pool,caller.id,contact.id,b);
+   if(typeof b.encrypted!=='string'||b.encrypted.length>12288)throw dmError('Invalid reaction.');
+  }
   const {rows:[own]}=await pool.query(`SELECT message_key,bc_linked_keys(id) AS linked,
    bc_dm_keys(id,$2) AS direct,bc_dm_keys($2,id) AS theirs FROM accounts WHERE id=$1`,[caller.id,contact.id]);
   if(!own?.message_key||!contact.message_key)throw dmError('Both participants must enable encryption first.',409);
@@ -241,6 +249,7 @@ export async function messages(caller,b,ua,req){
   if(b.senderId!==caller.id||b.recipientId!==contact.id||!senders.includes(b.senderKey)||b.recipientKey!==contact.message_key||
     !validDelivery(b.encrypted,b.senderKey,[...senders,...targets],validEncrypted,senders.length===1&&targets.length===1))
     throw dmError('Messaging devices changed. Refresh and try again.',409);
+  if(b.action==='react')return setReaction(pool,caller.id,contact.id,b,{...own,sessionHash});
   const storyId=b.storyId??null;
   if(storyId!==null&&(typeof storyId!=='string'||!/^[1-9][0-9]{0,18}$/.test(storyId)||BigInt(storyId)>9223372036854775807n))
     throw dmError('Invalid story.');

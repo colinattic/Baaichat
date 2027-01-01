@@ -24,6 +24,9 @@ export async function deleteMessage(pool,actor,peer,{id,scope,accountId}){
    await db.query('DELETE FROM private_test_messages WHERE id=$1',[id]);
   }else{
    await db.query('UPDATE private_test_messages SET hidden_by=$2 WHERE id=$1',[id,actor]);
+   await db.query('DELETE FROM bc_dm_reactions WHERE message_id=$1 AND actor=$2',[id,actor]);
+   await db.query(`DELETE FROM bc_dm_reaction_copies c USING bc_dm_reactions r
+    WHERE c.reaction_id=r.id AND r.message_id=$1 AND c.account_id=$2`,[id,actor]);
    await db.query('DELETE FROM bc_dm_history_copies WHERE message_id=$1 AND account_id=$2',[id,actor]);
   }
   await db.query('COMMIT');

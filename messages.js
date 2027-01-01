@@ -92,27 +92,32 @@ async function syncHistory(source,key,ticket,link){
  const prefix=link?'Browser linked. ':'';
  try{
   const channel=await C.shared(source,key),contexts=new Map();
-  while(true){
-   deviceNote(prefix+'Syncing history… '+saved+' copied.');
-   const {rows}=await api('history_batch',{key,ticket,before});
-   if(!rows.length)break;
-   const copies=[];
-   for(const m of rows){
-    before=m.id;
-    try{
-     const envelope=JSON.parse(m.payload);
-     if(envelope.v===2&&envelope.wraps.some(w=>w.key===key))continue;
-     if(!contexts.has(m.peer))contexts.set(m.peer,await C.contact(me.id,source,{id:m.peer,key:m.key,linked:m.linked}));
-     const mine=m.sender===me.id;
-     const ctx=messageReader(contexts.get(m.peer),mine,m.sessionSender);
-     const value=await C.receive(source,ctx,m.sender,m.recipient,m.payload,mine);
-     const labels=historyLabels(me.id,key,m.id,m.sender,m.recipient);
-     copies.push({id:m.id,box:await C.seal(channel,...labels,value)});
-    }catch{skipped++}
-   }
-   if(copies.length){
-    const result=await api('history_store',{key,ticket,copies});
-    saved+=result.saved;
+  for(const includeReactions of [false,true]){
+   before=null;
+   while(true){
+    deviceNote(prefix+'Syncing history… '+saved+' copied.');
+    const {rows}=await api('history_batch',{key,ticket,before,reactions:includeReactions});
+    if(!rows.length)break;
+    const copies=[];
+    for(const m of rows){
+     before=m.id;
+     try{
+      const envelope=JSON.parse(m.payload);
+      if(envelope.v===2&&envelope.wraps.some(w=>w.key===key))continue;
+      if(!contexts.has(m.peer))contexts.set(m.peer,await C.contact(me.id,source,{id:m.peer,key:m.key,linked:m.linked}));
+      const mine=m.sender===me.id;
+      const ctx=messageReader(contexts.get(m.peer),mine,m.sessionSender);
+      const label=includeReactions?reactionSender(m.parent,m.sender):m.sender;
+      const value=await C.receive(source,ctx,label,m.recipient,m.payload,mine);
+      if(includeReactions)reactionIndex(value);
+      const labels=historyLabels(me.id,key,includeReactions?'reaction:'+m.id:m.id,m.sender,m.recipient);
+      copies.push({id:m.id,box:await C.seal(channel,...labels,value)});
+     }catch{skipped++}
+    }
+    if(copies.length){
+     const result=await api('history_store',{key,ticket,copies,reactions:includeReactions});
+     if(!includeReactions)saved+=result.saved;
+    }
    }
   }
   if(deviceDialog.open)await deviceView();
@@ -304,15 +309,16 @@ async function prepareEncryption(other,version,self){
 }const fingerprint=JSON.stringify([other.id,other.key,other.linked,local.primary,local.linked]);
 if(currentCrypto&&cryptoPeer===fingerprint)return;try{const next=await C.contact(me.id,local,other);next.local=local;if(version!==threadVersion)return;currentCrypto=next;cryptoPeer=fingerprint;keyError='';encryptionLabel();}catch(e){if(version!==threadVersion)return;currentCrypto=null;cryptoPeer=null;keyError=e.message;encryptionLabel();}}
 $('verifyContact').onclick=async()=>{const ctx=currentCrypto,version=threadVersion;if(!ctx)return;try{await C.verify(ctx);if(version===threadVersion&&ctx===currentCrypto){encryptionLabel();for(const row of $('history').querySelectorAll('[data-decoded="failed"]'))row.remove();lastSignature='';await refreshHistory();}}catch(e){$('encryptionStatus').textContent=e.message;}};
-function clearEncryptedView(){closeDelete();replies.reset();timeline=null;historyError='';$('securityDetails').open=false;keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
+function clearEncryptedView(){closeDelete();replies.reset();reactions.reset();timeline=null;historyError='';$('securityDetails').open=false;keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
 function validMime(mime){return typeof mime==='string'&&/^audio\/(webm|ogg|mp4|mpeg|wav|x-m4a|aac)(;[^\r\n]{1,100})?$/i.test(mime);}
-async function sendEncrypted(name,ctx,value,signal){
+async function sendEncrypted(name,ctx,value,signal,reaction=null){
  if(!ctx)throw Error('Both participants must enable encryption first.');
  const version=threadVersion;
  async function submit(active){
-  const encrypted=await C.deliver(active.local,active,me.id,active.id,value);
+  const sender=reaction?reactionSender(reaction.id,me.id):me.id;
+  const encrypted=await C.deliver(active.local,active,sender,active.id,value);
   if(encrypted.length>3800000)throw Error('Attachment exceeds the encrypted size limit.');
-  return api('send',{username:name,encrypted,senderId:me.id,recipientId:active.id,
+  return api(reaction?'react':'send',{...reaction,username:name,encrypted,senderId:me.id,recipientId:active.id,
    senderKey:active.local.publicKey,direct:true,recipientKey:active.pinnedKey},signal);
  }
  try{return await submit(ctx)}
@@ -386,6 +392,203 @@ window.addEventListener('pagehide',clearActivity);
 function renderContacts(){const names=[...new Set([...contacts.map(x=>x.username),...(peer?[peer]:[])])];const list=$('contacts');list.replaceChildren();$('inboxCount').textContent=String(names.length);if(!names.length){const p=document.createElement('p');p.className='contact-empty';p.textContent='No conversations yet';list.append(p);}for(const name of names){const info=contacts.find(c=>c.username===name);const row=document.createElement('div');row.className='contact';row.setAttribute('aria-current',String(peer===name));const avatar=document.createElement('a');avatar.className='avatar';contactProfile(avatar,name);const b=document.createElement('button');b.type='button';b.className='openConversation';const wrap=document.createElement('span');wrap.className='contact-info';const title=document.createElement('span');title.className='contact-name';title.textContent='@'+name;redMark(title,info?.red_verified,info?.verification);const meta=document.createElement('span');meta.className='contact-meta';meta.dataset.fallback=info?.latest?new Date(info.latest).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'New conversation';meta.title=meta.dataset.fallback;paintActivity(meta,info?.activity);wrap.append(title,meta);b.append(wrap);row.append(avatar,b);if(info?.unread>0){const count=document.createElement('span');count.className='unread';count.textContent=info.unread>99?'99+':String(info.unread);count.setAttribute('aria-label',info.unread+' unread');b.append(count);}b.onclick=()=>openThread(name);list.append(row);}}
 function openThread(name){stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer=name;paintActivity($('peerActivity'),null);threadVersion++;lastSignature='';lastSeen=new Set();clearTimeout(seenTimer);$('history').replaceChildren();$('body').value='';$('threadStatus').textContent='';$('empty').hidden=true;$('thread').hidden=false;$('workspace').classList.add('chat-open');$('peer').textContent='@'+name;redMark($('peer'),contacts.find(c=>c.username===name)?.red_verified,contacts.find(c=>c.username===name)?.verification);contactProfile($('avatar'),name);$('call').href='/?to='+encodeURIComponent(name);$('audioCall').href=$('call').href+'&audio=1';renderContacts();void refreshHistory();}
 $('back').onclick=()=>{stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer='';paintActivity($('peerActivity'),null);threadVersion++;clearTimeout(seenTimer);lastSeen.clear();$('workspace').classList.remove('chat-open');$('thread').hidden=true;$('empty').hidden=false;renderContacts();void refresh();};
+// A reaction has its own encryption context, scoped to the message and author.
+// Only a fixed-width choice index goes into the encrypted payload.
+const reactionChoices=[['❤️','Love'],['👍','Like'],['😂','Laugh'],['😮','Wow'],['😢','Sad'],['🔥','Fire']];
+function reactionSender(id,author){return 'reaction:'+id+':'+author}
+function reactionIndex(value){
+ if(value?.type!=='reaction'||!Number.isInteger(value.index)||!reactionChoices[value.index])throw Error('Invalid reaction');
+ return value.index;
+}
+const reactions=(()=>{
+ const box=$('history'),dialog=$('reactionPicker'),notice=$('reactionNotice');
+ let active=null,timer;
+ function close(){
+  active?.button.setAttribute('aria-expanded','false');
+  active=null;
+  if(dialog.open)dialog.close();
+ }
+ function reset(){
+  close();clearTimeout(timer);notice.textContent='';
+ }
+ function showError(message){
+  clearTimeout(timer);notice.textContent=message;
+  timer=setTimeout(()=>notice.textContent='',5000);
+ }
+ function own(row){return row._reaction?.mine?.index}
+ function open(row,button){
+  if(row._savingReaction)return;
+  if(!currentCrypto||currentCrypto.review){showError('Check your encryption settings before reacting.');return}
+  close();
+  active={row,button,revision:row._reaction?.mine?.revision};
+  button.setAttribute('aria-expanded','true');
+  for(const [index,option] of Array.from(dialog.children).entries()){
+   const selected=own(row)===index,label=reactionChoices[index][1];
+   option.setAttribute('aria-pressed',String(selected));
+   option.title=selected?'Remove '+label.toLowerCase()+' reaction':label;
+   option.setAttribute('aria-label',option.title);
+  }
+  const rect=button.getBoundingClientRect();
+  dialog.showModal();
+  const w=dialog.offsetWidth,h=dialog.offsetHeight;
+  const left=Math.max(8,Math.min(innerWidth-w-8,rect.left+rect.width/2-w/2));
+  const bubbleTop=row.querySelector('.bubble').getBoundingClientRect().top;
+  const top=bubbleTop>h+12?bubbleTop-h-8:Math.min(innerHeight-h-8,rect.bottom+7);
+  dialog.style.left=left+'px';dialog.style.top=Math.max(6,top)+'px';
+  dialog.children[own(row)??0].focus({preventScroll:true});
+ }
+ for(const [index,[emoji]] of reactionChoices.entries()){
+  const button=document.createElement('button');
+  button.type='button';button.textContent=emoji;
+  button.onclick=()=>{
+   const target=active;
+   close();
+   if(target)void change(target.row,index);
+  };
+  dialog.append(button);
+ }
+ dialog.onkeydown=e=>{
+  if(!['ArrowRight','ArrowLeft'].includes(e.key))return;
+  e.preventDefault();
+  const buttons=Array.from(dialog.children),n=buttons.indexOf(document.activeElement);
+  buttons[(n+(e.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length].focus();
+ };
+ dialog.oncancel=e=>{e.preventDefault();close()};
+ dialog.onclick=e=>{if(e.target===dialog)close()};
+ window.addEventListener('resize',close);
+ box.addEventListener('scroll',()=>{if(active)close()},{passive:true});
+
+ function decorate(row){
+  const meta=row.querySelector('.meta');
+  if(!meta||!row.dataset.id||meta.querySelector('.reactAction')||
+   (row.dataset.encrypted==='true'&&row.dataset.decoded!=='true'))return;
+  const button=document.createElement('button');
+  button.type='button';button.className='reactAction';
+  button.title='React';button.setAttribute('aria-label','React');
+  button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-expanded','false');
+  button.append($('reactMark').content.cloneNode(true));
+  button.onclick=()=>open(row,button);
+  meta.insertBefore(button,meta.querySelector('.messageMenu'));
+  paint(row);
+ }
+ function paint(row){
+  const button=row.querySelector('.reactAction');
+  if(!button)return;
+  const pending=row._savingReaction;
+  const mine=pending?pending.index:own(row),other=row._reaction?.peer?.index;
+  const list=[...new Set([other,mine].filter(i=>i!=null))].sort((a,b)=>a-b);
+  button.disabled=!!pending;
+  button.classList.toggle('hasReaction',mine!=null);
+  const before=row.querySelector('.reactionList');
+  const signature=[mine,other,!!pending].join('/');
+  if(before?.dataset.signature===signature||(!list.length&&!before))return;
+  const atEnd=box.scrollHeight-box.clientHeight-box.scrollTop<36;
+  if(!list.length)before.remove();
+  else{
+   const group=document.createElement('div');
+   group.className='reactionList';group.dataset.signature=signature;
+   for(const index of list){
+    const chip=document.createElement('button'),[emoji,label]=reactionChoices[index];
+    const self=mine===index,both=self&&other===index;
+    const who=both?'You and @'+peer:self?'You':'@'+peer;
+    chip.type='button';chip.className='reactionChip';chip.disabled=!!pending;
+    chip.setAttribute('aria-pressed',String(self));
+    chip.title=who+' · '+label+' · '+(self?'Remove reaction':'React with '+label.toLowerCase());
+    chip.setAttribute('aria-label',chip.title);
+    chip.textContent=emoji;
+    if(both){
+     const total=document.createElement('strong');total.textContent='2';chip.append(total);
+    }
+    chip.onclick=()=>void change(row,index);
+    group.append(chip);
+   }
+   if(before)before.replaceWith(group);
+   else row.querySelector('.meta').before(group);
+  }
+  if(atEnd)box.scrollTop=box.scrollHeight;
+ }
+ async function change(row,index){
+  const ctx=currentCrypto,version=threadVersion,name=peer,id=row.dataset.id;
+  if(!name||!box.contains(row)||row._savingReaction)return;
+  if(row._reaction?.mine?.waiting){showError('Loading reactions. Try again in a moment.');return}
+  if(!ctx||ctx.review){showError('Check your encryption settings before reacting.');return}
+  const next=own(row)===index?null:index,expected=row._reaction?.mine?.revision??null;
+  row._savingReaction={index:next};paint(row);
+  try{
+   const signal=AbortSignal.timeout(15000);
+   const result=next===null?
+    await api('react',{username:name,id,expected,encrypted:null,senderId:me.id,recipientId:ctx.id},signal):
+    await sendEncrypted(name,ctx,{type:'reaction',index:next},signal,{id,expected});
+   if(version!==threadVersion||!box.contains(row))return;
+   historyRequest++;deletionEpoch++;
+   notice.textContent='';
+   row._reaction??={};
+   row._reaction.mine=next===null?null:{revision:result.revision,index:next};
+  }catch(error){
+   if(version===threadVersion&&box.contains(row))showError(error.status?error.message:'Reaction unconfirmed. Check your connection.');
+  }finally{
+   delete row._savingReaction;
+   if(version===threadVersion&&box.contains(row)){paint(row);void refreshHistory()}
+  }
+ }
+ async function decode(row,m,entry,slot,ctx,version){
+  const actor=m.mine?me.id:ctx.id,recipient=m.mine?ctx.id:me.id;
+  let value;
+  try{
+   if(m.copy){
+    const key=await C.shared(ctx.local,ctx.local.primary);
+    value=await C.open(key,...historyLabels(me.id,ctx.local.publicKey,'reaction:'+m.revision,actor,recipient),m.copy);
+   }else{
+    const reader=messageReader(ctx,m.mine,m.sessionSender);
+    value=await C.receive(ctx.local,reader,reactionSender(m.id,actor),recipient,m.payload,m.mine);
+   }
+   entry.index=reactionIndex(value);
+   if(threadVersion===version&&box.contains(row)&&row._reaction?.[slot]===entry)paint(row);
+  }catch{
+   // A missing device copy must never hide the original message.
+   entry.failed=ctx;entry.synced=!!m.copy;
+  }
+ }
+ function sync(page){
+  if(!Array.isArray(page.reactions)||!currentCrypto)return;
+  const scanned=new Set([...page.messages.map(m=>m.id),...(page.checked||[])]);
+  const byId=new Map();
+  for(const item of page.reactions){
+   if(!byId.has(item.id))byId.set(item.id,{});
+   byId.get(item.id)[item.mine?'mine':'peer']=item;
+  }
+  for(const row of box.querySelectorAll('.message-row[data-id]')){
+   const id=row.dataset.id;
+   if(!scanned.has(id)||(!row._reaction&&!byId.has(id)))continue;
+   const state=row._reaction??={};
+   for(const slot of ['mine','peer']){
+    const m=byId.get(id)?.[slot],prev=state[slot];
+    if(!m){state[slot]=null;continue}
+    if(prev?.revision===m.revision&&!prev.waiting){
+     if(!prev.failed||(prev.failed===currentCrypto&&prev.synced===m.synced))continue;
+    }
+    if(!m.copy&&!m.payload){state[slot]={revision:m.revision,waiting:true};continue}
+    const entry=state[slot]={revision:m.revision};
+    void decode(row,m,entry,slot,currentCrypto,threadVersion);
+   }
+   if(active?.row===row&&active.revision!==state.mine?.revision)close();
+   paint(row);
+  }
+ }
+ async function page(params){
+  const known=[];
+  for(const row of box.querySelectorAll('.message-row[data-id]')){
+   for(const record of Object.values(row._reaction||{})){
+    if(record&&(record.index!=null||record.failed===currentCrypto))known.push(record.revision);
+   }
+  }
+  const result=await api('history',{...params,reactions:known.slice(-1224)});
+  result.checked=params.known;
+  return result;
+ }
+ return {decorate,sync,page,reset,discard(row){if(active?.row===row)close();delete row._reaction}};
+})();
+
 // Keep only a reference inside the encrypted envelope. A quote always comes
 // from the current viewer's copy of the original, never from the sender.
 function withReply(value,reply){
@@ -583,7 +786,7 @@ deleteDialog.oncancel=e=>{e.preventDefault();if(!deletion?.busy)closeDelete()};
 deleteDialog.onclick=e=>{if(e.target===deleteDialog&&!deletion?.busy)closeDelete()};
 function discardMessage(row){
  if(deletion?.row===row)closeDelete();
- replies.discard(row);
+ replies.discard(row);reactions.discard(row);
  lastSeen.delete(row.dataset.id);
  for(const media of row.querySelectorAll('audio,video'))media.pause();
  BaaiFiles.release(row,urls);
@@ -623,7 +826,7 @@ function loadedMessageIds(){
  timeline.cursor=start+items.length>=timeline.items.length?0:start+items.length;
  return items.map(m=>m.id);
 }
-function receipt(row,m){const meta=row.querySelector('.meta');if(!meta)return;addMessageMenu(row,m,meta);replies.decorate(row);if(!m.mine)return;let ticks=meta.querySelector('.ticks');if(!ticks){ticks=document.createElement('span');ticks.className='ticks';ticks.textContent='✓✓';ticks.setAttribute('role','img');meta.append(ticks);}ticks.classList.toggle('seen',!!m.read_at);ticks.setAttribute('aria-label',m.read_at?'Seen by recipient':'Sent');ticks.title=m.read_at?'Seen at '+new Date(m.read_at).toLocaleString():'Sent';let seen=meta.querySelector('.seen-label');if(m.read_at&&!seen){seen=document.createElement('span');seen.className='seen-label';seen.textContent='Seen';meta.append(seen);}}
+function receipt(row,m){const meta=row.querySelector('.meta');if(!meta)return;addMessageMenu(row,m,meta);replies.decorate(row);reactions.decorate(row);if(!m.mine)return;let ticks=meta.querySelector('.ticks');if(!ticks){ticks=document.createElement('span');ticks.className='ticks';ticks.textContent='✓✓';ticks.setAttribute('role','img');meta.append(ticks);}ticks.classList.toggle('seen',!!m.read_at);ticks.setAttribute('aria-label',m.read_at?'Seen by recipient':'Sent');ticks.title=m.read_at?'Seen at '+new Date(m.read_at).toLocaleString():'Sent';let seen=meta.querySelector('.seen-label');if(m.read_at&&!seen){seen=document.createElement('span');seen.className='seen-label';seen.textContent='Seen';meta.append(seen);}}
 function markReadable(row,m){if(!m.mine&&!m.read_at&&!lastSeen.has(String(m.id)))row.dataset.unread='true';scheduleSeen();}
 // A signed-out sender may no longer be in the active delivery list. Use
 // the send-time key for this row only, never for a future message.
@@ -673,7 +876,7 @@ async function checkEarlier(){
   deviceDialog.close();field.focus();
  }));
 }
-async function decryptRow(row,m,version){if(!currentCrypto||row.dataset.loading==='true'||row.dataset.decoded==='true'||pendingDecrypt>=3)return;const ctx=currentCrypto;row.dataset.loading='true';pendingDecrypt++;const bubble=row.querySelector('.bubble');try{const r=await api('payload',{id:String(m.id),device:ctx.local.publicKey},AbortSignal.timeout(18000));const value=await readDirect(ctx,m,r);if(version!==threadVersion||!row.isConnected)return;if(value.type==='text'&&typeof value.text==='string'&&value.text.length<=2000){bubble.textContent=value.text;}else if(value.type==='voice'&&validMime(value.mime)&&typeof value.data==='string'&&value.data.length<=470000){const bytes=C.un64(value.data);if(bytes.length>350000)throw Error('Voice message is too large');const url=URL.createObjectURL(new Blob([bytes],{type:value.mime}));urls.add(url);bubble.replaceChildren(document.createTextNode('Voice message'));const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.src=url;bubble.append(audio);}else if(value.type==='attachment'){bubble.replaceChildren();BaaiFiles.render(value,bubble,urls);}else throw Error('Unsupported encrypted message');row.dataset.decoded='true';replies.attach(row,value.replyTo);markReadable(row,m);}catch(e){if(version===threadVersion&&row.isConnected){if(e.message==='Earlier device'){
+async function decryptRow(row,m,version){if(!currentCrypto||row.dataset.loading==='true'||row.dataset.decoded==='true'||pendingDecrypt>=3)return;const ctx=currentCrypto;row.dataset.loading='true';pendingDecrypt++;const bubble=row.querySelector('.bubble');try{const r=await api('payload',{id:String(m.id),device:ctx.local.publicKey},AbortSignal.timeout(18000));const value=await readDirect(ctx,m,r);if(version!==threadVersion||!row.isConnected)return;if(value.type==='text'&&typeof value.text==='string'&&value.text.length<=2000){bubble.textContent=value.text;}else if(value.type==='voice'&&validMime(value.mime)&&typeof value.data==='string'&&value.data.length<=470000){const bytes=C.un64(value.data);if(bytes.length>350000)throw Error('Voice message is too large');const url=URL.createObjectURL(new Blob([bytes],{type:value.mime}));urls.add(url);bubble.replaceChildren(document.createTextNode('Voice message'));const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.src=url;bubble.append(audio);}else if(value.type==='attachment'){bubble.replaceChildren();BaaiFiles.render(value,bubble,urls);}else throw Error('Unsupported encrypted message');row.dataset.decoded='true';replies.attach(row,value.replyTo);reactions.decorate(row);markReadable(row,m);}catch(e){if(version===threadVersion&&row.isConnected){if(e.message==='Earlier device'){
  row.classList.add('priorDevice');
  const action=document.createElement('button');
  action.type='button';action.className='syncEarlier';action.textContent='Check this browser';
@@ -731,6 +934,7 @@ function updateTimeline(page,older=false){
   timeline={items,more:older?page.hasMore:timeline.more&&page.hasMore,expanded:true,cursor:timeline.cursor};
  }
  renderHistory(timeline.items);
+ if(page.reactions)reactions.sync(page);
  let button=box.querySelector('.olderPage');
  if(older&&anchor?.isConnected){
   const ids=new Set(page.messages.map(m=>m.id));
@@ -744,7 +948,7 @@ function updateTimeline(page,older=false){
     const version=threadVersion,epoch=deletionEpoch;
     button.disabled=true;
     try{
-     const next=await api('history',{username:peer,device:browserIdentity.publicKey,before:timeline.items[0].id});
+     const next=await reactions.page({username:peer,device:browserIdentity.publicKey,before:timeline.items[0].id});
      if(threadVersion===version&&epoch===deletionEpoch&&button.isConnected&&timeline&&!next.self.removed)updateTimeline(next,true);
     }catch{button.textContent='Retry loading earlier messages'}
     finally{button.disabled=false}
@@ -763,7 +967,7 @@ function renderHistory(items){const box=$('history');
    const locked=document.createElement('div'),title=document.createElement('strong');
    locked.className='lockedHistory';locked.dataset.linking=String(needsLink);title.textContent='Encrypted conversation';
    locked.append(title,document.createTextNode(needsLink?'Read earlier messages in your original browser.':'Messages will appear when secure messaging is ready.'));
-   replies.reset();box.replaceChildren(locked);lastSignature='';
+   replies.reset();reactions.reset();box.replaceChildren(locked);lastSignature='';
   }
   items=items.filter(m=>!m.encrypted);
   if(!items.length){
@@ -805,7 +1009,7 @@ async function refreshHistory(){
  if(!peer||document.hidden||pendingText?.version===threadVersion)return;
  const version=threadVersion,name=peer,requestId=++historyRequest;
  try{
- const r=await api('history',{username:name,device:browserIdentity?.publicKey,known:loadedMessageIds()});
+ const r=await reactions.page({username:name,device:browserIdentity?.publicKey,known:loadedMessageIds()});
  if(version!==threadVersion||requestId!==historyRequest)return;
  paintActivity($('peerActivity'),document.hidden?null:r.contact.activity);
  historyError='';

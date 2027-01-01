@@ -316,3 +316,58 @@ body.messagesPage{background:#f7fafd}
  #history .bubble.replySwipe{transform:none!important}
  #history .bubble.replySwipe::before{display:none}
 }
+
+/* Direct message reactions */
+#history .reactAction{
+ order:1;display:inline-grid;place-items:center;flex:none;cursor:pointer;
+ color:#526c80;background:transparent;border:0;border-radius:50%;padding:0;
+ width:34px;height:34px;margin:-7px -1px -6px;
+}
+#history .reactAction:is(:hover,:focus-visible,.hasReaction,[aria-expanded=true]){
+ color:var(--brand-link);background:var(--brand-soft)
+}
+#history .reactionList{display:flex;gap:5px;flex-wrap:wrap;margin:0 2px 2px}
+#history .reactionChip{
+ display:inline-flex;justify-content:center;align-items:center;gap:5px;min-width:40px;
+ font:16px/1 "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;
+ padding:5px 9px;border:1px solid #dae4ed;border-radius:20px;cursor:pointer;
+ background:#f7f9fb;color:#354858;
+}
+#history .reactionChip strong{font:700 12px/1 system-ui}
+#history .reactionChip[aria-pressed=true]{color:#00639d;border-color:#7bc3ed;background:#eaf7ff}
+#history .reactionChip:disabled{opacity:.65;cursor:wait}
+#reactionPicker{
+ position:fixed;inset:auto;margin:0;max-width:calc(100vw - 16px);padding:6px;
+ border:1px solid #dae6ef;border-radius:32px;background:#fff;
+ box-shadow:0 12px 32px #12293f26,0 2px 5px #0c345419;
+}
+#reactionPicker[open]{display:flex;gap:2px}
+#reactionPicker::backdrop{background:#0c233709}
+#reactionPicker button{
+ display:grid;place-items:center;position:relative;cursor:pointer;min-width:0;
+ width:clamp(36px,14vw,46px);height:46px;padding:0;border:0;border-radius:50%;
+ background:transparent;font:26px/1 "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;
+ touch-action:manipulation;transition:transform .13s ease-out,background-color .13s;
+}
+#reactionPicker button[aria-pressed=true]{background:#def2ff;box-shadow:inset 0 0 0 1px #81caf7}
+#history :is(.reactionChip,.reactAction):focus-visible,#reactionPicker button:focus-visible{
+ outline:2px solid #0076bd;outline-offset:1px
+}
+#reactionNotice{font-size:13px;color:#a03a36;margin:0}
+#reactionNotice:not(:empty){padding:4px 18px 7px}
+@media(hover:hover){
+ #reactionPicker button:hover{transform:translateY(-2px) scale(1.12);background:#ecf7ff}
+ #history .reactionChip:hover{border-color:#4baae1}
+}
+@media(max-width:660px){
+ #history .reactAction{width:40px;height:40px;margin-block:-9px}
+ #history .reactionChip{min-height:32px}
+ #history .meta{column-gap:5px}
+}
+@media(prefers-reduced-motion:reduce){
+ #reactionPicker button,#reactionPicker button:hover{transition:none;transform:none}
+}
+@media(max-width:360px){
+ #history .meta{column-gap:3px;padding-inline:0;font-size:10px}
+ #history :is(.reactAction,.replyAction,.messageMenu){width:35px;height:36px;margin:-7px 0}
+}
