@@ -146,7 +146,7 @@ export async function initHistoryCopies(pool){
  await pool.query('CREATE INDEX IF NOT EXISTS bc_history_message ON bc_dm_history_copies(message_id)');
 }
 
-const eligible=`(m.sender=$1 OR m.recipient=$1) AND m.encrypted_payload IS NOT NULL
+const eligible=`(m.sender=$1 OR m.recipient=$1) AND m.hidden_by IS DISTINCT FROM $1 AND m.encrypted_payload IS NOT NULL
  AND m.created_at>=now()-interval '7 days' AND m.created_at<=d.linked_at
  AND NOT bc_blocked(m.sender,m.recipient) AND a.suspended_at IS NULL`;
 const messageId=id=>typeof id==='string'&&/^[1-9][0-9]{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n;
@@ -177,12 +177,15 @@ export async function historyTransfer(pool,actor,b,validEncrypted){
  }
  if(b.action!=='history_store'||!Array.isArray(b.copies)||!b.copies.length||b.copies.length>40||
   !b.copies.every(c=>messageId(c?.id)&&validEncrypted(c.box)))throw fail('Invalid encrypted history.');
- const saved=await pool.query(`INSERT INTO bc_dm_history_copies(account_id,device_key,message_id,ciphertext)
-  SELECT $1,$2,m.id,x.box FROM jsonb_to_recordset($4::jsonb) AS x(id bigint,box text)
+ // Serialize copying with deletion. Recheck visibility after waiting on a row lock.
+ const saved=await pool.query(`WITH allowed AS MATERIALIZED (
+  SELECT m.id,x.box FROM jsonb_to_recordset($4::jsonb) AS x(id bigint,box text)
   JOIN private_test_messages m ON m.id=x.id
   JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
   JOIN bc_message_devices d ON ${grant}
   WHERE ${eligible} AND octet_length(x.box)<=octet_length(m.encrypted_payload)+64
-  ON CONFLICT DO NOTHING`,[...ids,JSON.stringify(b.copies)]);
+  ORDER BY m.id FOR SHARE OF m
+ ) INSERT INTO bc_dm_history_copies(account_id,device_key,message_id,ciphertext)
+  SELECT $1,$2,id,box FROM allowed ON CONFLICT DO NOTHING`,[...ids,JSON.stringify(b.copies)]);
  return {saved:saved.rowCount};
 }

@@ -29,10 +29,10 @@ export async function initializeActivity(pool) {
       AND EXISTS (SELECT 1 FROM accounts WHERE id=subject AND suspended_at IS NULL)
       AND EXISTS (SELECT 1 FROM accounts WHERE id=viewer AND suspended_at IS NULL)
       AND EXISTS (SELECT 1 FROM private_test_messages
-          WHERE sender=viewer AND recipient=subject AND kind='text'
+          WHERE sender=viewer AND recipient=subject AND kind='text' AND hidden_by IS NULL
             AND created_at>=now()-interval '7 days')
       AND EXISTS (SELECT 1 FROM private_test_messages
-          WHERE sender=subject AND recipient=viewer AND kind='text'
+          WHERE sender=subject AND recipient=viewer AND kind='text' AND hidden_by IS NULL
             AND created_at>=now()-interval '7 days')
     $$`);
 }

@@ -1,3 +1,4 @@
+import {initializeMessageDeletion,deleteMessage,missingMessages} from './message-deletion.mjs';
 import {initializeActivity,pruneActivity,touchActivity} from './activity.mjs';
 import {initHistoryCopies,historyTransfer,initDirectSessions,initMessageDevices,deviceAction,validDelivery} from './message-devices.mjs';
 import {initializeRecovery,pruneRecovery,createRecoveryService,createResendDelivery,normalizeEmail} from './recovery.mjs';
@@ -61,6 +62,7 @@ await pool.query("CREATE TABLE IF NOT EXISTS private_test_messages (id BIGSERIAL
 await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ");
 await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS encrypted_payload TEXT");
 await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS dm_session_sender TEXT");
+await initializeMessageDeletion(pool);
 await initHistoryCopies(pool);
 await initializeActivity(pool);
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_pair ON private_test_messages(sender,recipient,id DESC)");
@@ -177,9 +179,13 @@ export async function messages(caller,b,ua,req){
   if(!a||!(a.message_key===b.key||a.linked.includes(b.key)))throw dmError('Link this browser from Messages on your original device.',409);
   return {ok:true,primary:a.message_key,linked:a.linked};
  }
+ if(b.action==='delete'){
+  const contact=await findContact(b.username,caller);
+  return deleteMessage(pool,caller.id,contact.id,b);
+ }
  if(b.action==='payload'){
   if(typeof b.id!=='string'||!/^([1-9][0-9]{0,18})$/.test(b.id)||BigInt(b.id)>9223372036854775807n)throw dmError('Invalid message.');
-  const r=await pool.query("SELECT encrypted_payload,dm_session_sender,(SELECT ciphertext FROM bc_dm_history_copies WHERE account_id=$2 AND device_key=$3 AND message_id=$1) AS copy FROM private_test_messages WHERE id=$1 AND (sender=$2 OR recipient=$2) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=sender AND a.suspended_at IS NULL) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=recipient AND a.suspended_at IS NULL) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days'",[b.id,caller.id,typeof b.device==='string'?b.device:null]);
+  const r=await pool.query("SELECT encrypted_payload,dm_session_sender,(SELECT ciphertext FROM bc_dm_history_copies WHERE account_id=$2 AND device_key=$3 AND message_id=$1) AS copy FROM private_test_messages WHERE id=$1 AND (sender=$2 OR recipient=$2) AND hidden_by IS DISTINCT FROM $2 AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=sender AND a.suspended_at IS NULL) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=recipient AND a.suspended_at IS NULL) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days'",[b.id,caller.id,typeof b.device==='string'?b.device:null]);
   if(!r.rows[0]?.encrypted_payload)throw dmError('Message unavailable.',404);
   if(r.rows[0].copy)return {historyCopy:r.rows[0].copy};
   return {payload:r.rows[0].encrypted_payload,sessionSender:r.rows[0].dm_session_sender};
@@ -188,17 +194,18 @@ export async function messages(caller,b,ua,req){
  if(b.action==='list'){
   const r=await pool.query(`SELECT a.username,a.red_verified,bc_badge(a.id) AS verification, bc_dm_activity($1,a.id) AS activity, max(m.created_at) AS latest, count(*) FILTER (WHERE m.recipient=$1 AND m.read_at IS NULL)::int AS unread FROM private_test_messages m
   JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
-  WHERE (m.sender=$1 OR m.recipient=$1) AND a.suspended_at IS NULL AND NOT bc_blocked(m.sender,m.recipient) AND m.created_at>=now()-interval '7 days'
+  WHERE (m.sender=$1 OR m.recipient=$1) AND m.hidden_by IS DISTINCT FROM $1 AND a.suspended_at IS NULL AND NOT bc_blocked(m.sender,m.recipient) AND m.created_at>=now()-interval '7 days'
   GROUP BY a.id,a.username,a.red_verified ORDER BY latest DESC LIMIT 50`,[caller.id]);return {contacts:r.rows};
  }
  if(b.action==='history'){
   if(b.before!=null&&(typeof b.before!=='string'||!/^[1-9][0-9]{0,18}$/.test(b.before)||BigInt(b.before)>9223372036854775807n))
    throw dmError('Invalid history page.');
   const contact=await findContact(b.username,caller);
+  const missing=await missingMessages(pool,caller.id,contact.id,b.known);
   const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at,
    EXISTS(SELECT 1 FROM bc_dm_history_copies c WHERE c.account_id=$1 AND c.device_key=$3 AND c.message_id=private_test_messages.id) AS synced,
    encrypted_payload IS NOT NULL AS encrypted,COALESCE(octet_length(encrypted_payload)>700000,false) AS large FROM private_test_messages
-  WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days' AND ($4::bigint IS NULL OR id<$4)
+  WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND hidden_by IS DISTINCT FROM $1 AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days' AND ($4::bigint IS NULL OR id<$4)
   ORDER BY id DESC LIMIT 101`,[caller.id,contact.id,typeof b.device==='string'?b.device:null,b.before??null]);
   const {rows:[self]}=await pool.query(`SELECT message_key AS primary_key,bc_linked_keys(id) AS linked,bc_dm_activity($1,$2) AS activity,
    bc_dm_keys(id,$2) AS direct,bc_dm_keys($2,id) AS theirs,
@@ -207,12 +214,12 @@ export async function messages(caller,b,ua,req){
   const {activity}=self;delete self.activity;
   contact.linked=self.theirs;
   delete self.theirs;
-  return {hasMore:r.rows.length>100,messages:r.rows.slice(0,100).reverse(),self,contact:{activity,id:contact.id,username:contact.username,key:contact.message_key,linked:contact.linked,red_verified:contact.red_verified,verification:contact.verification}};
+  return {missing,hasMore:r.rows.length>100,messages:r.rows.slice(0,100).reverse(),self,contact:{activity,id:contact.id,username:contact.username,key:contact.message_key,linked:contact.linked,red_verified:contact.red_verified,verification:contact.verification}};
  }
  if(b.action==='seen'){
   const contact=await findContact(b.username,caller);
   if(!Array.isArray(b.ids)||b.ids.length<1||b.ids.length>100||b.ids.some(id=>typeof id!=='string'||!/^([1-9][0-9]{0,18})$/.test(id)||BigInt(id)>9223372036854775807n))throw dmError('Invalid receipt IDs.');
-  const r=await pool.query(`UPDATE private_test_messages SET read_at=now() WHERE sender=$1 AND recipient=$2 AND read_at IS NULL AND id=ANY($3::bigint[]) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days' RETURNING id`,[contact.id,caller.id,b.ids]);
+  const r=await pool.query(`UPDATE private_test_messages SET read_at=now() WHERE sender=$1 AND recipient=$2 AND hidden_by IS DISTINCT FROM $2 AND read_at IS NULL AND id=ANY($3::bigint[]) AND NOT bc_blocked(sender,recipient) AND created_at>=now()-interval '7 days' RETURNING id`,[contact.id,caller.id,b.ids]);
   return {updated:r.rows.map(x=>x.id)};
  }
  if(b.action==='send'){

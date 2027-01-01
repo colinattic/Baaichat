@@ -18,7 +18,7 @@ test('DM activity requires consent and a current two-way conversation', {skip: !
       CREATE TABLE sessions(token_hash text PRIMARY KEY,account_id uuid,expires_at timestamptz);
       CREATE TABLE social_posts(id bigint PRIMARY KEY);
       CREATE TABLE social_follows(follower uuid,followed uuid);
-      CREATE TABLE private_test_messages(sender uuid,recipient uuid,kind text,created_at timestamptz DEFAULT now())`);
+      CREATE TABLE private_test_messages(sender uuid,recipient uuid,kind text,hidden_by uuid,created_at timestamptz DEFAULT now())`);
     await initializePrivacy(db);
     await initializeActivity(db);
     await initializeActivity(db);
@@ -39,6 +39,9 @@ test('DM activity requires consent and a current two-way conversation', {skip: !
     assert.equal(await view(),null);
     await send(a,b);
     assert.deepEqual(await view(),{active:true});
+    await db.query('UPDATE private_test_messages SET hidden_by=$1 WHERE sender=$1',[a]);
+    assert.equal(await view(),null);
+    await db.query('UPDATE private_test_messages SET hidden_by=NULL');
     await touchActivity(db,a,'web');
     await db.query("DELETE FROM sessions WHERE token_hash='phone'");
     assert.deepEqual(await view(),{active:true});

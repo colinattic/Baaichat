@@ -144,3 +144,46 @@ body.messagesPage{background:#f7fafd}
 .person .activityLabel{font-size:12px;color:#546477}
 .person .activityLabel:not([hidden])+.retentionHint{font-size:10px;margin-top:1px}
 .contact-meta,.person .activityLabel{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+
+/* Direct message actions */
+#history .messageMenu {
+ display:inline-flex;align-items:center;justify-content:center;order:1;
+ width:38px;height:32px;margin:-7px -3px -6px 0;padding:0;
+ font:bold 16px/1 system-ui;letter-spacing:1px;cursor:pointer;
+ color:#596c7a;background:transparent;border:0;border-radius:18px;
+}
+#history .messageMenu:hover,#history .messageMenu:focus-visible,
+#history .messageMenu[aria-expanded=true]{background:#e7f4ff;color:#00659f}
+#deleteDialog {
+ width:min(406px,calc(100% - 32px));max-width:none;max-height:90dvh;
+ padding:0;color:#101922;background:white;border:0;border-radius:24px;
+ box-shadow:0 16px 70px #09213a38;
+}
+#deleteDialog::backdrop{background:rgba(8,22,38,.4);backdrop-filter:blur(3px)}
+#deleteForm{padding:24px;display:grid;gap:12px}
+#deleteForm h2{margin:0;font-size:22px;line-height:1.2;letter-spacing:-.025em}
+#deleteContext,#deleteError{margin:0;font-size:14px;line-height:1.45;color:#526576;overflow-wrap:anywhere}
+#deleteContext{margin:-6px 0 5px}
+#deleteError{color:#ad202d}
+#deleteForm .deleteChoice {
+ display:flex;align-items:flex-start;gap:12px;cursor:pointer;
+ padding:15px;border:1px solid #dce4eb;border-radius:16px;
+}
+#deleteForm .deleteChoice:has(:checked){border-color:#1476bc;background:#f2f9ff}
+#deleteForm input{width:18px;height:18px;margin:2px 0 0;flex:none;accent-color:#006dac}
+#deleteForm strong{font-size:15px;line-height:1.4}
+#deleteForm small{display:block;color:#4a6071;font-size:13px;line-height:1.45;margin-top:4px}
+.deleteActions{display:flex;gap:10px;margin-top:6px}
+#deleteForm button{
+ flex:1;padding:13px 6px;border-radius:24px;border:0;cursor:pointer;
+ background:#edf2f6;color:#132539;font:700 15px system-ui;min-height:46px;
+}
+#deleteForm #deleteConfirm{background:#c32136;color:#fff}
+#deleteForm #deleteConfirm:hover{background:#aa1d2e}
+#deleteForm button:disabled{cursor:wait}
+#deleteForm :focus-visible,#history .messageMenu:focus-visible{outline:2px solid #0075bf;outline-offset:3px}
+@media(max-width:600px){
+ #deleteDialog{width:100%;margin:auto 0 0;border-radius:24px 24px 0 0}
+ #deleteForm{padding:22px 20px calc(20px + env(safe-area-inset-bottom))}
+ #history .messageMenu{width:42px;height:36px;margin-block:-7px}
+}

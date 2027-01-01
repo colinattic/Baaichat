@@ -14,7 +14,7 @@ function conversation(){
  const response=new Promise((ok,fail)=>{resolve=ok;reject=fail});
  const state={
   $:id=>ui[id],document:{hidden:false},sendError:'',pendingText:null,peer:'sam',threadVersion:1,historyRequest:0,
-  currentCrypto:{},browserIdentity:null,updateTimeline(){},sendBusy:false,stopTyping(){},encryptionLabel(){},refresh(){},
+  currentCrypto:{},browserIdentity:null,loadedMessageIds(){},updateTimeline(){},sendBusy:false,stopTyping(){},encryptionLabel(){},refresh(){},
   sendingRow:()=>row,confirmText:(node,message)=>{node.id=message.id},sendEncrypted:()=>response,
   api:async()=>({contact:{},messages:[]}),prepareEncryption(){},showTyping(){},renderHistory(){},redMark(){},
   AbortController,setTimeout,clearTimeout

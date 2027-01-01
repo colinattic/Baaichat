@@ -304,7 +304,7 @@ async function prepareEncryption(other,version,self){
 }const fingerprint=JSON.stringify([other.id,other.key,other.linked,local.primary,local.linked]);
 if(currentCrypto&&cryptoPeer===fingerprint)return;try{const next=await C.contact(me.id,local,other);next.local=local;if(version!==threadVersion)return;currentCrypto=next;cryptoPeer=fingerprint;keyError='';encryptionLabel();}catch(e){if(version!==threadVersion)return;currentCrypto=null;cryptoPeer=null;keyError=e.message;encryptionLabel();}}
 $('verifyContact').onclick=async()=>{const ctx=currentCrypto,version=threadVersion;if(!ctx)return;try{await C.verify(ctx);if(version===threadVersion&&ctx===currentCrypto){encryptionLabel();for(const row of $('history').querySelectorAll('[data-decoded="failed"]'))row.remove();lastSignature='';await refreshHistory();}}catch(e){$('encryptionStatus').textContent=e.message;}};
-function clearEncryptedView(){timeline=null;historyError='';$('securityDetails').open=false;keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
+function clearEncryptedView(){closeDelete();timeline=null;historyError='';$('securityDetails').open=false;keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
 function validMime(mime){return typeof mime==='string'&&/^audio\/(webm|ogg|mp4|mpeg|wav|x-m4a|aac)(;[^\r\n]{1,100})?$/i.test(mime);}
 async function sendEncrypted(name,ctx,value,signal){
  if(!ctx)throw Error('Both participants must enable encryption first.');
@@ -382,7 +382,83 @@ window.addEventListener('pagehide',clearActivity);
 function renderContacts(){const names=[...new Set([...contacts.map(x=>x.username),...(peer?[peer]:[])])];const list=$('contacts');list.replaceChildren();$('inboxCount').textContent=String(names.length);if(!names.length){const p=document.createElement('p');p.className='contact-empty';p.textContent='No conversations yet';list.append(p);}for(const name of names){const info=contacts.find(c=>c.username===name);const row=document.createElement('div');row.className='contact';row.setAttribute('aria-current',String(peer===name));const avatar=document.createElement('a');avatar.className='avatar';contactProfile(avatar,name);const b=document.createElement('button');b.type='button';b.className='openConversation';const wrap=document.createElement('span');wrap.className='contact-info';const title=document.createElement('span');title.className='contact-name';title.textContent='@'+name;redMark(title,info?.red_verified,info?.verification);const meta=document.createElement('span');meta.className='contact-meta';meta.dataset.fallback=info?.latest?new Date(info.latest).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'New conversation';meta.title=meta.dataset.fallback;paintActivity(meta,info?.activity);wrap.append(title,meta);b.append(wrap);row.append(avatar,b);if(info?.unread>0){const count=document.createElement('span');count.className='unread';count.textContent=info.unread>99?'99+':String(info.unread);count.setAttribute('aria-label',info.unread+' unread');b.append(count);}b.onclick=()=>openThread(name);list.append(row);}}
 function openThread(name){stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer=name;paintActivity($('peerActivity'),null);threadVersion++;lastSignature='';lastSeen=new Set();clearTimeout(seenTimer);$('history').replaceChildren();$('body').value='';$('threadStatus').textContent='';$('empty').hidden=true;$('thread').hidden=false;$('workspace').classList.add('chat-open');$('peer').textContent='@'+name;redMark($('peer'),contacts.find(c=>c.username===name)?.red_verified,contacts.find(c=>c.username===name)?.verification);contactProfile($('avatar'),name);$('call').href='/?to='+encodeURIComponent(name);$('audioCall').href=$('call').href+'&audio=1';renderContacts();void refreshHistory();}
 $('back').onclick=()=>{stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer='';paintActivity($('peerActivity'),null);threadVersion++;clearTimeout(seenTimer);lastSeen.clear();$('workspace').classList.remove('chat-open');$('thread').hidden=true;$('empty').hidden=false;renderContacts();void refresh();};
-function receipt(row,m){const meta=row.querySelector('.meta');if(!meta||!m.mine)return;let ticks=meta.querySelector('.ticks');if(!ticks){ticks=document.createElement('span');ticks.className='ticks';ticks.textContent='✓✓';ticks.setAttribute('role','img');meta.append(ticks);}ticks.classList.toggle('seen',!!m.read_at);ticks.setAttribute('aria-label',m.read_at?'Seen by recipient':'Sent');ticks.title=m.read_at?'Seen at '+new Date(m.read_at).toLocaleString():'Sent';let seen=meta.querySelector('.seen-label');if(m.read_at&&!seen){seen=document.createElement('span');seen.className='seen-label';seen.textContent='Seen';meta.append(seen);}}
+const deleteDialog=$('deleteDialog'),deleteForm=$('deleteForm');
+let deletion=null,deletionEpoch=0;
+function addMessageMenu(row,m,meta){
+ if(!m.id||meta.querySelector('.messageMenu'))return;
+ const button=document.createElement('button');
+ button.type='button';button.className='messageMenu';button.textContent='•••';
+ button.title='Delete message';
+ button.setAttribute('aria-label','Delete message, '+meta.querySelector('time').textContent);
+ button.setAttribute('aria-haspopup','dialog');
+ button.setAttribute('aria-controls','deleteDialog');
+ button.onclick=()=>{
+  if(!row.isConnected||deleteDialog.open||!peer)return;
+  deletion={id:row.dataset.id,version:threadVersion,name:peer,mine:m.mine,row,button};
+  deleteForm.reset();
+  $('deleteContext').textContent=(m.mine?'Sent to @':'From @')+peer+' · '+meta.querySelector('time').textContent;
+  $('deleteEveryone').hidden=!m.mine;
+  $('deleteError').hidden=true;
+  deleting(false);
+  button.setAttribute('aria-expanded','true');
+  deleteDialog.showModal();
+ };
+ meta.append(button);
+}
+function deleting(busy){
+ deletion.busy=busy;
+ for(const control of deleteForm.elements)control.disabled=busy||(control.value==='everyone'&&!deletion.mine);
+ $('deleteConfirm').textContent=busy?'Deleting…':'Delete';
+}
+function closeDelete(){
+ deletion?.button.setAttribute('aria-expanded','false');
+ deletion=null;
+ if(deleteDialog.open)deleteDialog.close();
+}
+$('deleteCancel').onclick=closeDelete;
+deleteDialog.oncancel=e=>{e.preventDefault();if(!deletion?.busy)closeDelete()};
+function discardMessage(row){
+ if(deletion?.row===row)closeDelete();
+ lastSeen.delete(row.dataset.id);
+ for(const media of row.querySelectorAll('audio,video'))media.pause();
+ BaaiFiles.release(row,urls);
+ row.remove();
+}
+deleteForm.onsubmit=async e=>{
+ e.preventDefault();
+ const target=deletion,scope=deleteForm.elements.scope.value;
+ if(!target||target.busy)return;
+ if(!target.row.isConnected||target.version!==threadVersion||target.name!==peer){closeDelete();return}
+ if(scope!=='me'&&!(target.mine&&scope==='everyone'))return;
+ deleting(true);$('deleteError').hidden=true;
+ try{
+  await api('delete',{accountId:me.id,username:target.name,id:target.id,scope},AbortSignal.timeout(18000));
+  if(target.version===threadVersion&&target.name===peer){
+   // Discard polls and older pages that started before this deletion.
+   historyRequest++;deletionEpoch++;
+   if(timeline)timeline.items=timeline.items.filter(m=>m.id!==target.id);
+   discardMessage(target.row);
+   if(!pendingText&&!$('history').querySelector('.message-row'))renderHistory([]);
+  }
+  void refresh();
+ }catch(error){
+  if(target!==deletion)return;
+  deleting(false);
+  $('deleteError').textContent=error.status?error.message:'Couldn’t confirm deletion. Check your connection and try again.';
+  $('deleteError').hidden=false;
+  void refresh();
+ }
+};
+
+// The latest 100 are replaced on each ordinary poll. When reading older pages,
+// also check a rotating, bounded set of previously loaded IDs for removals.
+function loadedMessageIds(){
+ if(!timeline?.expanded||!timeline.items.length)return;
+ const start=timeline.cursor||0,items=timeline.items.slice(start,start+512);
+ timeline.cursor=start+items.length>=timeline.items.length?0:start+items.length;
+ return items.map(m=>m.id);
+}
+function receipt(row,m){const meta=row.querySelector('.meta');if(!meta)return;addMessageMenu(row,m,meta);if(!m.mine)return;let ticks=meta.querySelector('.ticks');if(!ticks){ticks=document.createElement('span');ticks.className='ticks';ticks.textContent='✓✓';ticks.setAttribute('role','img');meta.append(ticks);}ticks.classList.toggle('seen',!!m.read_at);ticks.setAttribute('aria-label',m.read_at?'Seen by recipient':'Sent');ticks.title=m.read_at?'Seen at '+new Date(m.read_at).toLocaleString():'Sent';let seen=meta.querySelector('.seen-label');if(m.read_at&&!seen){seen=document.createElement('span');seen.className='seen-label';seen.textContent='Seen';meta.append(seen);}}
 function markReadable(row,m){if(!m.mine&&!m.read_at&&!lastSeen.has(String(m.id)))row.dataset.unread='true';scheduleSeen();}
 // A signed-out sender may no longer be in the active delivery list. Use
 // the send-time key for this row only, never for a future message.
@@ -472,10 +548,22 @@ function updateTimeline(page,older=false){
  if(!expanded)timeline={items:page.messages,more:page.hasMore};
  else{
   const unique=new Map(timeline.items.map(m=>[m.id,m]));
+  if(page.missing?.length){
+   deletionEpoch++;
+   for(const id of page.missing)unique.delete(id);
+  }
+  // The current page is authoritative within its range, even when a
+  // deletion comes in while a load-earlier request is in flight.
+  if(!older){
+   const first=page.messages[0]?.id;
+   for(const id of unique.keys()){
+    if(!page.hasMore||!first||id.length>first.length||(id.length===first.length&&id>=first))unique.delete(id);
+   }
+  }
   for(const m of page.messages)unique.set(m.id,m);
   const items=[...unique.values()].filter(m=>Date.parse(m.created_at)>Date.now()-7*86400000)
    .sort((a,b)=>a.id.length-b.id.length||a.id.localeCompare(b.id));
-  timeline={items,more:older?page.hasMore:timeline.more,expanded:true};
+  timeline={items,more:older?page.hasMore:timeline.more&&page.hasMore,expanded:true,cursor:timeline.cursor};
  }
  renderHistory(timeline.items);
  let button=box.querySelector('.olderPage');
@@ -488,11 +576,11 @@ function updateTimeline(page,older=false){
    button=document.createElement('button');button.type='button';button.className='olderPage syncEarlier';
    button.textContent='Load earlier messages';box.prepend(button);
    button.onclick=async()=>{
-    const version=threadVersion;
+    const version=threadVersion,epoch=deletionEpoch;
     button.disabled=true;
     try{
      const next=await api('history',{username:peer,device:browserIdentity.publicKey,before:timeline.items[0].id});
-     if(threadVersion===version&&button.isConnected&&timeline&&!next.self.removed)updateTimeline(next,true);
+     if(threadVersion===version&&epoch===deletionEpoch&&button.isConnected&&timeline&&!next.self.removed)updateTimeline(next,true);
     }catch{button.textContent='Retry loading earlier messages'}
     finally{button.disabled=false}
    };
@@ -513,9 +601,12 @@ function renderHistory(items){const box=$('history');
    box.replaceChildren(locked);lastSignature='';
   }
   items=items.filter(m=>!m.encrypted);
-  if(!items.length)return;
+  if(!items.length){
+   for(const row of box.querySelectorAll('.message-row[data-id]'))discardMessage(row);
+   return;
+  }
  }else box.querySelector('.lockedHistory')?.remove();
- const first=!lastSignature;const atBottom=box.scrollHeight-box.scrollTop-box.clientHeight<100;const oldScroll=box.scrollTop;const existing=new Map(Array.from(box.querySelectorAll('.message-row')).map(row=>[row.dataset.id,row]));for(const el of box.querySelectorAll('.empty-message'))el.remove();const ids=new Set(items.map(m=>String(m.id)));for(const [id,row] of existing)if(!ids.has(id)){BaaiFiles.release(row,urls);row.remove();}
+ const first=!lastSignature;const atBottom=box.scrollHeight-box.scrollTop-box.clientHeight<100;const oldScroll=box.scrollTop;const existing=new Map(Array.from(box.querySelectorAll('.message-row')).map(row=>[row.dataset.id,row]));for(const el of box.querySelectorAll('.empty-message'))el.remove();const ids=new Set(items.map(m=>String(m.id)));for(const [id,row] of existing)if(id&&!ids.has(id))discardMessage(row);
  for(const m of items){const id=String(m.id);let row=existing.get(id);if(row&&row.isConnected){
   if(m.synced&&!row._message?.synced&&row.dataset.decoded!=='true'){
    row.classList.remove('priorDevice');delete row.dataset.decoded;
@@ -542,7 +633,7 @@ async function refreshHistory(){
  if(!peer||document.hidden||pendingText?.version===threadVersion)return;
  const version=threadVersion,name=peer,requestId=++historyRequest;
  try{
- const r=await api('history',{username:name,device:browserIdentity?.publicKey});
+ const r=await api('history',{username:name,device:browserIdentity?.publicKey,known:loadedMessageIds()});
  if(version!==threadVersion||requestId!==historyRequest)return;
  paintActivity($('peerActivity'),document.hidden?null:r.contact.activity);
  historyError='';
