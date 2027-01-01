@@ -15,11 +15,13 @@ function conversation(){
  const state={
   $:id=>ui[id],document:{hidden:false},sendError:'',pendingText:null,peer:'sam',threadVersion:1,historyRequest:0,
   currentCrypto:{},browserIdentity:null,loadedMessageIds(){},updateTimeline(){},sendBusy:false,stopTyping(){},encryptionLabel(){},refresh(){},
+  replies:{current:()=>null,attach(){},finish(){}},
   sendingRow:()=>row,confirmText:(node,message)=>{node.id=message.id},sendEncrypted:()=>response,
   api:async()=>({contact:{},messages:[]}),prepareEncryption(){},showTyping(){},renderHistory(){},redMark(){},
   AbortController,setTimeout,clearTimeout
  };
- vm.runInNewContext(source.slice(source.indexOf('function activityLabel('),source.indexOf('let activityExpiry;'))+
+ vm.runInNewContext(source.slice(source.indexOf('function withReply('),source.indexOf('const replies='))+
+  source.slice(source.indexOf('function activityLabel('),source.indexOf('let activityExpiry;'))+
   source.slice(source.indexOf('async function refreshHistory()'),source.indexOf('async function refresh()'))+
   source.slice(source.indexOf("$('composer').onsubmit="),source.indexOf("$('body').addEventListener('keydown'")),state);
  return {ui,state,row,send:()=>ui.composer.onsubmit({preventDefault(){}}),resolve,reject};
@@ -227,4 +229,37 @@ test('loading earlier history keeps older direct messages through polls, deletes
  assert.deepEqual(pages.at(-1),['1','3','102']);
  state.updateTimeline({...latest,missing:['3']});
  assert.deepEqual(pages.at(-1),['1','102']);
+});
+
+test('replies only link to earlier canonical message IDs, including bigint IDs',()=>{
+ const {earlierReplyId:valid}=conversation().state;
+ assert.equal(valid('999999999999999999','1000000000000000000'),true);
+ assert.equal(valid('9007199254740992','9007199254740993'),true);
+ for(const id of [undefined,null,2,'','0','-3','03','1"','1.0','1e2','19','20','88888888888888888888']){
+  assert.equal(valid(id,'19'),false);
+ }
+});
+test('an encrypted reply carries only a reference and attaches after confirmation',async()=>{
+ const c=conversation(),target={id:'8',snippet:'never send this'},events=[];
+ c.state.replies={current:()=>target,attach:(row,id)=>events.push([row.id,id]),finish:r=>events.push(r)};
+ let sent;
+ const deliver=c.state.sendEncrypted;
+ c.state.sendEncrypted=(name,ctx,value)=>{sent=value;return deliver()};
+ const pending=c.send();
+ assert.deepEqual({...sent},{type:'text',text:'Hello',replyTo:'8'});
+ assert.deepEqual(events,[]);
+ c.resolve({message:{id:'9'}});await pending;
+ assert.deepEqual(events,[['9','8'],target]);
+ for(const type of ['voice','attachment']){
+  const value={type,data:'bytes'};
+  assert.deepEqual({...c.state.withReply(value,target)},{...value,replyTo:'8'});
+  assert.equal(c.state.withReply(value,null),value);
+ }
+});
+test('a failed reply keeps the selected message and draft',async()=>{
+ const c=conversation();
+ let cleared=false;
+ c.state.replies={current:()=>({id:'1'}),finish(){cleared=true}};
+ const pending=c.send();c.reject(Error('offline'));await pending;
+ assert.equal(cleared,false);assert.equal(c.ui.body.value,'Hello');
 });

@@ -304,7 +304,7 @@ async function prepareEncryption(other,version,self){
 }const fingerprint=JSON.stringify([other.id,other.key,other.linked,local.primary,local.linked]);
 if(currentCrypto&&cryptoPeer===fingerprint)return;try{const next=await C.contact(me.id,local,other);next.local=local;if(version!==threadVersion)return;currentCrypto=next;cryptoPeer=fingerprint;keyError='';encryptionLabel();}catch(e){if(version!==threadVersion)return;currentCrypto=null;cryptoPeer=null;keyError=e.message;encryptionLabel();}}
 $('verifyContact').onclick=async()=>{const ctx=currentCrypto,version=threadVersion;if(!ctx)return;try{await C.verify(ctx);if(version===threadVersion&&ctx===currentCrypto){encryptionLabel();for(const row of $('history').querySelectorAll('[data-decoded="failed"]'))row.remove();lastSignature='';await refreshHistory();}}catch(e){$('encryptionStatus').textContent=e.message;}};
-function clearEncryptedView(){closeDelete();timeline=null;historyError='';$('securityDetails').open=false;keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
+function clearEncryptedView(){closeDelete();replies.reset();timeline=null;historyError='';$('securityDetails').open=false;keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
 function validMime(mime){return typeof mime==='string'&&/^audio\/(webm|ogg|mp4|mpeg|wav|x-m4a|aac)(;[^\r\n]{1,100})?$/i.test(mime);}
 async function sendEncrypted(name,ctx,value,signal){
  if(!ctx)throw Error('Both participants must enable encryption first.');
@@ -342,7 +342,11 @@ function cancelRecording(){recordToken++;recordStarting=false;clearInterval(reco
 function finishRecording(){if(!recording)return;clearInterval(recordInterval);clearTimeout(recordTimeout);$('voiceStatus').textContent='Preparing recording…';stopMic(recording);}
 $('recordVoice').onclick=async()=>{if(recording){finishRecording();return;}if(recordStarting||!peer||!currentCrypto||sendBusy)return;cancelRecording();const token=recordToken,version=threadVersion;recordStarting=true;$('voicePanel').hidden=false;$('voiceStatus').textContent='Requesting microphone…';try{const stream=await navigator.mediaDevices.getUserMedia({audio:true});if(token!==recordToken||version!==threadVersion){stream.getTracks().forEach(t=>t.stop());return;}const choices=['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus'];const mime=choices.find(t=>MediaRecorder.isTypeSupported(t));let rec;try{rec=new MediaRecorder(stream,{...(mime?{mimeType:mime}:{}),audioBitsPerSecond:32000});}catch(e){try{rec=new MediaRecorder(stream,mime?{mimeType:mime}:{});}catch(err){stream.getTracks().forEach(t=>t.stop());throw err;}}const state={recorder:rec,stream,chunks:[],bytes:0,started:Date.now()};recording=state;recordStarting=false;rec.ondataavailable=e=>{if(token!==recordToken)return;if(e.data.size){state.bytes+=e.data.size;state.chunks.push(e.data);}if(state.bytes>350000)finishRecording();};rec.onerror=()=>{if(token===recordToken){cancelRecording();$('threadStatus').textContent='Recording failed. Try again.';encryptionLabel();}};rec.onstop=()=>{stream.getTracks().forEach(t=>t.stop());if(token!==recordToken||version!==threadVersion)return;clearInterval(recordInterval);clearTimeout(recordTimeout);recording=null;$('recordVoice').classList.remove('recording');$('recordVoice').title='Record voice message';$('recordVoice').setAttribute('aria-label','Record voice message');const type=rec.mimeType||state.chunks[0]?.type;const blob=new Blob(state.chunks,{type});if(!blob.size||blob.size>350000||!validMime(blob.type)){cancelRecording();$('threadStatus').textContent='Recording unavailable or too large. Try a shorter recording.';encryptionLabel();return;}voiceDraft=blob;voicePreviewUrl=URL.createObjectURL(blob);$('voicePreview').src=voicePreviewUrl;$('voicePreview').hidden=false;$('voiceStatus').textContent='Voice message ready';$('sendVoice').disabled=false;encryptionLabel();};rec.start(250);$('recordVoice').classList.add('recording');$('recordVoice').title='Stop recording';$('recordVoice').setAttribute('aria-label','Stop recording');$('voiceStatus').textContent='Recording 0:00 / 0:30';recordInterval=setInterval(()=>{const sec=Math.min(30,Math.floor((Date.now()-state.started)/1000));$('voiceStatus').textContent='Recording 0:'+String(sec).padStart(2,'0')+' / 0:30';},250);recordTimeout=setTimeout(finishRecording,30000);}catch(e){if(token===recordToken){cancelRecording();$('threadStatus').textContent='Microphone unavailable. Allow microphone access and try again.';encryptionLabel();}}finally{if(token===recordToken)recordStarting=false;}};
 $('cancelVoice').onclick=()=>{cancelRecording();encryptionLabel();};
-$('sendVoice').onclick=async()=>{if(!voiceDraft||!currentCrypto||!peer||sendBusy)return;const draft=voiceDraft,ctx=currentCrypto,name=peer,version=threadVersion;sendBusy=true;$('sendVoice').disabled=true;encryptionLabel();try{await sendEncrypted(name,ctx,{type:'voice',mime:draft.type,data:C.b64(await draft.arrayBuffer())});if(version===threadVersion){cancelRecording();await refreshHistory();$('history').scrollTop=$('history').scrollHeight;}await refresh();}catch(e){if(version===threadVersion){$('threadStatus').textContent=e.message;$('sendVoice').disabled=false;}}finally{sendBusy=false;encryptionLabel();}};
+$('sendVoice').onclick=async()=>{if(!voiceDraft||!currentCrypto||!peer||sendBusy)return;const draft=voiceDraft,ctx=currentCrypto,name=peer,version=threadVersion,reply=replies.current();sendBusy=true;$('sendVoice').disabled=true;encryptionLabel();try{
+ const data=C.b64(await draft.arrayBuffer());
+ if(version!==threadVersion||draft!==voiceDraft)return;
+ await sendEncrypted(name,ctx,withReply({type:'voice',mime:draft.type,data},reply));
+ if(version===threadVersion){replies.finish(reply);cancelRecording();await refreshHistory();$('history').scrollTop=$('history').scrollHeight;}await refresh();}catch(e){if(version===threadVersion){$('threadStatus').textContent=e.message;$('sendVoice').disabled=false;}}finally{sendBusy=false;encryptionLabel();}};
 window.addEventListener('pagehide',cancelRecording);
 
 function tone(name){return Array.from(name).reduce((a,c)=>a+c.charCodeAt(0),0)%4;}
@@ -382,6 +386,137 @@ window.addEventListener('pagehide',clearActivity);
 function renderContacts(){const names=[...new Set([...contacts.map(x=>x.username),...(peer?[peer]:[])])];const list=$('contacts');list.replaceChildren();$('inboxCount').textContent=String(names.length);if(!names.length){const p=document.createElement('p');p.className='contact-empty';p.textContent='No conversations yet';list.append(p);}for(const name of names){const info=contacts.find(c=>c.username===name);const row=document.createElement('div');row.className='contact';row.setAttribute('aria-current',String(peer===name));const avatar=document.createElement('a');avatar.className='avatar';contactProfile(avatar,name);const b=document.createElement('button');b.type='button';b.className='openConversation';const wrap=document.createElement('span');wrap.className='contact-info';const title=document.createElement('span');title.className='contact-name';title.textContent='@'+name;redMark(title,info?.red_verified,info?.verification);const meta=document.createElement('span');meta.className='contact-meta';meta.dataset.fallback=info?.latest?new Date(info.latest).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'New conversation';meta.title=meta.dataset.fallback;paintActivity(meta,info?.activity);wrap.append(title,meta);b.append(wrap);row.append(avatar,b);if(info?.unread>0){const count=document.createElement('span');count.className='unread';count.textContent=info.unread>99?'99+':String(info.unread);count.setAttribute('aria-label',info.unread+' unread');b.append(count);}b.onclick=()=>openThread(name);list.append(row);}}
 function openThread(name){stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer=name;paintActivity($('peerActivity'),null);threadVersion++;lastSignature='';lastSeen=new Set();clearTimeout(seenTimer);$('history').replaceChildren();$('body').value='';$('threadStatus').textContent='';$('empty').hidden=true;$('thread').hidden=false;$('workspace').classList.add('chat-open');$('peer').textContent='@'+name;redMark($('peer'),contacts.find(c=>c.username===name)?.red_verified,contacts.find(c=>c.username===name)?.verification);contactProfile($('avatar'),name);$('call').href='/?to='+encodeURIComponent(name);$('audioCall').href=$('call').href+'&audio=1';renderContacts();void refreshHistory();}
 $('back').onclick=()=>{stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer='';paintActivity($('peerActivity'),null);threadVersion++;clearTimeout(seenTimer);lastSeen.clear();$('workspace').classList.remove('chat-open');$('thread').hidden=true;$('empty').hidden=false;renderContacts();void refresh();};
+// Keep only a reference inside the encrypted envelope. A quote always comes
+// from the current viewer's copy of the original, never from the sender.
+function withReply(value,reply){
+ return reply?{...value,replyTo:reply.id}:value;
+}
+function earlierReplyId(id,own){
+ return typeof id==='string'&&/^[1-9][0-9]{0,18}$/.test(id)&&
+  (id.length<own.length||(id.length===own.length&&id<own));
+}
+const replies=(()=>{
+ const history=$('history'),bar=$('replyBar'),field=$('body');
+ let selected=null,gesture=null,queued=false;
+ const readable=row=>row.dataset.encrypted!=='true'||row.dataset.decoded==='true';
+ const author=row=>row.classList.contains('mine')?'You':'@'+peer;
+ const earlier=id=>!!timeline?.more&&!!timeline.items.length&&earlierReplyId(id,String(timeline.items[0].id));
+ function clear(){
+  selected=null;bar.hidden=true;
+  $('replyAuthor').textContent='';$('replyPreview').textContent='';
+ }
+ function choose(row){
+  if(!peer||!currentCrypto||!history.contains(row)||!readable(row))return;
+  selected={id:row.dataset.id};
+  $('replyAuthor').textContent='Replying to '+(row.classList.contains('mine')?'yourself':author(row));
+  $('replyPreview').textContent=deletionPreview(row);
+  const atEnd=history.scrollHeight-history.scrollTop-history.clientHeight<50;
+  bar.hidden=false;
+  field.focus({preventScroll:true});
+  if(atEnd)history.scrollTop=history.scrollHeight;
+ }
+ $('replyCancel').onclick=()=>{clear();field.focus({preventScroll:true})};
+ $('thread').addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&selected&&!e.isComposing){e.preventDefault();clear()}
+ });
+ function decorate(row){
+  const meta=row.querySelector('.meta');
+  if(!readable(row)||!meta||meta.querySelector('.replyAction'))return;
+  const button=document.createElement('button');
+  button.type='button';button.className='replyAction';
+  button.setAttribute('aria-label','Reply');button.title='Reply';
+  button.append($('replyMark').content.cloneNode(true));
+  button.onclick=()=>choose(row);
+  meta.insertBefore(button,meta.querySelector('.messageMenu'));
+ }
+ async function jump(quote,id){
+  const version=threadVersion;
+  const original=()=>history.querySelector('.message-row[data-id="'+id+'"]');
+  // Load only a few pages per tap, even for an untrusted reference.
+  for(let i=0;i<5&&!original()&&earlier(id);i++){
+   const button=history.querySelector('.olderPage');
+   if(!button||button.disabled)return;
+   const before=timeline.items[0].id;
+   await button.onclick();
+   if(version!==threadVersion||!quote.isConnected||timeline?.items[0]?.id===before)return;
+  }
+  const target=original();
+  if(!target)return;
+  target.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  target.classList.add('replyTarget');
+  clearTimeout(target._highlight);
+  target._highlight=setTimeout(()=>target.classList.remove('replyTarget'),1600);
+ }
+ function refresh(){
+  if(queued)return;
+  queued=true;
+  queueMicrotask(()=>{
+   queued=false;
+   const quotes=history.querySelectorAll('.replyQuote');
+   if(!quotes.length)return;
+   const rows=new Map(Array.from(history.querySelectorAll('.message-row[data-id]'),r=>[r.dataset.id,r]));
+   for(const quote of quotes){
+    const id=quote.dataset.original,row=rows.get(id);
+    const available=!!row||earlier(id);
+    const title=row?author(row):'Reply';
+    const preview=row?(readable(row)?deletionPreview(row):'View original message'):
+     available?'View earlier message':'Message unavailable';
+    quote.disabled=!available;
+    if(quote.firstChild.textContent!==title)quote.firstChild.textContent=title;
+    if(quote.lastChild.textContent!==preview)quote.lastChild.textContent=preview;
+   }
+  });
+ }
+ function attach(row,id){
+  decorate(row);
+  if(earlierReplyId(id,row.dataset.id)){
+   const quote=document.createElement('button');
+   quote.type='button';quote.className='replyQuote';quote.dataset.original=id;
+   quote.append(document.createElement('strong'),document.createElement('span'));
+   quote.onclick=()=>void jump(quote,id);
+   row.querySelector('.bubble').prepend(quote);
+  }
+  refresh();
+ }
+ function endGesture(){
+  if(!gesture)return;
+  gesture.bubble.style.removeProperty('transform');
+  gesture.bubble.classList.remove('replySwipe','replyReady');
+  gesture=null;
+ }
+ history.addEventListener('pointerdown',e=>{
+  endGesture();
+  if(!e.isPrimary||e.pointerType==='mouse'||e.clientX<22||
+   e.target.closest('button,a,input,video,audio,textarea'))return;
+  const bubble=e.target.closest('.bubble'),row=bubble?.closest('.message-row[data-id]');
+  if(!row||!readable(row))return;
+  gesture={bubble,row,pointer:e.pointerId,x:e.clientX,y:e.clientY,ready:false};
+ });
+ history.addEventListener('pointermove',e=>{
+  if(!gesture||gesture.pointer!==e.pointerId)return;
+  const g=gesture,dx=e.clientX-g.x,dy=Math.abs(e.clientY-g.y);
+  if(dx< -6||dy>Math.max(9,dx*.7)){endGesture();return}
+  if(dx<7&&!g.bubble.classList.contains('replySwipe'))return;
+  g.ready=dx>=52;
+  g.bubble.classList.add('replySwipe');
+  g.bubble.classList.toggle('replyReady',g.ready);
+  g.bubble.style.transform='translateX('+Math.max(0,Math.min(dx*.65,46))+'px)';
+ });
+ history.addEventListener('pointerup',e=>{
+  const g=gesture;
+  if(!g||g.pointer!==e.pointerId)return;
+  endGesture();
+  if(g.ready&&e.clientX-g.x>=52&&Math.abs(e.clientY-g.y)<(e.clientX-g.x)*.7)choose(g.row);
+ });
+ history.addEventListener('pointercancel',endGesture);
+ history.addEventListener('lostpointercapture',endGesture);
+ return {current:()=>selected,decorate,attach,refresh,
+  finish(reply){if(reply&&selected===reply)clear()},
+  discard(row){if(selected?.id===row.dataset.id)clear();if(gesture?.row===row)endGesture();refresh()},
+  reset(){endGesture();clear()}
+ };
+})();
+
 const deleteDialog=$('deleteDialog'),deleteForm=$('deleteForm');
 let deletion=null,deletionEpoch=0;
 // Preview only what is already readable in this chat. Never fetch an attachment
@@ -395,7 +530,7 @@ function deletionPreview(row){
  if(file)return file.textContent;
  if(bubble.querySelector('audio'))return 'Voice message';
  if(row._message?.kind==='call')return 'Call invitation';
- const text=bubble.firstChild?.textContent?.trim()||'Message';
+ const text=Array.from(bubble.childNodes).find(n=>n.nodeType===3)?.textContent?.trim()||'Message';
  return text.length>160?text.slice(0,159)+'…':text;
 }
 function addMessageMenu(row,m,meta){
@@ -448,6 +583,7 @@ deleteDialog.oncancel=e=>{e.preventDefault();if(!deletion?.busy)closeDelete()};
 deleteDialog.onclick=e=>{if(e.target===deleteDialog&&!deletion?.busy)closeDelete()};
 function discardMessage(row){
  if(deletion?.row===row)closeDelete();
+ replies.discard(row);
  lastSeen.delete(row.dataset.id);
  for(const media of row.querySelectorAll('audio,video'))media.pause();
  BaaiFiles.release(row,urls);
@@ -487,7 +623,7 @@ function loadedMessageIds(){
  timeline.cursor=start+items.length>=timeline.items.length?0:start+items.length;
  return items.map(m=>m.id);
 }
-function receipt(row,m){const meta=row.querySelector('.meta');if(!meta)return;addMessageMenu(row,m,meta);if(!m.mine)return;let ticks=meta.querySelector('.ticks');if(!ticks){ticks=document.createElement('span');ticks.className='ticks';ticks.textContent='✓✓';ticks.setAttribute('role','img');meta.append(ticks);}ticks.classList.toggle('seen',!!m.read_at);ticks.setAttribute('aria-label',m.read_at?'Seen by recipient':'Sent');ticks.title=m.read_at?'Seen at '+new Date(m.read_at).toLocaleString():'Sent';let seen=meta.querySelector('.seen-label');if(m.read_at&&!seen){seen=document.createElement('span');seen.className='seen-label';seen.textContent='Seen';meta.append(seen);}}
+function receipt(row,m){const meta=row.querySelector('.meta');if(!meta)return;addMessageMenu(row,m,meta);replies.decorate(row);if(!m.mine)return;let ticks=meta.querySelector('.ticks');if(!ticks){ticks=document.createElement('span');ticks.className='ticks';ticks.textContent='✓✓';ticks.setAttribute('role','img');meta.append(ticks);}ticks.classList.toggle('seen',!!m.read_at);ticks.setAttribute('aria-label',m.read_at?'Seen by recipient':'Sent');ticks.title=m.read_at?'Seen at '+new Date(m.read_at).toLocaleString():'Sent';let seen=meta.querySelector('.seen-label');if(m.read_at&&!seen){seen=document.createElement('span');seen.className='seen-label';seen.textContent='Seen';meta.append(seen);}}
 function markReadable(row,m){if(!m.mine&&!m.read_at&&!lastSeen.has(String(m.id)))row.dataset.unread='true';scheduleSeen();}
 // A signed-out sender may no longer be in the active delivery list. Use
 // the send-time key for this row only, never for a future message.
@@ -537,7 +673,7 @@ async function checkEarlier(){
   deviceDialog.close();field.focus();
  }));
 }
-async function decryptRow(row,m,version){if(!currentCrypto||row.dataset.loading==='true'||row.dataset.decoded==='true'||pendingDecrypt>=3)return;const ctx=currentCrypto;row.dataset.loading='true';pendingDecrypt++;const bubble=row.querySelector('.bubble');try{const r=await api('payload',{id:String(m.id),device:ctx.local.publicKey},AbortSignal.timeout(18000));const value=await readDirect(ctx,m,r);if(version!==threadVersion||!row.isConnected)return;if(value.type==='text'&&typeof value.text==='string'&&value.text.length<=2000){bubble.textContent=value.text;}else if(value.type==='voice'&&validMime(value.mime)&&typeof value.data==='string'&&value.data.length<=470000){const bytes=C.un64(value.data);if(bytes.length>350000)throw Error('Voice message is too large');const url=URL.createObjectURL(new Blob([bytes],{type:value.mime}));urls.add(url);bubble.replaceChildren(document.createTextNode('Voice message'));const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.src=url;bubble.append(audio);}else if(value.type==='attachment'){bubble.replaceChildren();BaaiFiles.render(value,bubble,urls);}else throw Error('Unsupported encrypted message');row.dataset.decoded='true';markReadable(row,m);}catch(e){if(version===threadVersion&&row.isConnected){if(e.message==='Earlier device'){
+async function decryptRow(row,m,version){if(!currentCrypto||row.dataset.loading==='true'||row.dataset.decoded==='true'||pendingDecrypt>=3)return;const ctx=currentCrypto;row.dataset.loading='true';pendingDecrypt++;const bubble=row.querySelector('.bubble');try{const r=await api('payload',{id:String(m.id),device:ctx.local.publicKey},AbortSignal.timeout(18000));const value=await readDirect(ctx,m,r);if(version!==threadVersion||!row.isConnected)return;if(value.type==='text'&&typeof value.text==='string'&&value.text.length<=2000){bubble.textContent=value.text;}else if(value.type==='voice'&&validMime(value.mime)&&typeof value.data==='string'&&value.data.length<=470000){const bytes=C.un64(value.data);if(bytes.length>350000)throw Error('Voice message is too large');const url=URL.createObjectURL(new Blob([bytes],{type:value.mime}));urls.add(url);bubble.replaceChildren(document.createTextNode('Voice message'));const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.src=url;bubble.append(audio);}else if(value.type==='attachment'){bubble.replaceChildren();BaaiFiles.render(value,bubble,urls);}else throw Error('Unsupported encrypted message');row.dataset.decoded='true';replies.attach(row,value.replyTo);markReadable(row,m);}catch(e){if(version===threadVersion&&row.isConnected){if(e.message==='Earlier device'){
  row.classList.add('priorDevice');
  const action=document.createElement('button');
  action.type='button';action.className='syncEarlier';action.textContent='Check this browser';
@@ -627,7 +763,7 @@ function renderHistory(items){const box=$('history');
    const locked=document.createElement('div'),title=document.createElement('strong');
    locked.className='lockedHistory';locked.dataset.linking=String(needsLink);title.textContent='Encrypted conversation';
    locked.append(title,document.createTextNode(needsLink?'Read earlier messages in your original browser.':'Messages will appear when secure messaging is ready.'));
-   box.replaceChildren(locked);lastSignature='';
+   replies.reset();box.replaceChildren(locked);lastSignature='';
   }
   items=items.filter(m=>!m.encrypted);
   if(!items.length){
@@ -660,7 +796,7 @@ function renderHistory(items){const box=$('history');
   meta.append(expiry);
  }
  row.append(bubble,meta);receipt(row,m);box.append(row);if(!m.encrypted)markReadable(row,m);}
- if(!items.length){const p=document.createElement('p');p.className='empty-message';p.textContent='No messages yet. Say hello.';box.append(p);}lastSignature=items.map(x=>x.id).join(',');box.scrollTop=first||atBottom?box.scrollHeight:oldScroll;hydrateVisible();scheduleSeen();}
+ if(!items.length){const p=document.createElement('p');p.className='empty-message';p.textContent='No messages yet. Say hello.';box.append(p);}replies.refresh();lastSignature=items.map(x=>x.id).join(',');box.scrollTop=first||atBottom?box.scrollHeight:oldScroll;hydrateVisible();scheduleSeen();}
 function scheduleSeen(){clearTimeout(seenTimer);if(!peer||document.hidden||!document.hasFocus())return;seenTimer=setTimeout(markSeen,550);}
 async function markSeen(){if(seenBusy||!peer||document.hidden||!document.hasFocus()||$('thread').hidden)return;const box=$('history'),rect=box.getBoundingClientRect();if(rect.height<=0)return;const ids=Array.from(box.querySelectorAll('[data-unread=true]')).filter(row=>{const r=row.getBoundingClientRect();const visible=Math.min(r.bottom,rect.bottom)-Math.max(r.top,rect.top);return visible>Math.min(r.height*0.25,24)&&!lastSeen.has(row.dataset.id);}).map(row=>row.dataset.id).slice(0,100);if(!ids.length)return;seenBusy=true;const version=threadVersion,name=peer;try{await api('seen',{username:name,ids});if(version===threadVersion){ids.forEach(id=>lastSeen.add(id));for(const row of box.querySelectorAll('[data-unread=true]'))if(lastSeen.has(row.dataset.id))row.removeAttribute('data-unread');void refresh();}}catch{}finally{seenBusy=false;}}
 $('history').addEventListener('scroll',()=>{scheduleSeen();hydrateVisible();},{passive:true});window.addEventListener('focus',()=>{scheduleSeen();void refresh();});document.addEventListener('visibilitychange',()=>{if(!document.hidden){scheduleSeen();void refresh();}else{clearTimeout(seenTimer);stopTyping();showTyping(false);}});
@@ -727,17 +863,18 @@ $('composer').onsubmit=async e=>{
  const input=$('body'),draft=input.value,text=draft.trim();
  if(!text){input.focus();return}
  if(!currentCrypto||currentCrypto.review){encryptionLabel();$('linkHere').click();return}
- const name=peer,version=threadVersion,ctx=currentCrypto;
+ const name=peer,version=threadVersion,ctx=currentCrypto,reply=replies.current();
  stopTyping();sendBusy=true;sendError='';$('threadStatus').textContent='';
  historyRequest++;
  const row=sendingRow(text);
  pendingText={version};encryptionLabel();
  const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),25000);
  try{
-  const {message}=await sendEncrypted(name,ctx,{type:'text',text},controller.signal);
+  const {message}=await sendEncrypted(name,ctx,withReply({type:'text',text},reply),controller.signal);
   if(!message?.id)throw Error('Missing confirmation');
   if(version!==threadVersion)return;
   confirmText(row,message);
+  replies.attach(row,reply?.id);replies.finish(reply);
   if(input.value===draft)input.value='';
  }catch(error){
   row.remove();
@@ -755,9 +892,9 @@ const fileUI=BaaiFiles.setup({
  max:BaaiFiles.limit,scope:()=>threadVersion,canSend:()=>!!(currentCrypto&&!currentCrypto.review&&peer&&!sendBusy),
  report:s=>$('threadStatus').textContent=s,
  submit:async value=>{
-  const ctx=currentCrypto,name=peer,version=threadVersion;
+  const ctx=currentCrypto,name=peer,version=threadVersion,reply=replies.current();
   sendBusy=true;encryptionLabel();
-  try{await sendEncrypted(name,ctx,value);if(version===threadVersion){await refreshHistory();$('history').scrollTop=$('history').scrollHeight;}await refresh();}
+  try{await sendEncrypted(name,ctx,withReply(value,reply));if(version===threadVersion){replies.finish(reply);await refreshHistory();$('history').scrollTop=$('history').scrollHeight;}await refresh();}
   finally{sendBusy=false;encryptionLabel();}
  }
 });

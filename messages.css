@@ -264,3 +264,55 @@ body.messagesPage{background:#f7fafd}
   display:block;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
  }
 }
+
+/* Replies use the same actions and composer on touch and desktop. */
+#history .meta{max-width:100%;flex-wrap:wrap;row-gap:4px}
+#history .mine .meta{justify-content:flex-end}
+#history .replyAction,#replyCancel{
+ display:inline-grid;place-items:center;flex:none;width:36px;height:34px;
+ padding:0;border:0;border-radius:50%;background:transparent;color:#526c80;cursor:pointer;
+}
+#history .replyAction{order:1;margin:-7px -1px -6px}
+#history .replyAction:hover,#replyCancel:hover{background:var(--brand-soft);color:var(--brand-link)}
+#history .replyAction:focus-visible,#replyCancel:focus-visible,#history .replyQuote:focus-visible{
+ outline:2px solid #1289d2;outline-offset:2px
+}
+#replyBar{
+ display:flex;align-items:center;gap:8px;padding:7px 6px 7px 12px;margin:4px 16px 0;
+ background:#eff7fe;border-radius:14px;
+}
+#replyBar>div{min-width:0;flex:1;border-inline-start:3px solid #1388d4;padding-inline-start:10px}
+#history .replyQuote{
+ display:block;text-align:start;max-width:100%;width:fit-content;
+ white-space:normal;overflow:hidden;font:inherit;color:#354b5b;cursor:pointer;
+ padding:6px 10px;margin:0 0 7px;border:0;border-inline-start:3px solid #1388d4;
+ background:#fff;border-radius:4px 10px 10px 4px;
+}
+#history .mine .replyQuote{color:#ebf3fa;background:#ffffff1a;border-inline-start-color:#69c4ff}
+#history .replyQuote:disabled{cursor:default;opacity:1}
+#history .replyQuote :is(span,strong),#replyBar :is(span,strong){
+ display:block;max-width:min(100%,48ch);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+ font-size:13px;line-height:1.45;
+}
+#replyBar span{color:#40566a}
+#history .replyQuote strong,#replyBar strong{font-weight:700;color:#006aa8;font-size:12px}
+#history .mine .replyQuote strong{color:#88d0ff}
+#history .bubble{touch-action:pan-y pinch-zoom;transition:transform .16s ease-out}
+#history .bubble :is(audio,video){touch-action:auto}
+#history .replyTarget .bubble,#history .bubble.replyReady{box-shadow:0 0 0 3px #45adf2}
+#history .bubble.replySwipe{transition:none;user-select:none;-webkit-user-select:none}
+#history .bubble.replySwipe::before{
+ position:absolute;left:-32px;top:50%;transform:translateY(-50%);content:"↩";
+ color:#527289;font:600 23px/1 system-ui;
+}
+#history .bubble.replyReady::before{color:var(--brand-link)}
+@media(max-width:660px){
+ #history .replyAction{height:40px;width:40px;margin-block:-9px}
+ #replyBar{margin-inline:10px}
+ #replyCancel{width:40px;height:40px}
+}
+@media(prefers-reduced-motion:reduce){
+ #history .bubble{transition:none}
+ #history .bubble.replySwipe{transform:none!important}
+ #history .bubble.replySwipe::before{display:none}
+}
