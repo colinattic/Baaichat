@@ -384,10 +384,24 @@ function openThread(name){stopTyping();cancelRecording();clearEncryptedView();sh
 $('back').onclick=()=>{stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer='';paintActivity($('peerActivity'),null);threadVersion++;clearTimeout(seenTimer);lastSeen.clear();$('workspace').classList.remove('chat-open');$('thread').hidden=true;$('empty').hidden=false;renderContacts();void refresh();};
 const deleteDialog=$('deleteDialog'),deleteForm=$('deleteForm');
 let deletion=null,deletionEpoch=0;
+// Preview only what is already readable in this chat. Never fetch an attachment
+// or clone controls, object URLs or markup into the confirmation dialog.
+function deletionPreview(row){
+ const bubble=row.querySelector('.bubble');
+ if(row.dataset.encrypted==='true'&&row.dataset.decoded!=='true'){
+  return row._message?.large?'Encrypted attachment':'Encrypted message';
+ }
+ const file=bubble.querySelector('.fileCard strong');
+ if(file)return file.textContent;
+ if(bubble.querySelector('audio'))return 'Voice message';
+ if(row._message?.kind==='call')return 'Call invitation';
+ const text=bubble.firstChild?.textContent?.trim()||'Message';
+ return text.length>160?text.slice(0,159)+'…':text;
+}
 function addMessageMenu(row,m,meta){
  if(!m.id||meta.querySelector('.messageMenu'))return;
  const button=document.createElement('button');
- button.type='button';button.className='messageMenu';button.textContent='•••';
+ button.type='button';button.className='messageMenu';
  button.title='Delete message';
  button.setAttribute('aria-label','Delete message, '+meta.querySelector('time').textContent);
  button.setAttribute('aria-haspopup','dialog');
@@ -396,27 +410,42 @@ function addMessageMenu(row,m,meta){
   if(!row.isConnected||deleteDialog.open||!peer)return;
   deletion={id:row.dataset.id,version:threadVersion,name:peer,mine:m.mine,row,button};
   deleteForm.reset();
-  $('deleteContext').textContent=(m.mine?'Sent to @':'From @')+peer+' · '+meta.querySelector('time').textContent;
-  $('deleteEveryone').hidden=!m.mine;
+  $('deleteAuthor').textContent=m.mine?'You':'@'+peer;
+  $('deleteTime').textContent=meta.querySelector('time').textContent;
+  $('deletePreview').textContent=deletionPreview(row);
+  $('deleteChoices').hidden=!m.mine;
+  $('deleteReceived').hidden=m.mine;
+  $('deleteReceived').textContent=m.mine?'':'This message will disappear from all your devices. @'+peer+' will still see it.';
   $('deleteError').hidden=true;
   deleting(false);
   button.setAttribute('aria-expanded','true');
   deleteDialog.showModal();
+  deleteDialog.scrollTop=0;
  };
  meta.append(button);
 }
+function updateDeleteAction(){
+ if(!deletion)return;
+ const everyone=deletion.mine&&deleteForm.elements.scope.value==='everyone';
+ $('deleteHint').textContent=everyone?'Saved copies may remain.':'This can’t be undone.';
+ $('deleteConfirm').textContent=deletion.busy?'Deleting…':everyone?'Delete for everyone':'Delete for me';
+}
+deleteForm.onchange=updateDeleteAction;
 function deleting(busy){
  deletion.busy=busy;
  for(const control of deleteForm.elements)control.disabled=busy||(control.value==='everyone'&&!deletion.mine);
- $('deleteConfirm').textContent=busy?'Deleting…':'Delete';
+ deleteForm.setAttribute('aria-busy',String(busy));
+ updateDeleteAction();
 }
 function closeDelete(){
  deletion?.button.setAttribute('aria-expanded','false');
  deletion=null;
  if(deleteDialog.open)deleteDialog.close();
+ for(const id of ['deletePreview','deleteAuthor','deleteTime','deleteReceived'])$(id).textContent='';
 }
 $('deleteCancel').onclick=closeDelete;
 deleteDialog.oncancel=e=>{e.preventDefault();if(!deletion?.busy)closeDelete()};
+deleteDialog.onclick=e=>{if(e.target===deleteDialog&&!deletion?.busy)closeDelete()};
 function discardMessage(row){
  if(deletion?.row===row)closeDelete();
  lastSeen.delete(row.dataset.id);

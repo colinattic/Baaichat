@@ -147,43 +147,111 @@ body.messagesPage{background:#f7fafd}
 
 /* Direct message actions */
 #history .messageMenu {
- display:inline-flex;align-items:center;justify-content:center;order:1;
- width:38px;height:32px;margin:-7px -3px -6px 0;padding:0;
- font:bold 16px/1 system-ui;letter-spacing:1px;cursor:pointer;
- color:#596c7a;background:transparent;border:0;border-radius:18px;
+ display:inline-grid;place-items:center;order:1;flex:none;
+ width:40px;height:32px;margin:-7px -5px -6px -5px;padding:0;
+ color:#657989;background:transparent;border:0;border-radius:20px;cursor:pointer;
+}
+#history .messageMenu::before {
+ content:"";width:3.5px;height:3.5px;border-radius:50%;background:currentColor;
+ box-shadow:-6px 0 currentColor,6px 0 currentColor;
 }
 #history .messageMenu:hover,#history .messageMenu:focus-visible,
-#history .messageMenu[aria-expanded=true]{background:#e7f4ff;color:#00659f}
+#history .messageMenu[aria-expanded=true]{background:var(--brand-soft);color:var(--brand-link)}
 #deleteDialog {
- width:min(406px,calc(100% - 32px));max-width:none;max-height:90dvh;
- padding:0;color:#101922;background:white;border:0;border-radius:24px;
- box-shadow:0 16px 70px #09213a38;
+ --delete-blue:#0879cf;--delete-red:#d42843;--delete-muted:#526578;
+ width:min(424px,calc(100% - 24px));max-width:none;max-height:calc(100% - 24px);
+ max-height:calc(100dvh - 24px - env(safe-area-inset-bottom));
+ margin:auto;padding:0;overscroll-behavior:contain;overflow:auto;
+ color:#101c2b;background:#fff;border:0;border-radius:26px;
+ box-shadow:0 18px 68px #0a20343d,0 4px 16px #0a20340a;
 }
-#deleteDialog::backdrop{background:rgba(8,22,38,.4);backdrop-filter:blur(3px)}
-#deleteForm{padding:24px;display:grid;gap:12px}
-#deleteForm h2{margin:0;font-size:22px;line-height:1.2;letter-spacing:-.025em}
-#deleteContext,#deleteError{margin:0;font-size:14px;line-height:1.45;color:#526576;overflow-wrap:anywhere}
-#deleteContext{margin:-6px 0 5px}
-#deleteError{color:#ad202d}
+#deleteDialog::backdrop{background:rgba(8,21,36,.38);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px)}
+#deleteForm{padding:26px;display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+#deleteForm svg{
+ display:block;width:22px;height:22px;flex:none;fill:none;stroke:currentColor;
+ stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8;
+}
+.deleteHeading{display:flex;align-items:center;gap:13px}
+.deleteSymbol{
+ width:46px;height:46px;flex:none;display:grid;place-items:center;
+ border-radius:50%;background:#ffedf1;color:var(--delete-red);
+}
+#deleteForm .deleteSymbol svg{width:24px;height:24px}
+#deleteForm h2{margin:0;font-size:22px;line-height:1.2;letter-spacing:-.035em;font-weight:750}
+#deleteForm p{margin:0;font-size:14px;line-height:1.5;color:var(--delete-muted);overflow-wrap:anywhere}
+#deleteForm #deleteHint{margin-top:3px;font-size:13.5px}
+#deleteContext {
+ position:relative;min-width:0;padding:12px 15px 12px 18px;
+ background:#f4f7fa;border-radius:13px;
+}
+#deleteContext::before{
+ content:"";position:absolute;left:0;top:11px;bottom:11px;
+ width:3px;border-radius:3px;background:var(--brand-blue);
+}
+.deleteDetails{display:flex;align-items:baseline;gap:8px;line-height:1.4}
+#deleteAuthor{font-size:13px;color:var(--brand-link);text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#deleteTime{margin-left:auto;flex:none;font-size:12px;color:var(--delete-muted)}
+#deletePreview{
+ margin-top:3px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+ overflow:hidden;overflow-wrap:anywhere;line-height:1.45;color:#23364a;font-size:15px;
+}
+#deleteChoices{display:grid;gap:4px}
 #deleteForm .deleteChoice {
- display:flex;align-items:flex-start;gap:12px;cursor:pointer;
- padding:15px;border:1px solid #dce4eb;border-radius:16px;
+ display:flex;align-items:center;gap:13px;cursor:pointer;
+ padding:13px 14px;border:1px solid transparent;border-radius:16px;
 }
-#deleteForm .deleteChoice:has(:checked){border-color:#1476bc;background:#f2f9ff}
-#deleteForm input{width:18px;height:18px;margin:2px 0 0;flex:none;accent-color:#006dac}
-#deleteForm strong{font-size:15px;line-height:1.4}
-#deleteForm small{display:block;color:#4a6071;font-size:13px;line-height:1.45;margin-top:4px}
-.deleteActions{display:flex;gap:10px;margin-top:6px}
+#deleteForm .deleteChoice>span{flex:1;min-width:0}
+#deleteForm .deleteChoice svg{color:var(--delete-muted)}
+#deleteForm .deleteChoice strong{display:block;font-size:15px;line-height:1.35;letter-spacing:-.01em}
+#deleteForm .deleteChoice small{display:block;color:var(--delete-muted);font-size:13px;line-height:1.4;margin-top:3px}
+@media(hover:hover){#deleteForm .deleteChoice:hover{background:#f6f9fc}}
+#deleteForm .deleteChoice:has(:checked){border-color:#aedcff;background:#ecf7ff}
+#deleteForm .deleteChoice:has(:checked) svg{color:var(--delete-blue)}
+#deleteForm input {
+ appearance:none;-webkit-appearance:none;display:grid;place-items:center;
+ width:21px;height:21px;flex:none;margin:0;padding:0;border:1.5px solid #8999a8;
+ border-radius:50%;background:#fff;cursor:pointer;
+}
+#deleteForm input:checked{border-color:var(--delete-blue);background:var(--delete-blue)}
+#deleteForm input:checked::before {
+ content:"";width:9px;height:5px;border:solid #fff;border-width:0 0 2px 2px;
+ transform:translateY(-1px) rotate(-45deg);
+}
+#deleteForm #deleteError{color:#ac142c}
+.deleteActions{display:grid;grid-template-columns:1fr 1.7fr;gap:10px}
 #deleteForm button{
- flex:1;padding:13px 6px;border-radius:24px;border:0;cursor:pointer;
- background:#edf2f6;color:#132539;font:700 15px system-ui;min-height:46px;
+ padding:13px 6px;border-radius:15px;border:0;cursor:pointer;min-height:48px;
+ background:#eff3f7;color:#203145;font:650 15px/1.35 system-ui;letter-spacing:-.01em;
 }
-#deleteForm #deleteConfirm{background:#c32136;color:#fff}
-#deleteForm #deleteConfirm:hover{background:#aa1d2e}
-#deleteForm button:disabled{cursor:wait}
+#deleteForm #deleteConfirm{background:var(--delete-red);color:#fff}
+#deleteForm #deleteConfirm:hover{background:#b91f37}
+#deleteForm #deleteCancel:hover{background:#e4eaf0}
+#deleteForm :disabled{cursor:wait;opacity:.65}
 #deleteForm :focus-visible,#history .messageMenu:focus-visible{outline:2px solid #0075bf;outline-offset:3px}
 @media(max-width:600px){
- #deleteDialog{width:100%;margin:auto 0 0;border-radius:24px 24px 0 0}
- #deleteForm{padding:22px 20px calc(20px + env(safe-area-inset-bottom))}
- #history .messageMenu{width:42px;height:36px;margin-block:-7px}
+ #deleteDialog{margin:auto auto calc(12px + env(safe-area-inset-bottom))}
+ #deleteForm{padding:22px 18px 18px;gap:16px}
+ #history .messageMenu{height:40px;width:44px;margin-block:-9px}
+}
+@media(max-width:370px){
+ #deleteForm{padding:18px 14px 14px;gap:14px}
+ #deleteForm .deleteChoice{padding:12px 9px;gap:10px}
+ #deleteForm h2{font-size:20px}
+ #deleteForm button{font-size:14px}
+}
+@media(max-width:319px){
+ .deleteActions{grid-template-columns:1fr}
+ .deleteDetails{flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:no-preference){
+ #deleteDialog[open]{animation:deleteAppear .18s ease-out}
+ #deleteDialog[open]::backdrop{animation:deleteDim .16s ease-out}
+ #deleteForm .deleteChoice,#deleteForm input{transition:background-color .15s ease,border-color .15s ease}
+ @keyframes deleteAppear{from{opacity:0;transform:translateY(12px)}}
+ @keyframes deleteDim{from{opacity:0}}
+}
+@media(forced-colors:active){
+ #deleteForm input{appearance:auto}
+ #deleteForm input::before{display:none}
+ #deleteForm button{border:1px solid ButtonText}
 }
