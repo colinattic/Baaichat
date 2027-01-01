@@ -37,7 +37,7 @@ try{
   CREATE TABLE accounts(id uuid PRIMARY KEY,username text UNIQUE,red_verified boolean DEFAULT false,
    is_moderator boolean DEFAULT false,red_verified_month date,suspended_at timestamptz,
    created_at timestamptz DEFAULT '2026-11-30T23:59:00Z');
-  CREATE TABLE private_test_messages(recipient uuid,sender uuid,read_at timestamptz,created_at timestamptz);
+  CREATE TABLE private_test_messages(recipient uuid,sender uuid,read_at timestamptz,created_at timestamptz,hidden_by uuid,retained boolean NOT NULL DEFAULT false);
  `);
  for(const actor of [owner,follower,other,admin])await query('INSERT INTO accounts(id,username) VALUES ($1,$2)',[actor.id,actor.username]);
  await initializeSocial(pool);

@@ -1,3 +1,4 @@
+import {initializeMessageRetention,pruneTestMessages,currentMessage,messageExpiry} from '../message-retention.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
@@ -40,14 +41,15 @@ test('deletion protects other accounts, removes synced copies, and survives conc
    CREATE FUNCTION bc_blocked(uuid,uuid) RETURNS boolean LANGUAGE sql AS $$SELECT false$$;
    CREATE FUNCTION bc_dm_keys(uuid,uuid) RETURNS text[] LANGUAGE sql AS $$SELECT '{}'::text[]$$;`);
   await db.query('INSERT INTO accounts(id) VALUES($1),($2),($3)',[a,b,c]);
-  const id=await add();
+  const id=await add(),legacy=await add();
+  await initializeMessageRetention(db);
   await initializeMessageDeletion(db);
   await initializeMessageDeletion(db);
   await initMessageDevices(db);
   await initHistoryCopies(db);
   await db.query(`INSERT INTO bc_message_devices(account_id,device_key,label,linked_at,sync_hash,sync_until)
    SELECT id,'device','Test phone',now()+interval '1 minute',$1,now()+interval '1 hour' FROM accounts`,[hash]);
-  assert.deepEqual((await sync(b,'history_batch')).rows.map(x=>x.id),[id]);
+  assert.deepEqual((await sync(b,'history_batch')).rows.map(x=>x.id),[legacy,id]);
   assert.equal((await store(a,id)).saved,1);
   assert.equal((await store(b,id)).saved,1);
   await assert.rejects(remove(c,b,id,'me'),{status:404});
@@ -59,7 +61,7 @@ test('deletion protects other accounts, removes synced copies, and survives conc
   assert.deepEqual(await missingMessages(db,a,b,[id]),[]);
   assert.deepEqual(await copies(id),[a]);
   assert.equal((await store(b,id)).saved,0);
-  assert.deepEqual((await sync(b,'history_batch')).rows,[]);
+  assert.deepEqual((await sync(b,'history_batch')).rows.map(x=>x.id),[legacy]);
   await assert.rejects(remove(b,a,id,'me'),{status:404});
   await remove(a,b,id,'me');
   await absent(id);
@@ -76,6 +78,36 @@ test('deletion protects other accounts, removes synced copies, and survives conc
   await Promise.all([store(a,fourth),remove(a,b,fourth,'me')]);
   assert.deepEqual(await copies(fourth),[]);
   assert.deepEqual(await missingMessages(db,b,a,[fourth]),[]);
+  // A pre-migration message and a later message can be the same age but have
+  // different deadlines. Re-initialization must never reclassify either one.
+  const recent=await add();
+  const kept=(await db.query(`INSERT INTO private_test_messages(sender,recipient,encrypted_payload,retained)
+    VALUES($1,$2,'encrypted',true) RETURNING id`,[a,b])).rows[0].id;
+  assert.equal((await store(b,legacy)).saved,1);
+  await db.query("UPDATE private_test_messages SET created_at=now()-interval '60 days' WHERE id=ANY($1::bigint[])",[[legacy,kept]]);
+  await initializeMessageRetention(db);
+  const visible=await db.query(`SELECT id, ${messageExpiry} AS expiry FROM private_test_messages
+    WHERE id=ANY($1::bigint[]) AND ${currentMessage} ORDER BY id`,[[legacy,recent,kept]]);
+  assert.deepEqual(visible.rows.map(m=>m.id),[recent,kept]);
+  assert(visible.rows[0].expiry instanceof Date);
+  assert.equal(visible.rows[1].expiry,null);
+  assert.deepEqual(await missingMessages(db,b,a,[legacy,kept]),[legacy]);
+  const batch=(await sync(a,'history_batch')).rows.map(m=>m.id);
+  assert(batch.includes(kept)&&!batch.includes(legacy));
+  assert.equal((await store(a,legacy)).saved,0);
+  assert.equal((await store(b,kept)).saved,1);
+  await assert.rejects(remove(a,b,legacy,'everyone'),{status:404});
+  assert.equal((await pruneTestMessages(db)).rowCount,1);
+  assert.equal((await pruneTestMessages(db)).rowCount,0);
+  await absent(legacy);
+  assert.deepEqual(await copies(legacy),[]);
+  assert.deepEqual(await copies(kept),[b]);
+  await remove(b,a,kept,'me');
+  assert.deepEqual(await copies(kept),[]);
+  assert.deepEqual(await missingMessages(db,a,b,[kept]),[]);
+  assert.deepEqual(await missingMessages(db,b,a,[kept]),[kept]);
+  await remove(a,b,kept,'everyone');
+  await absent(kept);
  }finally{
   try{await db.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE')}finally{await db.end()}
  }

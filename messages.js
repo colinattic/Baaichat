@@ -69,7 +69,7 @@ async function authorizeDevice(operation,extra){
  const link=operation==='link',remove=operation==='remove';
  const prompt=remove?'Remove '+r.label+'? This stops new deliveries and deletes synced history copies. Use Account security to sign out.':
   (link?'Link '+r.label+' to @'+me.username+' and share new chats? Only approve a code on your own device. ':'Sync history to '+r.label+'? ')+
-  'This will share available direct messages from the past 7 days, including files and voice messages.';
+  'This shares all available direct message history with that browser, including files and voice messages.';
  if(!deviceDialog.open||!confirm(prompt))return;
  const grant=await api('device_confirm',{proof,includeHistory:link});
  if(peer)void refreshHistory();
@@ -179,7 +179,7 @@ async function deviceView(){
  showBrowserStatus(box,role);
  if(!primary&&!linked){
   if(directOnly)note('You can send messages and receive new replies here.');
-  note('If you also have the original browser, you can link this one to sync available direct messages from the last 7 days.');
+  note('If you also have the original browser, you can link this one to sync all available direct messages.');
   box.append(deviceButton('Link this browser',async()=>{
    const r=await api('device_request',{key:mine});
    if(!deviceDialog.open||deviceRun!==run)return;
@@ -241,7 +241,7 @@ async function deviceView(){
   }
   box.append(row);
  }
- note('Messages expire after 7 days, including synced copies. Sign out unused sessions in Account security.');
+ note('New direct messages stay until deleted. Earlier test messages and their synced copies expire after 7 days. Sign out unused sessions in Account security.');
 }
 $('deviceButton').onclick=()=>{
  if(deviceBusy||keyBusy)return;
@@ -590,7 +590,7 @@ function updateTimeline(page,older=false){
    }
   }
   for(const m of page.messages)unique.set(m.id,m);
-  const items=[...unique.values()].filter(m=>Date.parse(m.created_at)>Date.now()-7*86400000)
+  const items=[...unique.values()].filter(m=>!m.expires_at||Date.parse(m.expires_at)>Date.now())
    .sort((a,b)=>a.id.length-b.id.length||a.id.localeCompare(b.id));
   timeline={items,more:older?page.hasMore:timeline.more&&page.hasMore,expanded:true,cursor:timeline.cursor};
  }
@@ -652,7 +652,14 @@ function renderHistory(items){const box=$('history');
  }else bubble.textContent='Encrypted message…';}
  else if(m.kind==='call'&&/^[A-Za-z0-9_-]{32}$/.test(m.body)){bubble.textContent=m.mine?'Video call invitation sent':'Incoming video call invitation';if(!m.mine){const a=document.createElement('a');a.textContent='Join video call';a.href='/#'+m.body;a.target='_blank';a.rel='noopener';bubble.append(a);}}
  else{bubble.textContent=m.body;const legacy=document.createElement('small');legacy.className='legacy-message';legacy.textContent='Older message · unencrypted';bubble.append(legacy);}
- const meta=document.createElement('div');meta.className='meta';const time=document.createElement('time');time.textContent=new Date(m.created_at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});meta.append(time);row.append(bubble,meta);receipt(row,m);box.append(row);if(!m.encrypted)markReadable(row,m);}
+ const meta=document.createElement('div');meta.className='meta';const time=document.createElement('time');time.textContent=new Date(m.created_at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});meta.append(time);
+ if(m.expires_at){
+  const expiry=document.createElement('span'),date=new Date(m.expires_at);
+  expiry.className='dmExpiry';expiry.textContent='Expires '+date.toLocaleDateString(undefined,{month:'short',day:'numeric'});
+  expiry.title='Expires '+date.toLocaleString();expiry.setAttribute('aria-label',expiry.title);
+  meta.append(expiry);
+ }
+ row.append(bubble,meta);receipt(row,m);box.append(row);if(!m.encrypted)markReadable(row,m);}
  if(!items.length){const p=document.createElement('p');p.className='empty-message';p.textContent='No messages yet. Say hello.';box.append(p);}lastSignature=items.map(x=>x.id).join(',');box.scrollTop=first||atBottom?box.scrollHeight:oldScroll;hydrateVisible();scheduleSeen();}
 function scheduleSeen(){clearTimeout(seenTimer);if(!peer||document.hidden||!document.hasFocus())return;seenTimer=setTimeout(markSeen,550);}
 async function markSeen(){if(seenBusy||!peer||document.hidden||!document.hasFocus()||$('thread').hidden)return;const box=$('history'),rect=box.getBoundingClientRect();if(rect.height<=0)return;const ids=Array.from(box.querySelectorAll('[data-unread=true]')).filter(row=>{const r=row.getBoundingClientRect();const visible=Math.min(r.bottom,rect.bottom)-Math.max(r.top,rect.top);return visible>Math.min(r.height*0.25,24)&&!lastSeen.has(row.dataset.id);}).map(row=>row.dataset.id).slice(0,100);if(!ids.length)return;seenBusy=true;const version=threadVersion,name=peer;try{await api('seen',{username:name,ids});if(version===threadVersion){ids.forEach(id=>lastSeen.add(id));for(const row of box.querySelectorAll('[data-unread=true]'))if(lastSeen.has(row.dataset.id))row.removeAttribute('data-unread');void refresh();}}catch{}finally{seenBusy=false;}}

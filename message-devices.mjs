@@ -1,3 +1,4 @@
+import {currentMessageM} from './message-retention.mjs';
 // The first browser keeps its non-exportable private key. Linking and removal
 // both require opening a fresh challenge encrypted to that browser.
 import {createHash,randomBytes} from 'node:crypto';
@@ -147,7 +148,7 @@ export async function initHistoryCopies(pool){
 }
 
 const eligible=`(m.sender=$1 OR m.recipient=$1) AND m.hidden_by IS DISTINCT FROM $1 AND m.encrypted_payload IS NOT NULL
- AND m.created_at>=now()-interval '7 days' AND m.created_at<=d.linked_at
+ AND ${currentMessageM} AND m.created_at<=d.linked_at
  AND NOT bc_blocked(m.sender,m.recipient) AND a.suspended_at IS NULL`;
 const messageId=id=>typeof id==='string'&&/^[1-9][0-9]{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n;
 export async function historyTransfer(pool,actor,b,validEncrypted){

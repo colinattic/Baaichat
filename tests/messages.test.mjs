@@ -211,3 +211,20 @@ test('Earlier message recovery cannot request a linking code or send a message',
  assert.match(recovery,/inspectBrowser\(run\)/);
  assert.doesNotMatch(recovery,/device_request|device_challenge|device_confirm|sendEncrypted|requestSubmit|deviceView\(/);
 });
+
+test('loading earlier history keeps older direct messages through polls, deletes and test expiry',()=>{
+ const pages=[],history={querySelector:()=>null};
+ const state={$:()=>history,currentCrypto:null,deletionEpoch:0,renderHistory:items=>pages.push(Array.from(items,m=>m.id))};
+ const start=source.indexOf('let timeline=null;');
+ vm.runInNewContext(source.slice(start,source.indexOf('function renderHistory(',start)),state);
+ const old=new Date(Date.now()-90*86400000).toISOString();
+ const message=id=>({id,created_at:old,expires_at:null});
+ const latest={messages:[message('102')],hasMore:true};
+ state.updateTimeline(latest);
+ state.updateTimeline({messages:[message('1'),{...message('2'),expires_at:old},message('3')],hasMore:false},true);
+ assert.deepEqual(pages.at(-1),['1','3','102']);
+ state.updateTimeline(latest);
+ assert.deepEqual(pages.at(-1),['1','3','102']);
+ state.updateTimeline({...latest,missing:['3']});
+ assert.deepEqual(pages.at(-1),['1','102']);
+});

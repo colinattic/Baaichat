@@ -1,3 +1,4 @@
+import {currentMessage} from './message-retention.mjs';
 import {initDiscovery,discoveryFeed,discoverySummary} from './discovery.mjs';
 import {followAction,postAudience} from './privacy.mjs';
 import {initializeClips,clipStorage} from './clips.mjs';
@@ -188,7 +189,7 @@ export async function social(pool,caller,b){
     AND (t.caller IS NULL OR (u.suspended_at IS NULL AND NOT bc_blocked($1,t.caller)))`;
   const counts=await pool.query(`SELECT
    (SELECT count(*)::int ${visibleNotices} AND n.read_at IS NULL)+(SELECT count(*)::int ${accountAlerts} AND t.read_at IS NULL) AS unread,
-   (SELECT count(*)::int FROM private_test_messages WHERE recipient=$1 AND hidden_by IS DISTINCT FROM $1 AND NOT bc_blocked(sender,recipient) AND read_at IS NULL AND created_at>=now()-interval '7 days') AS messages`,[id]);
+   (SELECT count(*)::int FROM private_test_messages WHERE recipient=$1 AND hidden_by IS DISTINCT FROM $1 AND NOT bc_blocked(sender,recipient) AND read_at IS NULL AND ${currentMessage}) AS messages`,[id]);
   let items=[];
   if(b.list===true){
    const r=await pool.query(`SELECT n.id,n.kind,n.event_key LIKE 'reply:%' AS is_reply,

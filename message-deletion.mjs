@@ -1,3 +1,4 @@
+import {currentMessage} from './message-retention.mjs';
 // A direct message has just two participants. Once both hide it, the row
 // and all linked-device history copies can be removed together.
 export async function initializeMessageDeletion(pool){
@@ -16,7 +17,7 @@ export async function deleteMessage(pool,actor,peer,{id,scope,accountId}){
   const {rows:[message]}=await db.query(`SELECT sender,hidden_by FROM private_test_messages
    WHERE id=$1 AND ((sender=$2 AND recipient=$3) OR (sender=$3 AND recipient=$2))
     AND hidden_by IS DISTINCT FROM $2 AND NOT bc_blocked(sender,recipient)
-    AND created_at>=now()-interval '7 days' FOR UPDATE`,[id,actor,peer]);
+    AND ${currentMessage} FOR UPDATE`,[id,actor,peer]);
   if(!message)throw fail('Message unavailable.',404);
   if(scope==='everyone'&&message.sender!==actor)throw fail('Only the sender can delete for everyone.',403);
   if(scope==='everyone'||message.hidden_by){
@@ -42,7 +43,7 @@ export async function missingMessages(pool,actor,peer,known){
  const {rows}=await pool.query(`SELECT id FROM private_test_messages
   WHERE id=ANY($3::bigint[]) AND ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1))
    AND hidden_by IS DISTINCT FROM $1 AND NOT bc_blocked(sender,recipient)
-   AND created_at>=now()-interval '7 days'`,[actor,peer,known]);
+   AND ${currentMessage}`,[actor,peer,known]);
  const visible=new Set(rows.map(m=>m.id));
  return known.filter(id=>!visible.has(id));
 }

@@ -10,7 +10,7 @@ export async function initializeActivity(pool) {
     CHECK (show_last_seen OR seen_at IS NULL)
   )`);
   await pool.query('ALTER TABLE sessions ADD COLUMN IF NOT EXISTS active_until timestamptz');
-  // Evaluate both directions against the same retained history as the inbox.
+  // Keep the seven-day sharing window even when the chat retains older messages.
   // Call invites, groups and a single unsolicited message never grant access.
   await pool.query(`CREATE OR REPLACE FUNCTION bc_dm_activity(viewer uuid, subject uuid)
     RETURNS jsonb LANGUAGE sql STABLE STRICT AS $$

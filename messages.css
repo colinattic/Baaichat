@@ -145,6 +145,9 @@ body.messagesPage{background:#f7fafd}
 .person .activityLabel:not([hidden])+.retentionHint{font-size:10px;margin-top:1px}
 .contact-meta,.person .activityLabel{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 
+#history .meta:has(.dmExpiry){max-width:100%;flex-wrap:wrap;row-gap:4px}
+#history .mine .meta:has(.dmExpiry){justify-content:flex-end}
+#history .dmExpiry{display:inline-block;border-left:1px solid #c7d0d8;padding-left:7px;color:#596c7a}
 /* Direct message actions */
 #history .messageMenu {
  display:inline-grid;place-items:center;order:1;flex:none;
@@ -254,4 +257,10 @@ body.messagesPage{background:#f7fafd}
  #deleteForm input{appearance:auto}
  #deleteForm input::before{display:none}
  #deleteForm button{border:1px solid ButtonText}
+}
+/* Keep the retention notice visible when a compact chat header has room. */
+@media(max-width:420px){
+ .threadHeader .person .activityLabel[hidden]+.retentionHint{
+  display:block;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+ }
 }
