@@ -1,3 +1,4 @@
+import {editMessage} from './message-edits.mjs';
 import {setReaction,reactionPage} from './message-reactions.mjs';
 import {initializeMessageRetention,pruneTestMessages,currentMessage,currentMessageM,messageExpiry} from './message-retention.mjs';
 import {initializeMessageDeletion,deleteMessage,missingMessages} from './message-deletion.mjs';
@@ -188,10 +189,10 @@ export async function messages(caller,b,ua,req){
  }
  if(b.action==='payload'){
   if(typeof b.id!=='string'||!/^([1-9][0-9]{0,18})$/.test(b.id)||BigInt(b.id)>9223372036854775807n)throw dmError('Invalid message.');
-  const r=await pool.query(`SELECT encrypted_payload,dm_session_sender,(SELECT ciphertext FROM bc_dm_history_copies WHERE account_id=$2 AND device_key=$3 AND message_id=$1) AS copy FROM private_test_messages WHERE id=$1 AND (sender=$2 OR recipient=$2) AND hidden_by IS DISTINCT FROM $2 AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=sender AND a.suspended_at IS NULL) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=recipient AND a.suspended_at IS NULL) AND NOT bc_blocked(sender,recipient) AND ${currentMessage}`,[b.id,caller.id,typeof b.device==='string'?b.device:null]);
+  const r=await pool.query(`SELECT encrypted_payload,dm_session_sender,edit_version,(SELECT ciphertext FROM bc_dm_history_copies WHERE account_id=$2 AND device_key=$3 AND message_id=$1) AS copy FROM private_test_messages WHERE id=$1 AND (sender=$2 OR recipient=$2) AND hidden_by IS DISTINCT FROM $2 AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=sender AND a.suspended_at IS NULL) AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=recipient AND a.suspended_at IS NULL) AND NOT bc_blocked(sender,recipient) AND ${currentMessage}`,[b.id,caller.id,typeof b.device==='string'?b.device:null]);
   if(!r.rows[0]?.encrypted_payload)throw dmError('Message unavailable.',404);
-  if(r.rows[0].copy)return {historyCopy:r.rows[0].copy};
-  return {payload:r.rows[0].encrypted_payload,sessionSender:r.rows[0].dm_session_sender};
+  if(r.rows[0].copy)return {historyCopy:r.rows[0].copy,edit_version:r.rows[0].edit_version};
+  return {payload:r.rows[0].encrypted_payload,edit_version:r.rows[0].edit_version,sessionSender:r.rows[0].dm_session_sender};
  }
  if(b.action==='find'){const contact=await findContact(b.username,caller);const {rows:[keys]}=await pool.query('SELECT bc_dm_keys($1,$2) AS mine,bc_dm_keys($2,$1) AS theirs',[caller.id,contact.id]);contact.senderLinked=keys.mine;contact.linked=keys.theirs;return {contact};}
  if(b.action==='list'){
@@ -204,13 +205,13 @@ export async function messages(caller,b,ua,req){
   if(b.before!=null&&(typeof b.before!=='string'||!/^[1-9][0-9]{0,18}$/.test(b.before)||BigInt(b.before)>9223372036854775807n))
    throw dmError('Invalid history page.');
   const contact=await findContact(b.username,caller);
-  const missing=await missingMessages(pool,caller.id,contact.id,b.known);
-  const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at, ${messageExpiry} AS expires_at,
+  const edits=[],missing=await missingMessages(pool,caller.id,contact.id,b.known,edits);
+  const r=await pool.query(`SELECT id, sender=$1 AS mine, kind, body, created_at, read_at, edit_version, ${messageExpiry} AS expires_at,
    EXISTS(SELECT 1 FROM bc_dm_history_copies c WHERE c.account_id=$1 AND c.device_key=$3 AND c.message_id=private_test_messages.id) AS synced,
    encrypted_payload IS NOT NULL AS encrypted,COALESCE(octet_length(encrypted_payload)>700000,false) AS large FROM private_test_messages
   WHERE ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)) AND hidden_by IS DISTINCT FROM $1 AND NOT bc_blocked(sender,recipient) AND ${currentMessage} AND ($4::bigint IS NULL OR id<$4)
   ORDER BY id DESC LIMIT 101`,[caller.id,contact.id,typeof b.device==='string'?b.device:null,b.before??null]);
-  const {rows:[self]}=await pool.query(`SELECT message_key AS primary_key,bc_linked_keys(id) AS linked,bc_dm_activity($1,$2) AS activity,
+  const {rows:[self]}=await pool.query(`SELECT clock_timestamp() AS server_time,message_key AS primary_key,bc_linked_keys(id) AS linked,bc_dm_activity($1,$2) AS activity,
    bc_dm_keys(id,$2) AS direct,bc_dm_keys($2,id) AS theirs,
    EXISTS(SELECT 1 FROM bc_dm_removed WHERE account_id=$1 AND device_key=$3) AS removed
    FROM accounts WHERE id=$1`,[caller.id,contact.id,typeof b.device==='string'?b.device:null]);
@@ -220,7 +221,7 @@ export async function messages(caller,b,ua,req){
   const messages=r.rows.slice(0,100).reverse(),ids=messages.map(m=>m.id);
   if(b.known)ids.push(...b.known);
   const reactions=await reactionPage(pool,caller.id,contact.id,ids,typeof b.device==='string'?b.device:null,b.reactions);
-  return {missing,hasMore:r.rows.length>100,messages,reactions,self,contact:{activity,id:contact.id,username:contact.username,key:contact.message_key,linked:contact.linked,red_verified:contact.red_verified,verification:contact.verification}};
+  return {missing,edits,hasMore:r.rows.length>100,messages,reactions,self,contact:{activity,id:contact.id,username:contact.username,key:contact.message_key,linked:contact.linked,red_verified:contact.red_verified,verification:contact.verification}};
  }
  if(b.action==='seen'){
   const contact=await findContact(b.username,caller);
@@ -228,7 +229,9 @@ export async function messages(caller,b,ua,req){
   const r=await pool.query(`UPDATE private_test_messages SET read_at=now() WHERE sender=$1 AND recipient=$2 AND hidden_by IS DISTINCT FROM $2 AND read_at IS NULL AND id=ANY($3::bigint[]) AND NOT bc_blocked(sender,recipient) AND ${currentMessage} RETURNING id`,[contact.id,caller.id,b.ids]);
   return {updated:r.rows.map(x=>x.id)};
  }
- if(b.action==='send'||b.action==='react'){
+ if(b.action==='send'||b.action==='react'||b.action==='edit'){
+  if(b.action==='edit'&&(typeof b.encrypted!=='string'||b.encrypted.length>28672||b.direct!==true))
+   throw dmError('Invalid message edit.');
   const contact=await findContact(b.username,caller);
   if(b.action==='react'){
    if(b.encrypted===null)return setReaction(pool,caller.id,contact.id,b);
@@ -249,6 +252,7 @@ export async function messages(caller,b,ua,req){
   if(b.senderId!==caller.id||b.recipientId!==contact.id||!senders.includes(b.senderKey)||b.recipientKey!==contact.message_key||
     !validDelivery(b.encrypted,b.senderKey,[...senders,...targets],validEncrypted,senders.length===1&&targets.length===1))
     throw dmError('Messaging devices changed. Refresh and try again.',409);
+  if(b.action==='edit')return editMessage(pool,caller.id,contact.id,b,{...own,sessionHash});
   if(b.action==='react')return setReaction(pool,caller.id,contact.id,b,{...own,sessionHash});
   const storyId=b.storyId??null;
   if(storyId!==null&&(typeof storyId!=='string'||!/^[1-9][0-9]{0,18}$/.test(storyId)||BigInt(storyId)>9223372036854775807n))
@@ -256,8 +260,8 @@ export async function messages(caller,b,ua,req){
   // Check access and the intended author at send time, even if the story was opened earlier.
   const r=await withMediaQuota(pool,caller.id,b.encrypted.length,db=>db.query(`
     WITH sent AS (
-    INSERT INTO private_test_messages(sender,recipient,kind,body,encrypted_payload,dm_session_sender,retained)
-    SELECT $1::uuid,$2::uuid,'text','[Encrypted message]',$3::text,$8::text,true
+    INSERT INTO private_test_messages(sender,recipient,kind,body,encrypted_payload,dm_session_sender,retained,edit_version)
+    SELECT $1::uuid,$2::uuid,'text','[Encrypted message]',$3::text,$8::text,true,CASE WHEN $10::boolean THEN 0 END
     WHERE bc_dm_keys($1,$2)=$5::text[] AND bc_dm_keys($2,$1)=$6::text[]
       AND ($7::text IS NULL AND ($9=(SELECT message_key FROM accounts WHERE id=$1) OR $9=ANY(bc_linked_keys($1)))
        OR $7 IS NOT NULL AND EXISTS(SELECT 1 FROM sessions WHERE token_hash=$7 AND account_id=$1 AND expires_at>now())
@@ -266,10 +270,10 @@ export async function messages(caller,b,ua,req){
       AND bc_can_contact($1,$2,'dm') AND ($4::bigint IS NULL OR EXISTS(
       SELECT 1 FROM stories s WHERE s.id=$4 AND s.author=$2 AND s.removed_at IS NULL
         AND s.expires_at>now() AND bc_can_view($1,s.author)))
-    RETURNING id,created_at), enrolled AS (
+    RETURNING id,created_at,edit_version), enrolled AS (
       INSERT INTO bc_dm_sessions(session_hash,peer_id,device_key)
       SELECT $7,$2,$8 FROM sent WHERE $7 IS NOT NULL ON CONFLICT DO NOTHING
-    ) SELECT * FROM sent`,[caller.id,contact.id,b.encrypted,storyId,own.direct,own.theirs,sessionHash,sessionOnly?b.senderKey:null,b.senderKey]));
+    ) SELECT * FROM sent`,[caller.id,contact.id,b.encrypted,storyId,own.direct,own.theirs,sessionHash,sessionOnly?b.senderKey:null,b.senderKey,b.editableText===true&&b.direct===true&&storyId===null&&b.encrypted.length<=28672]));
   if(!r.rowCount)throw dmError(storyId?'Story unavailable or private replies are off.':'This account is not accepting messages.',403);
   return {message:r.rows[0]};
  }

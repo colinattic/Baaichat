@@ -1,3 +1,4 @@
+import {initializeMessageEdits} from './message-edits.mjs';
 import {initializeReactions,transferReactions} from './message-reactions.mjs';
 import {currentMessageM} from './message-retention.mjs';
 // The first browser keeps its non-exportable private key. Linking and removal
@@ -140,6 +141,7 @@ export function validDelivery(payload,from,targets,validV1,allowLegacy){
 // Removing a device or deleting the underlying message also deletes its copies.
 export async function initHistoryCopies(pool){
  await initializeReactions(pool);
+ await initializeMessageEdits(pool);
  await pool.query(`CREATE TABLE IF NOT EXISTS bc_dm_history_copies(
   account_id uuid NOT NULL, device_key text NOT NULL,
   message_id bigint REFERENCES private_test_messages(id) ON DELETE CASCADE,
@@ -172,7 +174,7 @@ export async function historyTransfer(pool,actor,b,validEncrypted){
     AND NOT EXISTS(SELECT 1 FROM bc_dm_history_copies c WHERE c.account_id=$1 AND c.device_key=$2 AND c.message_id=m.id)
    ORDER BY m.id DESC LIMIT 40
   ), page AS (SELECT id,sum(bytes) OVER(ORDER BY id DESC) AS total FROM candidates)
-  SELECT m.id,m.sender,m.recipient,m.encrypted_payload AS payload,m.dm_session_sender AS "sessionSender",
+  SELECT m.id,m.sender,m.recipient,m.edit_version,m.encrypted_payload AS payload,m.dm_session_sender AS "sessionSender",
     a.id AS peer,a.message_key AS key,bc_dm_keys(a.id,$1) AS linked
    FROM page JOIN private_test_messages m ON m.id=page.id
    JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
@@ -180,14 +182,15 @@ export async function historyTransfer(pool,actor,b,validEncrypted){
   return {rows};
  }
  if(b.action!=='history_store'||!Array.isArray(b.copies)||!b.copies.length||b.copies.length>40||
-  !b.copies.every(c=>messageId(c?.id)&&validEncrypted(c.box)))throw fail('Invalid encrypted history.');
+  !b.copies.every(c=>messageId(c?.id)&&validEncrypted(c.box)&&(c.version==null||(Number.isInteger(c.version)&&c.version>=0&&c.version<2147483647))))throw fail('Invalid encrypted history.');
  // Serialize copying with deletion. Recheck visibility after waiting on a row lock.
  const saved=await pool.query(`WITH allowed AS MATERIALIZED (
-  SELECT m.id,x.box FROM jsonb_to_recordset($4::jsonb) AS x(id bigint,box text)
+  SELECT m.id,x.box FROM jsonb_to_recordset($4::jsonb) AS x(id bigint,box text,version integer)
   JOIN private_test_messages m ON m.id=x.id
   JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
   JOIN bc_message_devices d ON ${grant}
-  WHERE ${eligible} AND octet_length(x.box)<=octet_length(m.encrypted_payload)+64
+  WHERE ${eligible} AND COALESCE(m.edit_version,0)=COALESCE(x.version,0)
+   AND octet_length(x.box)<=octet_length(m.encrypted_payload)+64
   ORDER BY m.id FOR SHARE OF m
  ) INSERT INTO bc_dm_history_copies(account_id,device_key,message_id,ciphertext)
   SELECT $1,$2,id,box FROM allowed ON CONFLICT DO NOTHING`,[...ids,JSON.stringify(b.copies)]);

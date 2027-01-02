@@ -20,6 +20,29 @@
 </div><div id="voicePanel" hidden><span id="voiceStatus" role="status"></span><audio id="voicePreview" controls preload="metadata" hidden></audio><button id="cancelVoice" type="button">Cancel</button><button id="sendVoice" type="button" disabled>Send voice</button></div><div id="filePanel" class="filePanel" hidden><span id="fileCaption"></span><button type="button" class="fileCancel" id="fileCancel">Cancel</button><button type="button" id="fileSend">Send file</button></div><form id="composer"><button type="button" id="fileAttach" class="attachButton" aria-label="Attach file, up to 2 MB" title="Attach file (up to 2 MB)"></button><input type="file" id="fileInput" accept=".jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.pdf,.txt,.docx" hidden><button id="recordVoice" type="button" aria-label="Record voice message" title="Record voice message" disabled><span class="mic-icon" aria-hidden="true"></span></button><label class="sr" for="body">Message</label><textarea id="body" aria-describedby="sendGuide threadStatus" placeholder="Write a message..." maxlength="2000" rows="1" required></textarea><button type="button" id="linkHere" hidden></button><button type="submit" disabled id="send" aria-label="Send message"><span>Send</span><span aria-hidden="true" class="send-icon">➤</span></button></form></div></section></div>
 <template id="reactMark"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="13" r="8.5"/><path d="M7.6 15a4 4 0 0 0 6.8 0M8.3 10.5v.5m5.4-.5v.5M19.5 2v5M17 4.5h5"/></svg></template>
 <dialog id="reactionPicker" aria-label="Choose a reaction"></dialog>
+<dialog id="editDialog" aria-labelledby="editTitle">
+ <header><h2 id="editTitle">Message options</h2>
+  <button id="editClose" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+ </header>
+ <div id="editOptions">
+  <div id="editExcerpt" dir="auto"></div>
+  <button type="button" id="editStart">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16 16.5 3.5a2.83 2.83 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></svg>
+   Edit message
+  </button>
+  <button type="button" id="editDelete">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/></svg>
+   Delete message
+  </button>
+ </div>
+ <form id="editForm" hidden>
+  <label class="sr" for="editText">Message text</label>
+  <textarea id="editText" dir="auto" rows="4" required maxlength="2000" aria-describedby="editTime editError"></textarea>
+  <div class="editInfo"><span id="editTime"></span><span id="editCount"></span></div>
+  <p id="editError" role="alert" hidden></p>
+  <footer><button type="button" id="editCancel">Cancel</button><button type="submit" id="editSave" disabled>Save changes</button></footer>
+ </form>
+</dialog>
 <dialog id="deleteDialog" aria-labelledby="deleteTitle" aria-describedby="deleteHint deleteContext deleteReceived">
  <form id="deleteForm">
   <div class="deleteHeading">

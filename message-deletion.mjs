@@ -39,14 +39,15 @@ export async function deleteMessage(pool,actor,peer,{id,scope,accountId}){
 
 // Reconcile older pages without retransmitting message bodies or disclosing
 // whether an unrelated ID exists. The caller supplies only IDs it already has.
-export async function missingMessages(pool,actor,peer,known){
+export async function missingMessages(pool,actor,peer,known,changes=[]){
  if(known==null)return [];
  if(!Array.isArray(known)||known.length>512||!known.every(validId))throw fail('Invalid history IDs.');
  if(!known.length)return [];
- const {rows}=await pool.query(`SELECT id FROM private_test_messages
+ const {rows}=await pool.query(`SELECT id,edit_version FROM private_test_messages
   WHERE id=ANY($3::bigint[]) AND ((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1))
    AND hidden_by IS DISTINCT FROM $1 AND NOT bc_blocked(sender,recipient)
    AND ${currentMessage}`,[actor,peer,known]);
+ for(const row of rows)if(row.edit_version>0)changes.push(row);
  const visible=new Set(rows.map(m=>m.id));
  return known.filter(id=>!visible.has(id));
 }

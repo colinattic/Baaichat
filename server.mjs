@@ -238,8 +238,8 @@ if(path==='/api/social'){
  try{return json(res,200,await socialAction(caller,b));}catch(e){if(!e.status)console.warn('Social action failed:',e.code||'unknown');return json(res,e.status||503,{error:e.status?e.message:'Social feed temporarily unavailable'});}finally{if(discovery)discoveryBusy--;}
 }
 if(path==='/api/messages'){
- const max=['device_challenge','device_request','device_confirm'].includes(b.action)?6:b.action==='send'?20:b.action==='react'?45:b.action==='find'?15:b.action==='typing'?60:b.action==='payload'?180:b.action==='key_register'?8:100;
- if(!takeLimit('dm:'+caller.id+':'+(['send','react','delete','find','list','history','seen','typing','payload','key_register','history_batch','history_store','device_status','device_request','device_challenge','device_confirm'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
+ const max=['device_challenge','device_request','device_confirm'].includes(b.action)?6:b.action==='send'?20:b.action==='edit'?20:b.action==='react'?45:b.action==='find'?15:b.action==='typing'?60:b.action==='payload'?180:b.action==='key_register'?8:100;
+ if(!takeLimit('dm:'+caller.id+':'+(['send','edit','react','delete','find','list','history','seen','typing','payload','key_register','history_batch','history_store','device_status','device_request','device_challenge','device_confirm'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
  try{
    if(b.action==='send'&&typeof b.encrypted==='string'&&b.encrypted.length>16000&&!takeLimit('dm:large:'+caller.id,5,now))return json(res,429,{error:'Too many large messages. Try again in a minute.'});
    if(b.action==='typing'){
@@ -258,8 +258,8 @@ if(path==='/api/messages'){
     return json(res,200,b.action==='react'?{revision:result.revision}:{ok:true});
    }
    if(b.action==='history')result.typing=(typing.get(typingKey(b.username.trim().toLowerCase(),caller.username))||0)>Date.now()&&await canContact(result.contact.id,caller.id,'dm');
-   if(b.action==='send'){
-    typing.delete(typingKey(caller.username,b.username.trim().toLowerCase()));
+   if(b.action==='send'||b.action==='edit'){
+    if(b.action==='send')typing.delete(typingKey(caller.username,b.username.trim().toLowerCase()));
     wakeChat(b.recipientId);wakeChat(caller.id);
    }
    return json(res,200,result);

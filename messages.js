@@ -111,7 +111,8 @@ async function syncHistory(source,key,ticket,link){
       const value=await C.receive(source,ctx,label,m.recipient,m.payload,mine);
       if(includeReactions)reactionIndex(value);
       const labels=historyLabels(me.id,key,includeReactions?'reaction:'+m.id:m.id,m.sender,m.recipient);
-      copies.push({id:m.id,box:await C.seal(channel,...labels,value)});
+      if(!includeReactions)validateRevision(value,m.id,m.edit_version);
+      copies.push({id:m.id,version:m.edit_version,box:await C.seal(channel,...labels,value)});
      }catch{skipped++}
     }
     if(copies.length){
@@ -126,6 +127,11 @@ async function syncHistory(source,key,ticket,link){
   if(deviceDialog.open)await deviceView();
   deviceNote(prefix+'Sync paused. Choose Sync history to resume. '+e.message);
  }
+}
+function validateRevision(value,id,version){
+ if((version||0)===0&&value?.edit==null)return;
+ if(!version||value?.type!=='text'||value.edit?.id!==id||value.edit.version!==version)
+  throw Error('Invalid message edit.');
 }
 async function readDirect(ctx,m,r){
  const sender=m.mine?me.id:ctx.id,recipient=m.mine?ctx.id:me.id;
@@ -309,16 +315,18 @@ async function prepareEncryption(other,version,self){
 }const fingerprint=JSON.stringify([other.id,other.key,other.linked,local.primary,local.linked]);
 if(currentCrypto&&cryptoPeer===fingerprint)return;try{const next=await C.contact(me.id,local,other);next.local=local;if(version!==threadVersion)return;currentCrypto=next;cryptoPeer=fingerprint;keyError='';encryptionLabel();}catch(e){if(version!==threadVersion)return;currentCrypto=null;cryptoPeer=null;keyError=e.message;encryptionLabel();}}
 $('verifyContact').onclick=async()=>{const ctx=currentCrypto,version=threadVersion;if(!ctx)return;try{await C.verify(ctx);if(version===threadVersion&&ctx===currentCrypto){encryptionLabel();for(const row of $('history').querySelectorAll('[data-decoded="failed"]'))row.remove();lastSignature='';await refreshHistory();}}catch(e){$('encryptionStatus').textContent=e.message;}};
-function clearEncryptedView(){closeDelete();replies.reset();reactions.reset();timeline=null;historyError='';$('securityDetails').open=false;keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
+function clearEncryptedView(){edits.close();closeDelete();replies.reset();reactions.reset();timeline=null;historyError='';$('securityDetails').open=false;keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
 function validMime(mime){return typeof mime==='string'&&/^audio\/(webm|ogg|mp4|mpeg|wav|x-m4a|aac)(;[^\r\n]{1,100})?$/i.test(mime);}
-async function sendEncrypted(name,ctx,value,signal,reaction=null){
+async function sendEncrypted(name,ctx,value,signal,reaction=null,edit=null){
  if(!ctx)throw Error('Both participants must enable encryption first.');
  const version=threadVersion;
  async function submit(active){
   const sender=reaction?reactionSender(reaction.id,me.id):me.id;
   const encrypted=await C.deliver(active.local,active,sender,active.id,value);
   if(encrypted.length>3800000)throw Error('Attachment exceeds the encrypted size limit.');
-  return api(reaction?'react':'send',{...reaction,username:name,encrypted,senderId:me.id,recipientId:active.id,
+  const action=edit?'edit':reaction?'react':'send';
+  const editableText=action==='send'&&value.type==='text';
+  return api(action,{...reaction,...edit,editableText,username:name,encrypted,senderId:me.id,recipientId:active.id,
    senderKey:active.local.publicKey,direct:true,recipientKey:active.pinnedKey},signal);
  }
  try{return await submit(ctx)}
@@ -656,6 +664,13 @@ const replies=(()=>{
   queueMicrotask(()=>{
    queued=false;
    const quotes=history.querySelectorAll('.replyQuote');
+   if(selected){
+    const source=history.querySelector('.message-row[data-id="'+selected.id+'"]');
+    if(source){
+     const preview=deletionPreview(source);
+     if($('replyPreview').textContent!==preview)$('replyPreview').textContent=preview;
+    }
+   }
    if(!quotes.length)return;
    const rows=new Map(Array.from(history.querySelectorAll('.message-row[data-id]'),r=>[r.dataset.id,r]));
    for(const quote of quotes){
@@ -720,6 +735,133 @@ const replies=(()=>{
  };
 })();
 
+// Only the sender can edit, and only within 15 minutes of the original send.
+// The dialog has a separate draft. Never overwrite the ordinary composer.
+const edits=(()=>{
+ const dialog=$('editDialog'),form=$('editForm'),input=$('editText'),save=$('editSave');
+ let target=null,timer,clockOffset=0;
+ function remaining(m){return Date.parse(m.created_at)+900000-Date.now()-clockOffset}
+ function allowed(row){
+  const m=row._message;
+  return m?.mine&&Number.isInteger(m.edit_version)&&row.dataset.decoded==='true'&&
+   row.dataset.text==='true'&&remaining(m)>0;
+ }
+ function close(){
+  clearInterval(timer);
+  target?.button.setAttribute('aria-expanded','false');
+  target=null;
+  if(dialog.open)dialog.close();
+  input.value='';$('editExcerpt').textContent='';$('editError').textContent='';
+ }
+ function state(){
+  if(!target)return;
+  const {row,expected,busy,original}=target;
+  const left=Math.ceil(remaining(row._message)/1000);
+  const changed=row._message.edit_version!==expected;
+  const invalid=target.invalid||changed||left<=0;
+  $('editTime').textContent=left>0?Math.floor(left/60)+':'+String(left%60).padStart(2,'0')+' left to edit':'Editing time expired';
+  $('editCount').textContent=input.value.length+' / 2,000';
+  if(invalid&&!busy){
+   $('editError').hidden=false;
+   $('editError').textContent=target.invalid||(changed?'Edited on another device. Reopen this message to see the latest version.':'The 15-minute editing window has closed.');
+  }
+  save.disabled=!!(invalid||busy||!input.value.trim()||input.value.trim()===original);
+  save.textContent=busy?'Saving…':'Save changes';
+  input.readOnly=!!busy;
+  $('editCancel').disabled=$('editClose').disabled=!!busy;
+  $('editStart').disabled=!!invalid;
+ }
+ function open(row,button,remove){
+  if(!allowed(row)){remove();return}
+  const bubble=row.querySelector('.bubble');
+  const original=Array.from(bubble.childNodes).find(n=>n.nodeType===3)?.textContent;
+  if(!original){remove();return}
+  const id=row.dataset.id,replyTo=bubble.querySelector('.replyQuote')?.dataset.original;
+  target={row,button,id,remove,original,replyTo,expected:row._message.edit_version,version:threadVersion,name:peer};
+  $('editTitle').textContent='Message options';
+  $('editOptions').hidden=false;form.hidden=true;
+  $('editExcerpt').textContent=deletionPreview(row);
+  $('editError').hidden=true;input.value=original;
+  button.setAttribute('aria-expanded','true');
+  state();timer=setInterval(state,1000);
+  dialog.showModal();$('editStart').focus({preventScroll:true});
+ }
+ $('editStart').onclick=()=>{
+  if(!target)return;
+  $('editOptions').hidden=true;form.hidden=false;
+  $('editTitle').textContent='Edit message';state();
+  input.focus();input.setSelectionRange(input.value.length,input.value.length);
+ };
+ $('editDelete').onclick=()=>{const action=target?.remove;close();action?.()};
+ $('editClose').onclick=$('editCancel').onclick=close;
+ dialog.oncancel=e=>{e.preventDefault();if(!target?.busy)close()};
+ dialog.onclick=e=>{if(e.target===dialog&&!target?.busy)close()};
+ input.oninput=()=>{if(target&&!target.invalid)$('editError').hidden=true;state()};
+ input.onkeydown=e=>{
+  if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&!e.isComposing){e.preventDefault();form.requestSubmit()}
+ };
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  const current=target,ctx=currentCrypto;
+  if(!current||current.busy||current.version!==threadVersion||!current.row.isConnected)return;
+  state();if(save.disabled)return;
+  const {id,expected,row,replyTo,name}=current;
+  const value={type:'text',text:input.value.trim(),edit:{id,version:expected+1}};
+  if(replyTo)value.replyTo=replyTo;
+  current.busy=true;$('editError').hidden=true;state();
+  try{
+   const result=await sendEncrypted(name,ctx,value,AbortSignal.timeout(20000),null,{id,expected});
+   if(current!==target)return;
+   const m=result.message;
+   if(m?.id!==id||m.edit_version!==expected+1)throw Error('Missing edit confirmation');
+   historyRequest++;deletionEpoch++;
+   if(row._message.edit_version<=m.edit_version){
+    Object.assign(row._message,m,{synced:false});
+    row.dataset.decoded='true';
+    row.querySelector('.bubble').textContent=value.text;
+    replies.attach(row,replyTo);decorate(row);
+   }
+   close();void refreshHistory();
+  }catch(error){
+   if(current!==target)return;
+   current.busy=false;
+   const message=error.status?error.message:'Save unconfirmed. Check your connection and the latest message.';
+   if([404,409,410].includes(error.status))current.invalid=message;
+   $('editError').textContent=message;$('editError').hidden=false;
+   state();void refreshHistory();
+  }
+ };
+ function decorate(row){
+  const m=row._message,button=row.querySelector('.messageMenu');
+  if(!m||!button)return;
+  const canEdit=allowed(row),title=canEdit?'Message options':'Delete message';
+  if(button.title!==title){
+   button.title=title;
+   button.setAttribute('aria-label',title+', '+row.querySelector('time').textContent);
+   button.setAttribute('aria-controls',canEdit?'editDialog':'deleteDialog');
+  }
+  if(m.edit_version>0&&row.dataset.decoded==='true'&&!row.querySelector('.editLabel')){
+   const label=document.createElement('span');
+   label.className='editLabel';label.textContent='Edited';
+   row.querySelector('.bubble').append(label);
+  }
+ }
+ function reconcile(row,m){
+  const prev=row._message?.edit_version||0;
+  if(prev>0&&prev>(m.edit_version||0))m.edit_version=prev;
+  if(!(m.edit_version>prev))return;
+  if(target?.row===row&&!target.busy&&form.hidden)close();
+  if(deletion?.row===row&&!deletion.busy)closeDelete();
+  row.classList.remove('priorDevice');
+  delete row.dataset.decoded;delete row.dataset.text;delete row.dataset.retries;
+  row.querySelector('.bubble').textContent='Opening edit…';
+  row.querySelector('.replyAction')?.remove();row.querySelector('.reactAction')?.remove();
+  row.querySelector('.reactionList')?.remove();
+ }
+ return {open,close,decorate,reconcile,discard(row){if(target?.row===row)close()},
+  clock(time){if(Number.isFinite(Date.parse(time)))clockOffset=Date.parse(time)-Date.now()}};
+})();
+
 const deleteDialog=$('deleteDialog'),deleteForm=$('deleteForm');
 let deletion=null,deletionEpoch=0;
 // Preview only what is already readable in this chat. Never fetch an attachment
@@ -744,7 +886,7 @@ function addMessageMenu(row,m,meta){
  button.setAttribute('aria-label','Delete message, '+meta.querySelector('time').textContent);
  button.setAttribute('aria-haspopup','dialog');
  button.setAttribute('aria-controls','deleteDialog');
- button.onclick=()=>{
+ const remove=()=>{
   if(!row.isConnected||deleteDialog.open||!peer)return;
   deletion={id:row.dataset.id,version:threadVersion,name:peer,mine:m.mine,row,button};
   deleteForm.reset();
@@ -760,6 +902,7 @@ function addMessageMenu(row,m,meta){
   deleteDialog.showModal();
   deleteDialog.scrollTop=0;
  };
+ button.onclick=()=>edits.open(row,button,remove);
  meta.append(button);
 }
 function updateDeleteAction(){
@@ -786,7 +929,7 @@ deleteDialog.oncancel=e=>{e.preventDefault();if(!deletion?.busy)closeDelete()};
 deleteDialog.onclick=e=>{if(e.target===deleteDialog&&!deletion?.busy)closeDelete()};
 function discardMessage(row){
  if(deletion?.row===row)closeDelete();
- replies.discard(row);reactions.discard(row);
+ edits.discard(row);replies.discard(row);reactions.discard(row);
  lastSeen.delete(row.dataset.id);
  for(const media of row.querySelectorAll('audio,video'))media.pause();
  BaaiFiles.release(row,urls);
@@ -826,7 +969,7 @@ function loadedMessageIds(){
  timeline.cursor=start+items.length>=timeline.items.length?0:start+items.length;
  return items.map(m=>m.id);
 }
-function receipt(row,m){const meta=row.querySelector('.meta');if(!meta)return;addMessageMenu(row,m,meta);replies.decorate(row);reactions.decorate(row);if(!m.mine)return;let ticks=meta.querySelector('.ticks');if(!ticks){ticks=document.createElement('span');ticks.className='ticks';ticks.textContent='✓✓';ticks.setAttribute('role','img');meta.append(ticks);}ticks.classList.toggle('seen',!!m.read_at);ticks.setAttribute('aria-label',m.read_at?'Seen by recipient':'Sent');ticks.title=m.read_at?'Seen at '+new Date(m.read_at).toLocaleString():'Sent';let seen=meta.querySelector('.seen-label');if(m.read_at&&!seen){seen=document.createElement('span');seen.className='seen-label';seen.textContent='Seen';meta.append(seen);}}
+function receipt(row,m){const meta=row.querySelector('.meta');if(!meta)return;addMessageMenu(row,m,meta);replies.decorate(row);reactions.decorate(row);edits.decorate(row);if(!m.mine)return;let ticks=meta.querySelector('.ticks');if(!ticks){ticks=document.createElement('span');ticks.className='ticks';ticks.textContent='✓✓';ticks.setAttribute('role','img');meta.append(ticks);}ticks.classList.toggle('seen',!!m.read_at);ticks.setAttribute('aria-label',m.read_at?'Seen by recipient':'Sent');ticks.title=m.read_at?'Seen at '+new Date(m.read_at).toLocaleString():'Sent';let seen=meta.querySelector('.seen-label');if(m.read_at&&!seen){seen=document.createElement('span');seen.className='seen-label';seen.textContent='Seen';meta.append(seen);}}
 function markReadable(row,m){if(!m.mine&&!m.read_at&&!lastSeen.has(String(m.id)))row.dataset.unread='true';scheduleSeen();}
 // A signed-out sender may no longer be in the active delivery list. Use
 // the send-time key for this row only, never for a future message.
@@ -876,7 +1019,11 @@ async function checkEarlier(){
   deviceDialog.close();field.focus();
  }));
 }
-async function decryptRow(row,m,version){if(!currentCrypto||row.dataset.loading==='true'||row.dataset.decoded==='true'||pendingDecrypt>=3)return;const ctx=currentCrypto;row.dataset.loading='true';pendingDecrypt++;const bubble=row.querySelector('.bubble');try{const r=await api('payload',{id:String(m.id),device:ctx.local.publicKey},AbortSignal.timeout(18000));const value=await readDirect(ctx,m,r);if(version!==threadVersion||!row.isConnected)return;if(value.type==='text'&&typeof value.text==='string'&&value.text.length<=2000){bubble.textContent=value.text;}else if(value.type==='voice'&&validMime(value.mime)&&typeof value.data==='string'&&value.data.length<=470000){const bytes=C.un64(value.data);if(bytes.length>350000)throw Error('Voice message is too large');const url=URL.createObjectURL(new Blob([bytes],{type:value.mime}));urls.add(url);bubble.replaceChildren(document.createTextNode('Voice message'));const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.src=url;bubble.append(audio);}else if(value.type==='attachment'){bubble.replaceChildren();BaaiFiles.render(value,bubble,urls);}else throw Error('Unsupported encrypted message');row.dataset.decoded='true';replies.attach(row,value.replyTo);reactions.decorate(row);markReadable(row,m);}catch(e){if(version===threadVersion&&row.isConnected){if(e.message==='Earlier device'){
+async function decryptRow(row,m,version){if(!currentCrypto||row.dataset.loading==='true'||row.dataset.decoded==='true'||pendingDecrypt>=3)return;const ctx=currentCrypto;row.dataset.loading='true';pendingDecrypt++;const bubble=row.querySelector('.bubble');try{const r=await api('payload',{id:String(m.id),device:ctx.local.publicKey},AbortSignal.timeout(18000));const value=await readDirect(ctx,m,r);
+ if(version!==threadVersion||!row.isConnected||row._message?.edit_version!==m.edit_version)return;
+ if(r.edit_version!==m.edit_version){void refreshHistory();return}
+ validateRevision(value,String(m.id),m.edit_version);
+ if(value.type==='text'&&typeof value.text==='string'&&value.text.length<=2000){row.dataset.text='true';bubble.textContent=value.text;}else if(value.type==='voice'&&validMime(value.mime)&&typeof value.data==='string'&&value.data.length<=470000){const bytes=C.un64(value.data);if(bytes.length>350000)throw Error('Voice message is too large');const url=URL.createObjectURL(new Blob([bytes],{type:value.mime}));urls.add(url);bubble.replaceChildren(document.createTextNode('Voice message'));const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.src=url;bubble.append(audio);}else if(value.type==='attachment'){bubble.replaceChildren();BaaiFiles.render(value,bubble,urls);}else throw Error('Unsupported encrypted message');row.dataset.decoded='true';replies.attach(row,value.replyTo);reactions.decorate(row);edits.decorate(row);markReadable(row,m);}catch(e){if(version===threadVersion&&row.isConnected&&row._message?.edit_version===m.edit_version){if(e.message==='Earlier device'){
  row.classList.add('priorDevice');
  const action=document.createElement('button');
  action.type='button';action.className='syncEarlier';action.textContent='Check this browser';
@@ -909,6 +1056,7 @@ function hydrateVisible(){if(!currentCrypto||document.hidden)return;const box=$(
 // the user switches threads or the messages reach their original expiry.
 let timeline=null;
 function updateTimeline(page,older=false){
+ if(page.self?.server_time)edits.clock(page.self.server_time);
  const box=$('history');
  const anchor=older?box.querySelector('.message-row'):null;
  const top=anchor?.getBoundingClientRect().top;
@@ -929,6 +1077,10 @@ function updateTimeline(page,older=false){
    }
   }
   for(const m of page.messages)unique.set(m.id,m);
+  for(const {id,edit_version} of page.edits||[]){
+   const old=unique.get(id);
+   if(old&&edit_version>(old.edit_version||0))unique.set(id,{...old,edit_version,synced:false});
+  }
   const items=[...unique.values()].filter(m=>!m.expires_at||Date.parse(m.expires_at)>Date.now())
    .sort((a,b)=>a.id.length-b.id.length||a.id.localeCompare(b.id));
   timeline={items,more:older?page.hasMore:timeline.more&&page.hasMore,expanded:true,cursor:timeline.cursor};
@@ -967,7 +1119,7 @@ function renderHistory(items){const box=$('history');
    const locked=document.createElement('div'),title=document.createElement('strong');
    locked.className='lockedHistory';locked.dataset.linking=String(needsLink);title.textContent='Encrypted conversation';
    locked.append(title,document.createTextNode(needsLink?'Read earlier messages in your original browser.':'Messages will appear when secure messaging is ready.'));
-   replies.reset();reactions.reset();box.replaceChildren(locked);lastSignature='';
+   edits.close();replies.reset();reactions.reset();box.replaceChildren(locked);lastSignature='';
   }
   items=items.filter(m=>!m.encrypted);
   if(!items.length){
@@ -977,6 +1129,7 @@ function renderHistory(items){const box=$('history');
  }else box.querySelector('.lockedHistory')?.remove();
  const first=!lastSignature;const atBottom=box.scrollHeight-box.scrollTop-box.clientHeight<100;const oldScroll=box.scrollTop;const existing=new Map(Array.from(box.querySelectorAll('.message-row')).map(row=>[row.dataset.id,row]));for(const el of box.querySelectorAll('.empty-message'))el.remove();const ids=new Set(items.map(m=>String(m.id)));for(const [id,row] of existing)if(id&&!ids.has(id))discardMessage(row);
  for(const m of items){const id=String(m.id);let row=existing.get(id);if(row&&row.isConnected){
+  edits.reconcile(row,m);
   if(m.synced&&!row._message?.synced&&row.dataset.decoded!=='true'){
    row.classList.remove('priorDevice');delete row.dataset.decoded;
    row.querySelector('.bubble').textContent='Opening synced message…';
@@ -1058,7 +1211,8 @@ function confirmText(row,message){
  meta.replaceChildren(time);
  delete row.dataset.pending;
  row.dataset.id=String(message.id);row.dataset.encrypted='true';row.dataset.decoded='true';
- receipt(row,{...message,mine:true});
+ row.dataset.text='true';row._message={...message,mine:true,encrypted:true};
+ receipt(row,row._message);
  $('history').scrollTop=$('history').scrollHeight;
 }
 $('composer').onsubmit=async e=>{
