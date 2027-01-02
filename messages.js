@@ -397,7 +397,187 @@ function clearActivity(){
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearActivity();});
 window.addEventListener('offline',clearActivity);
 window.addEventListener('pagehide',clearActivity);
-function renderContacts(){const names=[...new Set([...contacts.map(x=>x.username),...(peer?[peer]:[])])];const list=$('contacts');list.replaceChildren();$('inboxCount').textContent=String(names.length);if(!names.length){const p=document.createElement('p');p.className='contact-empty';p.textContent='No conversations yet';list.append(p);}for(const name of names){const info=contacts.find(c=>c.username===name);const row=document.createElement('div');row.className='contact';row.setAttribute('aria-current',String(peer===name));const avatar=document.createElement('a');avatar.className='avatar';contactProfile(avatar,name);const b=document.createElement('button');b.type='button';b.className='openConversation';const wrap=document.createElement('span');wrap.className='contact-info';const title=document.createElement('span');title.className='contact-name';title.textContent='@'+name;redMark(title,info?.red_verified,info?.verification);const meta=document.createElement('span');meta.className='contact-meta';meta.dataset.fallback=info?.latest?new Date(info.latest).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'New conversation';meta.title=meta.dataset.fallback;paintActivity(meta,info?.activity);wrap.append(title,meta);b.append(wrap);row.append(avatar,b);if(info?.unread>0){const count=document.createElement('span');count.className='unread';count.textContent=info.unread>99?'99+':String(info.unread);count.setAttribute('aria-label',info.unread+' unread');b.append(count);}b.onclick=()=>openThread(name);list.append(row);}}
+// Folder changes affect this account's inbox only. Never open a conversation
+// as a side effect of moving it or replace an open editor or unsent draft.
+let inboxPage=0,viewArchived=false,inboxRequest=0,chatTarget=null,chatSaving=false,noticeTimer;
+const chatDialog=$('chatDialog');
+function inboxNotice(text){
+ clearTimeout(noticeTimer);
+ $('inboxNotice').textContent=text;
+ noticeTimer=setTimeout(()=>{$('inboxNotice').textContent=''},4000);
+}
+function unreadBadge(el,count){
+ el.hidden=!count;
+ el.textContent=count>99?'99+':String(count||'');
+ el.setAttribute('aria-label',count+' unread');
+}
+function renderContacts(){
+ const list=$('contacts'),active=document.activeElement;
+ const lastFocus=active?.closest('#contacts .contact')?.dataset.user;
+ const fragment=document.createDocumentFragment();
+ let restore;
+ if(!contacts.length){
+  const p=document.createElement('div');
+  p.className='contact-empty';
+  const title=document.createElement('strong');
+  title.textContent=viewArchived?'No archived chats':'No conversations yet';
+  p.append(title,viewArchived?'Use the three-dot menu on a chat to move it here.':'Find someone by username to start a chat.');
+  fragment.append(p);
+ }
+ for(const info of contacts){
+  const name=info.username,pinned=info.state==='pinned';
+  const row=document.createElement('div');
+  row.className='contact';
+  row.dataset.user=name;
+  row.setAttribute('aria-current',String(peer===name));
+  const avatar=document.createElement('a');
+  avatar.className='avatar';
+  contactProfile(avatar,name);
+  const b=document.createElement('button');
+  b.type='button';
+  b.className='openConversation';
+  const wrap=document.createElement('span');
+  wrap.className='contact-info';
+  const title=document.createElement('span');
+  title.className='contact-name';
+  title.textContent='@'+name;
+  redMark(title,info.red_verified,info.verification);
+  const detail=document.createElement('span');
+  detail.className='contact-detail';
+  if(pinned)detail.append($('chatPinTemplate').content.cloneNode(true));
+  const meta=document.createElement('span');
+  meta.className='contact-meta';
+  const latest=new Date(info.latest);
+  meta.dataset.fallback=latest.toDateString()===new Date().toDateString()?
+   latest.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}):
+   latest.toLocaleDateString(undefined,{month:'short',day:'numeric'});
+  meta.title=latest.toLocaleString();
+  paintActivity(meta,info.activity);
+  detail.append(meta);
+  wrap.append(title,detail);
+  b.append(wrap);
+  if(info.unread>0){
+   const count=document.createElement('span');
+   count.className='unread';
+   unreadBadge(count,info.unread);
+   b.append(count);
+  }
+  b.onclick=()=>{if(peer!==name)openThread(name)};
+  const menu=$('chatMenuTemplate').content.firstElementChild.cloneNode(true);
+  menu.setAttribute('aria-label','Chat options for @'+name);
+  menu.title='Chat options for @'+name;
+  menu.onclick=()=>showChatOptions(info);
+  row.append(avatar,b,menu);
+  fragment.append(row);
+  if(lastFocus===name)restore=active.matches('.chatMenu')?menu:active.matches('a')?avatar:b;
+ }
+ list.replaceChildren(fragment);
+ if(lastFocus)(restore||$(viewArchived?'archiveOpen':'inboxOpen')).focus({preventScroll:true});
+}
+
+function showChatOptions(info){
+ const pinned=info.state==='pinned',archived=info.state==='archived';
+ chatTarget=info;
+ $('chatTitle').textContent='@'+info.username;
+ $('pinChat').hidden=archived;
+ $('pinTitle').textContent=pinned?'Unpin chat':'Pin chat';
+ $('pinHint').textContent=pinned?'Sort this chat by its latest message.':'Keep this chat at the top of your inbox.';
+ $('archiveTitle').textContent=archived?'Move to inbox':'Archive chat';
+ $('archiveHint').textContent=archived?'Return this chat to your regular conversations.':
+  (pinned?'Unpin and keep in Archived until you move it back.':'Keep in Archived, even when new messages arrive.');
+ $('chatError').hidden=true;
+ chatDialog.showModal();
+}
+function closeChatOptions(){
+ if(chatSaving)return;
+ chatDialog.close();
+ chatTarget=null;
+}
+$('chatClose').onclick=closeChatOptions;
+chatDialog.oncancel=e=>{e.preventDefault();closeChatOptions()};
+chatDialog.onclick=e=>{
+ if(e.target!==chatDialog)return;
+ const r=chatDialog.getBoundingClientRect();
+ if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeChatOptions();
+};
+async function moveChat(to){
+ if(chatSaving||!chatTarget)return;
+ const {username,state:from}=chatTarget;
+ chatSaving=true;
+ $('chatError').hidden=true;
+ for(const btn of chatDialog.querySelectorAll('button'))btn.disabled=true;
+ let saved=false,conflict=false;
+ try{
+  await api('inbox',{username,accountId:me.id,from,to},AbortSignal.timeout(15000));
+  saved=true;
+ }catch(e){
+  conflict=e.status===409||e.status===404;
+  $('chatError').textContent=e.status?e.message:'Couldn’t confirm the change. Check your connection and try again.';
+  $('chatError').hidden=false;
+ }finally{
+  chatSaving=false;
+  for(const btn of chatDialog.querySelectorAll('button'))btn.disabled=false;
+ }
+ if(saved||conflict){
+  closeChatOptions();
+  inboxNotice(saved?(to==='pinned'?'Chat pinned':to==='archived'?'Chat archived':from==='pinned'?'Chat unpinned':'Moved to inbox'):$('chatError').textContent);
+  if(saved&&to==='pinned')$('contacts').scrollTop=0;
+  await loadInbox(viewArchived,saved&&to==='pinned'?0:inboxPage);
+ }
+}
+$('pinChat').onclick=()=>moveChat(chatTarget?.state==='pinned'?'inbox':'pinned');
+$('archiveChat').onclick=()=>moveChat(chatTarget?.state==='archived'?'inbox':'archived');
+$('inboxOpen').onclick=()=>loadInbox(false,0);
+$('archiveOpen').onclick=()=>loadInbox(true,0);
+$('inboxPrev').onclick=()=>loadInbox(viewArchived,Math.max(0,inboxPage-1));
+$('inboxNext').onclick=()=>loadInbox(viewArchived,inboxPage+1);
+
+let loadingInbox=false;
+async function loadInbox(archived,page){
+ if(!me)return;
+ const requestId=++inboxRequest;
+ loadingInbox=true;
+ $('contacts').setAttribute('aria-busy','true');
+ try{
+  const r=await api('list',{archived,page,accountId:me.id},AbortSignal.timeout(15000));
+  if(requestId!==inboxRequest||document.hidden)return;
+  const changed=viewArchived!==archived||inboxPage!==r.page;
+  viewArchived=archived;
+  inboxPage=r.page;
+  $('inboxOpen').setAttribute('aria-pressed',String(!archived));
+  $('archiveOpen').setAttribute('aria-pressed',String(archived));
+  $('contacts').setAttribute('aria-label',archived?'Archived':'Inbox');
+  unreadBadge($('archiveUnread'),r.archiveUnread);
+  unreadBadge($('inboxUnread'),r.inboxUnread);
+  const total=archived?r.archiveCount:r.inboxCount;
+  $('inboxPages').hidden=total<=r.pageSize;
+  $('inboxPrev').disabled=!inboxPage;
+  $('inboxNext').disabled=(inboxPage+1)*r.pageSize>=total;
+  $('inboxCount').textContent=(inboxPage*r.pageSize+1)+'–'+(inboxPage*r.pageSize+r.contacts.length)+' of '+total;
+  clearTimeout(activityExpiry);
+  activityExpiry=setTimeout(clearActivity,15000);
+  if(changed||JSON.stringify(contacts)!==JSON.stringify(r.contacts)){
+   contacts=r.contacts;
+   renderContacts();
+   if(changed)$('contacts').scrollTop=0;
+   if(chatTarget&&!chatSaving&&!contacts.some(c=>c.username===chatTarget.username&&c.state===chatTarget.state)){
+    closeChatOptions();
+    inboxNotice('Your chat list changed. Choose the chat again.');
+   }
+  }
+  $('sidebarStatus').textContent='';
+  return true;
+ }catch(e){
+  if(requestId!==inboxRequest)return;
+  clearActivity();
+  $('sidebarStatus').textContent=e.status?e.message:'Couldn’t update your chats. Check your connection.';
+ }finally{
+  if(requestId===inboxRequest){
+   loadingInbox=false;
+   $('contacts').removeAttribute('aria-busy');
+  }
+ }
+}
 function openThread(name){stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer=name;paintActivity($('peerActivity'),null);threadVersion++;lastSignature='';lastSeen=new Set();clearTimeout(seenTimer);$('history').replaceChildren();$('body').value='';$('threadStatus').textContent='';$('empty').hidden=true;$('thread').hidden=false;$('workspace').classList.add('chat-open');$('peer').textContent='@'+name;redMark($('peer'),contacts.find(c=>c.username===name)?.red_verified,contacts.find(c=>c.username===name)?.verification);contactProfile($('avatar'),name);$('call').href='/?to='+encodeURIComponent(name);$('audioCall').href=$('call').href+'&audio=1';renderContacts();void refreshHistory();}
 $('back').onclick=()=>{stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer='';paintActivity($('peerActivity'),null);threadVersion++;clearTimeout(seenTimer);lastSeen.clear();$('workspace').classList.remove('chat-open');$('thread').hidden=true;$('empty').hidden=false;renderContacts();void refresh();};
 // A reaction has its own encryption context, scoped to the message and author.
@@ -1189,10 +1369,13 @@ await prepareEncryption(r.contact,version,r.self);if(version!==threadVersion||re
  if(!currentCrypto)encryptionLabel();
  $('threadStatus').textContent=sendError||(currentCrypto?historyError:'');
 }}}
-async function refresh(){if(polling||document.hidden)return;polling=true;try{const r=await api('list');if(document.hidden)return;
- clearTimeout(activityExpiry);
- activityExpiry=setTimeout(clearActivity,15000);
- const old=JSON.stringify(contacts);contacts=r.contacts;if(old!==JSON.stringify(contacts))renderContacts();$('sidebarStatus').textContent='';await refreshHistory();}catch(e){clearActivity();$('sidebarStatus').textContent=e.message;}finally{polling=false;}}
+async function refresh(){
+ if(polling||document.hidden||!me)return;
+ polling=true;
+ try{
+  if(!loadingInbox&&await loadInbox(viewArchived,inboxPage))await refreshHistory();
+ }finally{polling=false}
+}
 $('search').onsubmit=async e=>{e.preventDefault();$('sidebarStatus').textContent='';try{const r=await api('find',{username:$('username').value});openThread(r.contact.username);}catch(e){$('sidebarStatus').textContent=e.message;}};
 function sendingRow(text){
  const box=$('history'),row=document.createElement('div'),bubble=document.createElement('div'),meta=document.createElement('div');

@@ -238,8 +238,8 @@ if(path==='/api/social'){
  try{return json(res,200,await socialAction(caller,b));}catch(e){if(!e.status)console.warn('Social action failed:',e.code||'unknown');return json(res,e.status||503,{error:e.status?e.message:'Social feed temporarily unavailable'});}finally{if(discovery)discoveryBusy--;}
 }
 if(path==='/api/messages'){
- const max=['device_challenge','device_request','device_confirm'].includes(b.action)?6:b.action==='send'?20:b.action==='edit'?20:b.action==='react'?45:b.action==='find'?15:b.action==='typing'?60:b.action==='payload'?180:b.action==='key_register'?8:100;
- if(!takeLimit('dm:'+caller.id+':'+(['send','edit','react','delete','find','list','history','seen','typing','payload','key_register','history_batch','history_store','device_status','device_request','device_challenge','device_confirm'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
+ const max=['device_challenge','device_request','device_confirm'].includes(b.action)?6:b.action==='send'?20:b.action==='edit'?20:b.action==='inbox'?30:b.action==='react'?45:b.action==='find'?15:b.action==='typing'?60:b.action==='payload'?180:b.action==='key_register'?8:100;
+ if(!takeLimit('dm:'+caller.id+':'+(['send','edit','react','delete','find','list','inbox','history','seen','typing','payload','key_register','history_batch','history_store','device_status','device_request','device_challenge','device_confirm'].includes(b.action)?b.action:'invalid'),max,now))return json(res,429,{error:'Too many requests. Try again shortly.'});
  try{
    if(b.action==='send'&&typeof b.encrypted==='string'&&b.encrypted.length>16000&&!takeLimit('dm:large:'+caller.id,5,now))return json(res,429,{error:'Too many large messages. Try again in a minute.'});
    if(b.action==='typing'){
@@ -252,6 +252,7 @@ if(path==='/api/messages'){
      return json(res,200,{ok:true});
    }
    const result=await messages(caller,b,req.headers['user-agent'],req);
+   if(b.action==='inbox')wakeChat(caller.id);
    if(b.action==='delete'||b.action==='react'){
     wakeChat(caller.id);
     if(result.notify)wakeChat(result.notify);

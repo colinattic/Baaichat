@@ -1,6 +1,7 @@
+import {initializeInbox,listInbox,changeInbox} from './message-inbox.mjs';
 import {editMessage} from './message-edits.mjs';
 import {setReaction,reactionPage} from './message-reactions.mjs';
-import {initializeMessageRetention,pruneTestMessages,currentMessage,currentMessageM,messageExpiry} from './message-retention.mjs';
+import {initializeMessageRetention,pruneTestMessages,currentMessage,messageExpiry} from './message-retention.mjs';
 import {initializeMessageDeletion,deleteMessage,missingMessages} from './message-deletion.mjs';
 import {initializeActivity,pruneActivity,touchActivity} from './activity.mjs';
 import {initHistoryCopies,historyTransfer,initDirectSessions,initMessageDevices,deviceAction,validDelivery} from './message-devices.mjs';
@@ -67,6 +68,7 @@ await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS enc
 await pool.query("ALTER TABLE private_test_messages ADD COLUMN IF NOT EXISTS dm_session_sender TEXT");
 await initializeMessageRetention(pool);
 await initializeMessageDeletion(pool);
+await initializeInbox(pool);
 await initHistoryCopies(pool);
 await initializeActivity(pool);
 await pool.query("CREATE INDEX IF NOT EXISTS private_test_messages_pair ON private_test_messages(sender,recipient,id DESC)");
@@ -195,11 +197,10 @@ export async function messages(caller,b,ua,req){
   return {payload:r.rows[0].encrypted_payload,edit_version:r.rows[0].edit_version,sessionSender:r.rows[0].dm_session_sender};
  }
  if(b.action==='find'){const contact=await findContact(b.username,caller);const {rows:[keys]}=await pool.query('SELECT bc_dm_keys($1,$2) AS mine,bc_dm_keys($2,$1) AS theirs',[caller.id,contact.id]);contact.senderLinked=keys.mine;contact.linked=keys.theirs;return {contact};}
- if(b.action==='list'){
-  const r=await pool.query(`SELECT a.username,a.red_verified,bc_badge(a.id) AS verification, bc_dm_activity($1,a.id) AS activity, max(m.created_at) AS latest, count(*) FILTER (WHERE m.recipient=$1 AND m.read_at IS NULL)::int AS unread FROM private_test_messages m
-  JOIN accounts a ON a.id=CASE WHEN m.sender=$1 THEN m.recipient ELSE m.sender END
-  WHERE (m.sender=$1 OR m.recipient=$1) AND m.hidden_by IS DISTINCT FROM $1 AND a.suspended_at IS NULL AND NOT bc_blocked(m.sender,m.recipient) AND ${currentMessageM}
-  GROUP BY a.id,a.username,a.red_verified ORDER BY latest DESC LIMIT 50`,[caller.id]);return {contacts:r.rows};
+ if(b.action==='list')return listInbox(pool,caller.id,b);
+ if(b.action==='inbox'){
+  const contact=await findContact(b.username,caller);
+  return changeInbox(pool,caller.id,contact.id,b);
  }
  if(b.action==='history'){
   if(b.before!=null&&(typeof b.before!=='string'||!/^[1-9][0-9]{0,18}$/.test(b.before)||BigInt(b.before)>9223372036854775807n))
