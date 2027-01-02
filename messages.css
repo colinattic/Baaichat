@@ -536,3 +536,62 @@ body.messagesPage{background:#f7fafd}
 @media(prefers-reduced-motion:no-preference){
  #chatDialog[open]{animation:deleteAppear .18s ease-out}
 }
+
+/* Direct chat search occupies the same grid row as the chat header. */
+#openFind,#chatFind button{
+ border:0;cursor:pointer;display:grid;place-items:center;
+ color:var(--brand-link);padding:0;background:var(--brand-soft);border-radius:50%
+}
+#openFind svg,#chatFind svg{
+ width:20px;height:20px;flex:none;stroke:currentColor;stroke-width:2;
+ stroke-linecap:round;stroke-linejoin:round;fill:none
+}
+#chatFind{
+ grid-row:1;min-width:0;padding:13px 18px 5px;
+ background:#fff;border-bottom:1px solid #e4ebf1
+}
+#chatFind .findTools,#chatFind .findField,#chatFind .findInfo{display:flex;align-items:center}
+.findTools{gap:5px}
+.findField{
+ flex:1;min-width:0;gap:8px;padding:0 12px;min-height:42px;
+ color:#51718b;border:1px solid transparent;background:#f3f7fb;border-radius:15px
+}
+.findField:focus-within{border-color:#2296e0;box-shadow:0 0 0 3px #168ee918;background:white}
+#findText{
+ background:transparent;border:0;outline:0;padding:7px 0;flex:1;min-width:0;
+ width:100%;font:400 16px/1.4 system-ui;color:#12273a
+}
+#findText::placeholder{font-size:14px;color:#546d82}
+#chatFind .findTools button{flex:none;width:42px;height:42px;background:transparent}
+#chatFind #findClose{background:#f1f6fa;color:#344d62}
+#chatFind .findInfo{
+ justify-content:space-between;gap:6px;min-height:31px;padding:1px 4px;
+ color:#536679;font-size:12px;line-height:1.35;font-variant-numeric:tabular-nums
+}
+#chatFind #findMore{
+ flex:none;display:block;min-height:30px;white-space:nowrap;
+ background:transparent;border-radius:8px;font-size:12px;font-weight:650;padding-inline:5px
+}
+#chatFind button:disabled{color:#9aabba;cursor:default}
+#chatFind button:focus-visible,#openFind:focus-visible{outline:2px solid #0075bf;outline-offset:-2px}
+#history .findMatch .bubble{outline:1px solid #7dc6f8;outline-offset:1px}
+#history .findCurrent .bubble{outline:2px solid #188dda;outline-offset:2px;box-shadow:0 0 0 4px #259be817}
+::highlight(baai-match){background-color:#ffe58e;color:#101d2e}
+@media(hover:hover){
+ #chatFind .findTools button:enabled:hover,#openFind:hover,#chatFind #findMore:enabled:hover{background:#e4f3ff}
+}
+@media(max-width:480px),(min-width:681px) and (max-width:820px){
+ .messagesPage .threadHeader{gap:4px;padding:11px 9px}
+ .messagesPage .threadHeader .call{width:39px;min-width:39px;min-height:40px}
+ #chatFind{padding:9px 8px 3px}
+ #chatFind .findField{gap:5px;padding-inline:8px}
+ #chatFind .findTools{gap:1px}
+ #chatFind .findTools button{width:38px;height:40px}
+ .messagesPage .threadHeader .person{gap:6px}
+ .messagesPage .threadHeader .person h2{font-size:15px}
+}
+@media(max-width:360px){
+ .messagesPage .threadHeader{gap:1px;padding-inline:5px}
+ .messagesPage .threadHeader .call{width:36px;min-width:36px}
+ #chatFind .findField svg{display:none}
+}

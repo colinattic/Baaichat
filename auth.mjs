@@ -1,3 +1,4 @@
+import {textBatch} from './message-text-batch.mjs';
 import {initializeInbox,listInbox,changeInbox} from './message-inbox.mjs';
 import {editMessage} from './message-edits.mjs';
 import {setReaction,reactionPage} from './message-reactions.mjs';
@@ -188,6 +189,11 @@ export async function messages(caller,b,ua,req){
  if(b.action==='delete'){
   const contact=await findContact(b.username,caller);
   return deleteMessage(pool,caller.id,contact.id,b);
+ }
+ if(b.action==='text_batch'){
+  if(!validMessageKey(b.device))throw dmError('Invalid browser key.');
+  const contact=await findContact(b.username,caller);
+  return textBatch(pool,caller.id,contact.id,b);
  }
  if(b.action==='payload'){
   if(typeof b.id!=='string'||!/^([1-9][0-9]{0,18})$/.test(b.id)||BigInt(b.id)>9223372036854775807n)throw dmError('Invalid message.');

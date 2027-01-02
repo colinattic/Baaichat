@@ -315,7 +315,7 @@ async function prepareEncryption(other,version,self){
 }const fingerprint=JSON.stringify([other.id,other.key,other.linked,local.primary,local.linked]);
 if(currentCrypto&&cryptoPeer===fingerprint)return;try{const next=await C.contact(me.id,local,other);next.local=local;if(version!==threadVersion)return;currentCrypto=next;cryptoPeer=fingerprint;keyError='';encryptionLabel();}catch(e){if(version!==threadVersion)return;currentCrypto=null;cryptoPeer=null;keyError=e.message;encryptionLabel();}}
 $('verifyContact').onclick=async()=>{const ctx=currentCrypto,version=threadVersion;if(!ctx)return;try{await C.verify(ctx);if(version===threadVersion&&ctx===currentCrypto){encryptionLabel();for(const row of $('history').querySelectorAll('[data-decoded="failed"]'))row.remove();lastSignature='';await refreshHistory();}}catch(e){$('encryptionStatus').textContent=e.message;}};
-function clearEncryptedView(){edits.close();closeDelete();replies.reset();reactions.reset();timeline=null;historyError='';$('securityDetails').open=false;keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
+function clearEncryptedView(){chatSearch.close();edits.close();closeDelete();replies.reset();reactions.reset();timeline=null;historyError='';$('securityDetails').open=false;keyError='';sendError='';fileUI.clear();observer?.disconnect();observer=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();currentCrypto=null;cryptoPeer=null;encryptionLabel();}
 function validMime(mime){return typeof mime==='string'&&/^audio\/(webm|ogg|mp4|mpeg|wav|x-m4a|aac)(;[^\r\n]{1,100})?$/i.test(mime);}
 async function sendEncrypted(name,ctx,value,signal,reaction=null,edit=null){
  if(!ctx)throw Error('Both participants must enable encryption first.');
@@ -578,6 +578,192 @@ async function loadInbox(archived,page){
   }
  }
 }
+// Only direct text nodes belong to the message. Quotes, file cards, call
+// invitations, delivery labels and placeholder strings are not search results.
+function searchableNode(row){
+ const m=row._message;
+ if(!m||m.kind==='call'||(m.expires_at&&Date.parse(m.expires_at)<=Date.now()))return null;
+ if(row.dataset.encrypted==='true'&&(row.dataset.decoded!=='true'||row.dataset.text!=='true'))return null;
+ return Array.from(row.querySelector('.bubble').childNodes).find(n=>n.nodeType===3)||null;
+}
+function literalSearch(text){
+ const query=text.trim();
+ return query?new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'giu'):null;
+}
+const chatSearch=(()=>{
+ const box=$('history'),panel=$('chatFind'),opener=$('openFind'),field=$('findText');
+ const header=opener.closest('.threadHeader'),status=$('findStatus'),more=$('findMore');
+ let hits=[],selected=null,timer,session=null,working=false,earlier=false,error='',checked=new WeakMap();
+ const changes=new MutationObserver(()=>queue());
+ const available=()=>!panel.hidden&&!!session&&!!peer;
+ function clearMarks(){
+  for(const row of hits)row.classList.remove('findMatch','findCurrent');
+  hits=[];
+  globalThis.CSS?.highlights?.delete('baai-match');
+ }
+ function close(focus=false){
+  changes.disconnect();
+  session?.abort();session=null;
+  clearTimeout(timer);clearMarks();selected=null;field.value='';status.textContent='';
+  checked=new WeakMap();working=false;earlier=false;error='';more.hidden=true;
+  header.hidden=false;panel.hidden=true;opener.setAttribute('aria-expanded','false');
+  if(focus)opener.focus({preventScroll:true});
+ }
+ function open(){
+  if(!peer||!panel.hidden)return;
+  session=new AbortController();
+  header.hidden=true;panel.hidden=false;opener.setAttribute('aria-expanded','true');
+  field.placeholder='Search @'+peer;
+  changes.observe(box,{subtree:true,childList:true});
+  field.focus({preventScroll:true});scan();
+ }
+ function queue(delay=55){
+  if(!available())return;
+  clearTimeout(timer);timer=setTimeout(scan,delay);
+ }
+ function updateStatus(){
+  const term=field.value.trim();
+  const locked=box.querySelector('.lockedHistory,[data-decoded="failed"],[data-decoded="retry"],[data-search-locked]:not([data-decoded="true"])');
+  const busy=working||earlier;
+  const total=hits.length;
+  const label=!term?'Search text on this device':total?(hits.indexOf(selected)+1)+' of '+total:
+   busy?'Searching…':error?'Search incomplete':'No matches';
+  const suffix=!term||(!total&&busy)?'':busy?' · Searching…':error?' · '+error:locked?' · Some messages unavailable':'';
+  if(status.textContent!==label+suffix)status.textContent=label+suffix;
+  $('findOlder').disabled=$('findNewer').disabled=total<2;
+  more.hidden=!term||(!error&&!earlier&&!box.querySelector('.olderPage'));
+  more.disabled=busy;
+  more.textContent=error?'Retry':earlier?'Loading…':'Search earlier';
+ }
+ function center(){
+  if(!selected?.isConnected)return;
+  let rect=selected.querySelector('.bubble').getBoundingClientRect();
+  const bounds=box.getBoundingClientRect();
+  if(rect.height>bounds.height){
+   const node=searchableNode(selected),match=node&&literalSearch(field.value)?.exec(node.data);
+   if(match){
+    const range=new Range();
+    range.setStart(node,match.index);range.setEnd(node,match.index+match[0].length);
+    rect=range.getBoundingClientRect();
+   }
+  }
+  box.scrollTop+=rect.top-bounds.top-Math.max(6,(bounds.height-rect.height)/2);
+ }
+ function step(delta){
+  if(!hits.length)return;
+  selected?.classList.remove('findCurrent');
+  selected=hits[(hits.indexOf(selected)+delta+hits.length)%hits.length];
+  selected.classList.add('findCurrent');
+  center();updateStatus();
+ }
+ function scan(){
+  if(!available()||document.hidden)return;
+  const pattern=literalSearch(field.value);
+  clearMarks();
+  if(!pattern){selected=null;updateStatus();return}
+  const rows=Array.from(box.querySelectorAll('.message-row[data-id]')).reverse();
+  const marks=globalThis.CSS?.highlights&&globalThis.Highlight?new Highlight():null;
+  const next=[];
+  for(const row of rows){
+   const node=searchableNode(row);
+   if(node){
+    pattern.lastIndex=0;
+    let match=pattern.exec(node.data);
+    if(!match)continue;
+    hits.push(row);row.classList.add('findMatch');
+    // Bound decoration work for long or repetitive messages. The whole
+    // bubble is still marked on browsers without custom text highlights.
+    while(marks&&match&&marks.size<1500){
+     const range=new Range();
+     range.setStart(node,match.index);range.setEnd(node,match.index+match[0].length);
+     marks.add(range);match=pattern.exec(node.data);
+    }
+   }else if(next.length<24&&row.dataset.encrypted==='true'&&!row.dataset.decoded&&
+     !row._message?.large&&row.dataset.loading!=='true'&&checked.get(row)!==revision(row))next.push(row);
+  }
+  if(marks?.size)CSS.highlights.set('baai-match',marks);
+  const previous=selected;
+  if(!hits.includes(selected))selected=hits[0]||null;
+  selected?.classList.add('findCurrent');
+  if(selected&&selected!==previous)center();
+  if(next.length&&currentCrypto&&!working&&!error)void openBatch(next);
+  updateStatus();
+ }
+ function revision(row){return [row._message.edit_version,row._message.synced].join(':')}
+ async function openBatch(rows){
+  working=true;
+  const active=session,ctx=currentCrypto,version=threadVersion;
+  const batch=rows.map(row=>({row,m:row._message,rev:revision(row)}));
+  const current=()=>active===session&&version===threadVersion&&ctx===currentCrypto;
+  try{
+   const result=await api('text_batch',{accountId:me.id,username:peer,device:ctx.local.publicKey,
+    ids:rows.map(row=>row.dataset.id)},AbortSignal.any?AbortSignal.any([active.signal,AbortSignal.timeout(16000)]):AbortSignal.timeout(16000));
+   if(!current())return;
+   const byId=new Map(result.envelopes.map(e=>[e.id,e]));
+   for(const {row,m,rev} of batch){
+    if(!current()||document.hidden||!field.value.trim())break;
+    if(!row.isConnected||row.dataset.decoded||row.dataset.loading==='true'||revision(row)!==rev)continue;
+    const item=byId.get(m.id);
+    checked.set(row,rev);
+    if(!item||item.edit_version!==m.edit_version)continue;
+    try{
+     const value=await readDirect(ctx,m,item);
+     if(!current()||!row.isConnected||row.dataset.decoded||row.dataset.loading==='true'||revision(row)!==rev)continue;
+     validateRevision(value,String(m.id),m.edit_version);
+     if(value?.type!=='text'||typeof value.text!=='string'||value.text.length>2000)continue;
+     row.querySelector('.bubble').textContent=value.text;
+     row.dataset.decoded='true';row.dataset.text='true';
+     replies.attach(row,value.replyTo);reactions.decorate(row);edits.decorate(row);markReadable(row,m);
+    }catch{
+     // Let the ordinary message loader handle recovery if this row scrolls into view.
+     if(current()&&row.isConnected&&revision(row)===rev)row.dataset.searchLocked='true';
+    }
+   }
+  }catch(e){
+   if(!current())return;
+   if([401,403,404,409].includes(e.status)){close();return}
+   error=e.status===429?'Try again shortly':'Check connection';
+  }finally{
+   if(active===session){working=false;queue(5)}
+  }
+ }
+ more.onclick=async()=>{
+  if(working||earlier)return;
+  if(error&&error!=='Earlier page failed'){error='';scan();return}
+  const button=box.querySelector('.olderPage');
+  if(!button||button.disabled)return;
+  const active=session,before=timeline?.items[0]?.id;
+  earlier=true;error='';updateStatus();
+  try{await button.onclick()}
+  finally{
+   if(active===session){
+    earlier=false;
+    if(timeline?.more&&timeline.items[0]?.id===before)error='Earlier page failed';
+    queue(0);
+   }
+  }
+ };
+ opener.onclick=open;
+ $('findClose').onclick=()=>close(true);
+ $('findOlder').onclick=()=>step(1);
+ $('findNewer').onclick=()=>step(-1);
+ field.addEventListener('input',()=>{
+  selected=null;clearMarks();error='';
+  clearTimeout(timer);
+  if(field.value.trim()){status.textContent='Searching…';queue(145)}else updateStatus();
+ });
+ panel.addEventListener('keydown',event=>{
+  if(event.isComposing)return;
+  if(event.key==='Escape'){event.preventDefault();close(true)}
+  else if(event.key==='Enter'&&event.target===field){
+   event.preventDefault();if(hits.length)step(event.shiftKey?-1:1);else scan();
+  }
+ });
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)queue(0)});
+ window.addEventListener('pagehide',()=>close());
+ return {close};
+})();
+
 function openThread(name){stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer=name;paintActivity($('peerActivity'),null);threadVersion++;lastSignature='';lastSeen=new Set();clearTimeout(seenTimer);$('history').replaceChildren();$('body').value='';$('threadStatus').textContent='';$('empty').hidden=true;$('thread').hidden=false;$('workspace').classList.add('chat-open');$('peer').textContent='@'+name;redMark($('peer'),contacts.find(c=>c.username===name)?.red_verified,contacts.find(c=>c.username===name)?.verification);contactProfile($('avatar'),name);$('call').href='/?to='+encodeURIComponent(name);$('audioCall').href=$('call').href+'&audio=1';renderContacts();void refreshHistory();}
 $('back').onclick=()=>{stopTyping();cancelRecording();clearEncryptedView();showTyping(false);peer='';paintActivity($('peerActivity'),null);threadVersion++;clearTimeout(seenTimer);lastSeen.clear();$('workspace').classList.remove('chat-open');$('thread').hidden=true;$('empty').hidden=false;renderContacts();void refresh();};
 // A reaction has its own encryption context, scoped to the message and author.
@@ -1364,6 +1550,7 @@ async function refreshHistory(){
  }
 await prepareEncryption(r.contact,version,r.self);if(version!==threadVersion||requestId!==historyRequest)return;redMark($('peer'),r.contact.red_verified,r.contact.verification);updateTimeline(r);showTyping(r.typing===true);$('threadStatus').textContent=sendError;
  }catch(e){if(version===threadVersion&&requestId===historyRequest){
+ if([401,403,404].includes(e.status))chatSearch.close();
  paintActivity($('peerActivity'),null);
  historyError=e.message||'Couldn’t load this conversation.';
  if(!currentCrypto)encryptionLabel();
